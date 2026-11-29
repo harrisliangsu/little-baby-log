@@ -111,9 +111,7 @@ struct SettingsView: View {
                     .navigationTitle(language == .zh ? "记录" : "Records")
                 }
                 settingsLink(language == .zh ? "外观" : "Appearance", "circle.lefthalf.filled", "settings-module-appearance") {
-                    Form { appearanceSection }
-                        .themedList()
-                        .navigationTitle(language == .zh ? "外观" : "Appearance")
+                    appearanceScreen
                 }
                 settingsLink(language == .zh ? "AI 与语音" : "Assistant", "sparkles", "settings-assistant") {
                     AISettingsView()
@@ -346,64 +344,74 @@ struct SettingsView: View {
         .themedSection()
     }
 
-    private var appearanceSection: some View {
-        Group {
-            Section {
-                ForEach(AppearanceMode.allCases) { mode in
-                    Button {
-                        chrome.setMode(mode)
-                    } label: {
-                        HStack {
-                            Text(appearanceTitle(mode))
-                                .foregroundStyle(theme.primaryText)
-                            Spacer()
-                            if chrome.mode == mode {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(theme.accent)
-                                    .accessibilityHidden(true)
-                            }
+    private var appearanceScreen: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                appearanceGroup(UICopy.t(.appearance, language)) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        if mode != AppearanceMode.allCases.first { Divider() }
+                        appearanceRow(
+                            appearanceTitle(mode), identifier: "appearance-\(mode.rawValue)",
+                            selected: chrome.mode == mode
+                        ) {
+                            chrome.setMode(mode)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("appearance-\(mode.rawValue)")
-                    .accessibilityValue(chrome.mode == mode ? "selected" : "unselected")
-                    .accessibilityAddTraits(chrome.mode == mode ? .isSelected : [])
                 }
-            } header: {
-                Text(UICopy.t(.appearance, language))
-            }
-            .themedSection()
 
-            Section {
-                ForEach(InterfaceStyle.allCases) { style in
-                    Button {
-                        chrome.setStyle(style)
-                    } label: {
-                        HStack {
-                            Text(style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"))
-                                .foregroundStyle(theme.primaryText)
-                            Spacer()
-                            if chrome.style == style {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(theme.accent)
-                                    .accessibilityHidden(true)
-                            }
+                appearanceGroup(language == .zh ? "风格" : "Style") {
+                    ForEach(InterfaceStyle.allCases) { style in
+                        if style != InterfaceStyle.allCases.first { Divider() }
+                        appearanceRow(
+                            style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"),
+                            identifier: "style-\(style.rawValue)", selected: chrome.style == style
+                        ) {
+                            chrome.setStyle(style)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("style-\(style.rawValue)")
-                    .accessibilityValue(chrome.style == style ? "selected" : "unselected")
-                    .accessibilityAddTraits(chrome.style == style ? .isSelected : [])
                 }
-            } header: {
-                Text(language == .zh ? "风格" : "Style")
             }
-            .themedSection()
+            .padding(16)
         }
+        .background(theme.background)
+        .navigationTitle(language == .zh ? "外观" : "Appearance")
+        .navigationBarTitleDisplayMode(.inline)
+        .systemBarChrome()
+    }
+
+    private func appearanceGroup<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(theme.primaryText)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0, content: rows)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    /// Keep each full-width tap target independent of any Form cell recycling
+    /// while a style or the window's interface appearance is changing.
+    private func appearanceRow(_ title: String, identifier: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .foregroundStyle(theme.primaryText)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityValue(selected ? "selected" : "unselected")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var nursingTimerSection: some View {
