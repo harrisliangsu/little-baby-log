@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import OSLog
 import CloudKit
 import CoreData
 import UniformTypeIdentifiers
@@ -937,7 +938,40 @@ private struct AppearanceModeButton: UIViewRepresentable {
 
         required init?(coder: NSCoder) { nil }
 
-        @objc private func choose() { action?() }
+        #if DEBUG && targetEnvironment(simulator)
+        private let appearanceLog = Logger(subsystem: "com.harrisliangsu.littlebabylog.appearance", category: "hit-testing")
+        private var lastTrace: String?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            DispatchQueue.main.async { [weak self] in self?.traceCenter() }
+        }
+
+        private func traceCenter() {
+            guard let window else { return }
+            let center = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: window)
+            let hit = window.hitTest(center, with: nil)
+            let target = hit.map { String(describing: type(of: $0)) } ?? "nil"
+            let inside = hit?.isDescendant(of: self) == true
+            let trace = "\(accessibilityIdentifier ?? "?") frame=\(bounds) center=\(center) hit=\(target) id=\(hit?.accessibilityIdentifier ?? "-") inside=\(inside)"
+            if trace != lastTrace {
+                lastTrace = trace
+                appearanceLog.notice("\(trace, privacy: .public)")
+            }
+        }
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            appearanceLog.notice("touch down \(self.accessibilityIdentifier ?? "?", privacy: .public)")
+            return super.beginTracking(touch, with: event)
+        }
+        #endif
+
+        @objc private func choose() {
+            #if DEBUG && targetEnvironment(simulator)
+            appearanceLog.notice("activate \(self.accessibilityIdentifier ?? "?", privacy: .public)")
+            #endif
+            action?()
+        }
     }
 }
 
