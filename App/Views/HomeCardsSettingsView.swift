@@ -34,48 +34,57 @@ struct HomeCardsSettingsView: View {
         let layout = HomeLayoutStore.load(babyID: id, from: layoutData)
         Section {
             Picker(Copy.feedStyle(language), selection: preference(id, layout)) {
-                        ForEach(FeedPreference.allCases) { item in
-                            Text(Copy.preference(item, language)).tag(item)
-                        }
-                    }
+                ForEach(FeedPreference.allCases) { item in
+                    Text(Copy.preference(item, language)).tag(item)
                 }
-                .themedSection()
+            }
+            Button(language == .zh ? "应用推荐卡片" : "Apply recommended cards") {
+                write(layout.applyingSuggestedCards(), id)
+            }
+            .disabled(layout.recordCards == layout.preference.suggestedCards)
+            .accessibilityIdentifier("home-cards-recommended")
+        }
+        .themedSection()
 
-                Section {
-                    Toggle(language == .zh ? "详细" : "Detail", isOn: details(id, layout))
-                        .accessibilityIdentifier("record-details")
-                    ForEach(HomeCard.allCases) { card in
-                        Toggle(Copy.card(card, language), isOn: visible(id, layout, card))
-                            .accessibilityIdentifier("home-card-\(card.rawValue)")
-                    }
-                } header: {
-                    Text(Copy.homeCards(language))
-                }
-                .themedSection()
+        Section {
+            Toggle(language == .zh ? "详细" : "Detail", isOn: details(id, layout))
+                .accessibilityIdentifier("record-details")
+            ForEach(HomeCard.allCases) { card in
+                Toggle(Copy.card(card, language), isOn: visible(id, layout, card))
+                    .accessibilityIdentifier("home-card-\(card.rawValue)")
+            }
+        } header: {
+            Text(Copy.homeCards(language))
+        }
+        .themedSection()
 
-                Section {
-                    ForEach(layout.cards) { card in
-                        HStack {
-                            Text(Copy.card(card, language))
-                            Spacer()
-                            Button {
-                                reorder(card, up: true, layout: layout, id: id)
-                            } label: {
-                                Image(systemName: "chevron.up")
-                            }
-                            .accessibilityLabel(language == .zh ? "上移\(Copy.card(card, language))" : "Move \(Copy.card(card, language)) up")
-                            Button {
-                                reorder(card, up: false, layout: layout, id: id)
-                            } label: {
-                                Image(systemName: "chevron.down")
-                            }
-                            .accessibilityLabel(language == .zh ? "下移\(Copy.card(card, language))" : "Move \(Copy.card(card, language)) down")
-                        }
+        Section {
+            ForEach(layout.recordCards) { card in
+                HStack {
+                    Text(Copy.card(card, language))
+                    Spacer()
+                    Button {
+                        reorder(card, up: true, layout: layout, id: id)
+                    } label: {
+                        Image(systemName: "chevron.up").frame(minWidth: 44, minHeight: 44)
                     }
-                } header: {
-                    Text(language == .zh ? "首页顺序" : "Home order")
+                    .buttonStyle(.borderless)
+                    .disabled(layout.recordCards.first == card)
+                    .accessibilityLabel(language == .zh ? "上移\(Copy.card(card, language))" : "Move \(Copy.card(card, language)) up")
+                    Button {
+                        reorder(card, up: false, layout: layout, id: id)
+                    } label: {
+                        Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(layout.recordCards.last == card)
+                    .accessibilityLabel(language == .zh ? "下移\(Copy.card(card, language))" : "Move \(Copy.card(card, language)) down")
                 }
-                .themedSection()
+            }
+        } header: {
+            Text(language == .zh ? "首页顺序" : "Home order")
+        }
+        .themedSection()
     }
 
     private func reorder(_ card: HomeCard, up: Bool, layout: BabyHomeLayout, id: UUID) {
@@ -89,12 +98,7 @@ struct HomeCardsSettingsView: View {
     private func preference(_ id: UUID, _ layout: BabyHomeLayout) -> Binding<FeedPreference> {
         Binding(
             get: { layout.preference },
-            set: { newValue in
-                var next = layout
-                next.preference = newValue
-                next.cards = newValue.suggestedCards
-                write(next, id)
-            }
+            set: { write(layout.settingPreference($0), id) }
         )
     }
 

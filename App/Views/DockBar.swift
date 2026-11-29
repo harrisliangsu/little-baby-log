@@ -8,7 +8,7 @@ struct DockBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Binding var tab: MainTab
     let language: ResolvedLanguage
-    let voice: VoiceSession
+    @ObservedObject var voice: VoiceSession
     let noticeAck: Bool
     let onNotice: () -> Void
     let onBlocked: () -> Void
@@ -45,6 +45,7 @@ struct DockBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityAddTraits(tab == value ? .isSelected : [])
         .accessibilityIdentifier("dock-\(value.id)")
     }
 
@@ -58,20 +59,27 @@ struct DockBar: View {
             .gesture(hold)
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("voice-log")
-            .accessibilityLabel(language == .zh ? "按住说话" : "Hold to talk")
+            .accessibilityLabel(voice.isCapturing
+                ? (language == .zh ? "停止录音" : "Stop recording")
+                : (language == .zh ? "开始录音" : "Start recording"))
+            .accessibilityHint(language == .zh ? "轻点两下开始或停止" : "Double-tap to start or stop")
+            .accessibilityAction {
+                if voice.isCapturing {
+                    voice.release()
+                } else {
+                    startVoice()
+                }
+            }
+            .accessibilityAction(named: Text(language == .zh ? "取消录音" : "Cancel recording")) {
+                if voice.isPresented { voice.discard() }
+            }
     }
 
     private var hold: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if voice.machine.phase == .idle || voice.machine.phase == .denied {
-                    if AIRuntime.access() != .ready {
-                        onBlocked()
-                    } else if !noticeAck {
-                        onNotice()
-                    } else {
-                        voice.pressDown()
-                    }
+                    startVoice()
                 }
                 voice.move(value.translation.height)
             }
@@ -80,6 +88,16 @@ struct DockBar: View {
                     voice.release()
                 }
             }
+    }
+
+    private func startVoice() {
+        if AIRuntime.access() != .ready {
+            onBlocked()
+        } else if !noticeAck {
+            onNotice()
+        } else {
+            voice.pressDown(language: language)
+        }
     }
 
     @ViewBuilder

@@ -37,7 +37,8 @@ final class WidgetSnapshotWriter {
         // A separate context, so the snapshot reflects what's saved and never half-edited objects in the UI.
         // It's reset before each read: a long-lived context would keep serving cached rows.
         let context: NSManagedObjectContext
-        if let existing = readContext {
+        if let existing = readContext,
+           existing.persistentStoreCoordinator === persistence.container.persistentStoreCoordinator {
             context = existing
         } else {
             context = persistence.container.newBackgroundContext()

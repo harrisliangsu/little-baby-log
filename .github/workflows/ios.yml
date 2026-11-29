@@ -9,6 +9,12 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: "Also upload to internal TestFlight (leave off for simulator-only validation)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -177,7 +183,9 @@ jobs:
   testflight-internal:
     name: Internal TestFlight upload
     needs: simulator
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:

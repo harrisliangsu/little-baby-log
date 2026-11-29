@@ -14,6 +14,7 @@ struct ManualNursingSaveTests {
         _ = persistence
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let baby = Baby.create(name: "Beibei", birthDate: now.addingTimeInterval(-86_400), in: ctx)
+        try ctx.save()
         var draft = cardDraft(now: now)
         // The minute row binds minutes, and the draft stores seconds.
         draft.leftSeconds = 1 * 60
@@ -41,6 +42,7 @@ struct ManualNursingSaveTests {
         let (_, ctx) = TestSupport.makeContext()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let baby = Baby.create(name: "Beibei", birthDate: now, in: ctx)
+        try ctx.save()
         var draft = cardDraft(now: now)
         #expect(draft.leftSeconds == 0)
         // Focus has not ended, so Save is given the characters still in the box.
@@ -62,6 +64,7 @@ struct ManualNursingSaveTests {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let baby = Baby.create(name: "Beibei", birthDate: now, in: ctx)
         let other = Baby.create(name: "Other", birthDate: now, in: ctx)
+        try ctx.save()
         var draft = cardDraft(now: now)
         draft.leftSeconds = 0
         draft.rightSeconds = 0
@@ -91,6 +94,7 @@ struct ManualNursingSaveTests {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let baby = Baby.create(name: "Beibei", birthDate: now, in: ctx)
         var draft = EventDraft(kind: .breastfeed, now: now)
+        try ctx.save()
         draft.endDate = nil
         draft.leftSeconds = 0
         #expect(draft.isRunning)
@@ -114,6 +118,7 @@ struct ManualNursingSaveTests {
         let (_, ctx) = TestSupport.makeContext()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let baby = Baby.create(name: "Beibei", birthDate: now, in: ctx)
+        try ctx.save()
         var draft = cardDraft(now: now)
         let outcome = ManualNursingSave.save(
             draft: &draft,
@@ -155,5 +160,23 @@ struct ManualNursingSaveTests {
             now: now
         )
         #expect(face.primary == Copy.none(.zh))
+    }
+
+    @Test func unavailableBabyDoesNotPretendToSaveOrLoseTheDraft() throws {
+        let (_, context) = TestSupport.makeContext()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let unsavedBaby = Baby.create(name: "Unsaved", birthDate: now, in: context)
+        var draft = cardDraft(now: now)
+        let outcome = ManualNursingSave.save(
+            draft: &draft,
+            fields: .init(leftMinutesText: "3", rightMinutesText: ""),
+            baby: unsavedBaby,
+            in: context,
+            now: now
+        )
+        #expect(outcome == .failed)
+        #expect(draft.leftSeconds == 180)
+        #expect(unsavedBaby.isInserted)
+        #expect(try context.fetch(LogEvent.fetchRequest()).isEmpty)
     }
 }

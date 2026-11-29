@@ -52,6 +52,7 @@ struct VoiceCapturePanel: View {
                         .opacity(voice.machine.phase == .recording ? 1 : 0.35)
                 }
             }
+            .accessibilityHidden(true)
             .accessibilityIdentifier("voice-level")
             Text(caption)
                 .font(.headline)
@@ -61,9 +62,18 @@ struct VoiceCapturePanel: View {
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.8))
             }
-            Button(language == .zh ? "取消" : "Cancel") { voice.discard() }
-                .foregroundStyle(.white)
-                .accessibilityIdentifier("voice-discard")
+            HStack(spacing: 16) {
+                Button(language == .zh ? "取消" : "Cancel") { voice.discard() }
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("voice-discard")
+                if voice.isCapturing {
+                    Button(language == .zh ? "停止" : "Stop") { voice.release() }
+                        .foregroundStyle(.white)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityIdentifier("voice-stop")
+                }
+            }
         }
     }
 

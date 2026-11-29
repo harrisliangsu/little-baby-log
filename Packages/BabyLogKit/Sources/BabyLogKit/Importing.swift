@@ -15,6 +15,7 @@ public enum ImportProblem: Equatable, Sendable {
     case unknownUnit(String)
     case unknownValue(String)
     case missingAmount
+    case missingDiaper
     case amountNeedsReview
     case unmappedBaby
 }
@@ -40,6 +41,14 @@ public struct ImportField: Equatable, Sendable {
     public var medicine: String
     public var dose: String
     public var notes: String
+
+    /// Protects the writer and views even when a row comes from a legacy adapter,
+    /// rather than the standard decoder. These are generous storage limits.
+    var hasSafeMeasurements: Bool {
+        let values = [leftSeconds, rightSeconds, pumpedLeftML, pumpedRightML,
+                      weightKg, lengthCm, headCm, amountML ?? 0]
+        return values.allSatisfy { $0.isFinite && (0...1_000_000_000).contains($0) }
+    }
 
     public init() {
         babyName = ""
@@ -77,7 +86,7 @@ public struct ImportFile: Equatable, Sendable {
     public var fileProblems: [ImportProblem]
 }
 
-public enum ImportAction: Equatable, Sendable {
+public enum ImportAction: Hashable, Sendable {
     case insert
     case skipIdempotent
     case skipCandidate
@@ -108,6 +117,15 @@ public struct KnownEvent: Equatable, Sendable {
     public var externalID: String?
     public var kind: EventKind
     public var start: Date
+    public var end: Date?
+    public var leftSeconds: Double
+    public var rightSeconds: Double
+    public var pumpedLeftML: Double
+    public var pumpedRightML: Double
+    public var weightKg: Double
+    public var lengthCm: Double
+    public var headCm: Double
+    public var notes: String
     public var amountML: Double
     public var bottleContent: BottleContent?
     public var diaper: DiaperKind?
@@ -125,7 +143,16 @@ public struct KnownEvent: Equatable, Sendable {
         diaper: DiaperKind? = nil,
         food: String = "",
         medicine: String = "",
-        dose: String = ""
+        dose: String = "",
+        end: Date? = nil,
+        leftSeconds: Double = 0,
+        rightSeconds: Double = 0,
+        pumpedLeftML: Double = 0,
+        pumpedRightML: Double = 0,
+        weightKg: Double = 0,
+        lengthCm: Double = 0,
+        headCm: Double = 0,
+        notes: String = ""
     ) {
         self.babyID = babyID
         self.externalID = externalID
@@ -137,6 +164,15 @@ public struct KnownEvent: Equatable, Sendable {
         self.food = food
         self.medicine = medicine
         self.dose = dose
+        self.end = end
+        self.leftSeconds = leftSeconds
+        self.rightSeconds = rightSeconds
+        self.pumpedLeftML = pumpedLeftML
+        self.pumpedRightML = pumpedRightML
+        self.weightKg = weightKg
+        self.lengthCm = lengthCm
+        self.headCm = headCm
+        self.notes = notes
     }
 }
 
@@ -173,18 +209,21 @@ public enum StandardImporter {
 
     /// Builds a schema-1 CSV from a column mapping. Unmapped sources are dropped. Nothing is written to the store.
     public static func schemaCSV(headers: [String], rows: [[String: String]], mappings: [ColumnMapping]) -> Data {
-        let bySource = Dictionary(uniqueKeysWithValues: mappings.compactMap { mapping -> (String, String)? in
+        let bySource = Dictionary(mappings.compactMap { mapping -> (String, String)? in
             guard let target = mapping.target else { return nil }
             return (mapping.source, target)
-        })
+        }, uniquingKeysWith: { first, _ in first })
         var lines = ["# littlebabylog.import 1", columns.joined(separator: ",")]
         for row in rows {
             var values: [String: String] = [:]
-            for (source, cell) in row {
-                if let target = bySource[source] { values[target] = cell }
+            for source in headers {
+                if let target = bySource[source], let cell = row[source],
+                   values[target] == nil || values[target]?.isEmpty == true {
+                    values[target] = cell
+                }
             }
             if values["schemaVersion"] == nil { values["schemaVersion"] = "1" }
-            lines.append(columns.map { field($0, values[$0] ?? "") }.joined(separator: ","))
+            lines.append(columns.map { CSVExporter.field(values[$0] ?? "") }.joined(separator: ","))
         }
         return Data(lines.joined(separator: "\n").utf8)
     }
@@ -203,25 +242,68 @@ public enum StandardImporter {
         file: ImportFile,
         babies: [KnownBaby],
         events: [KnownEvent],
-        assign: [String: UUID] = [:]
+        assign: [String: UUID] = [:],
+        includeCandidates: Set<Int> = []
     ) -> [PlannedImport] {
-        file.rows.map { row in
+        let validBabyIDs = Set(babies.map(\.id))
+        let byName = Dictionary(grouping: babies) { normalizedName($0.name) }
+        var externalIDs = Set(events.compactMap { event in
+            event.externalID.map { ExternalKey(babyID: event.babyID, value: $0) }
+        })
+        var indexed = Dictionary(grouping: events) { event in
+            EventKey(babyID: event.babyID, kind: event.kind.rawValue, second: second(event.start))
+        }
+        return file.rows.map { row in
             if row.hold {
                 return PlannedImport(line: row.line, action: .hold, problems: row.problems, babyID: nil)
             }
-            if row.blocksImport {
-                return PlannedImport(line: row.line, action: .blocked, problems: row.problems, babyID: nil)
+            if row.blocksImport || !row.field.hasSafeMeasurements {
+                let problems = row.problems.isEmpty ? [.unknownValue("measurement")] : row.problems
+                return PlannedImport(line: row.line, action: .blocked, problems: problems, babyID: nil)
             }
-            guard let babyID = babyID(for: row.field, babies: babies, assign: assign) else {
+            let field = row.field
+            let name = normalizedName(field.babyName)
+            let exact = field.babyId.flatMap { validBabyIDs.contains($0) ? $0 : nil }
+            let assigned = assign[name].flatMap { validBabyIDs.contains($0) ? $0 : nil }
+            let matches = byName[name] ?? []
+            guard let babyID = exact ?? assigned ?? (matches.count == 1 ? matches.first?.id : nil) else {
                 return PlannedImport(line: row.line, action: .unmappedBaby, problems: row.problems + [.unmappedBaby], babyID: nil)
             }
-            if let external = row.field.externalId, events.contains(where: { $0.babyID == babyID && $0.externalID == external }) {
+            guard let kind = field.kind, let start = field.start else {
+                return PlannedImport(line: row.line, action: .blocked, problems: row.problems, babyID: babyID)
+            }
+            let external = field.externalId.map { ExternalKey(babyID: babyID, value: $0) }
+            if let external, externalIDs.contains(external) {
                 return PlannedImport(line: row.line, action: .skipIdempotent, problems: row.problems, babyID: babyID)
             }
-            if let kind = row.field.kind, let start = row.field.start,
-               events.contains(where: { samePayload($0, babyID: babyID, kind: kind, start: start, field: row.field) }) {
+            let bucket = second(start)
+            let candidate = (-1...1).contains { offset in
+                indexed[EventKey(babyID: babyID, kind: kind.rawValue, second: bucket + Double(offset)), default: []]
+                    .contains {
+                        // Distinct source identifiers mark independently recorded events.
+                        (field.externalId == nil || $0.externalID == nil || $0.externalID == field.externalId)
+                            && samePayload($0, start: start, field: field)
+                    }
+            }
+            if candidate && !includeCandidates.contains(row.line) {
                 return PlannedImport(line: row.line, action: .skipCandidate, problems: row.problems, babyID: babyID)
             }
+            if let external { externalIDs.insert(external) }
+            var rightSeconds = field.rightSeconds
+            if kind == .breastfeed, field.leftSeconds + rightSeconds == 0, let end = field.end {
+                rightSeconds = max(0, end.timeIntervalSince(start))
+            }
+            let end = kind == .breastfeed
+                ? field.end.map { _ in start.addingTimeInterval(field.leftSeconds + rightSeconds) }
+                : field.end
+            indexed[EventKey(babyID: babyID, kind: kind.rawValue, second: bucket), default: []].append(
+                KnownEvent(babyID: babyID, externalID: field.externalId, kind: kind, start: start,
+                           amountML: field.amountML ?? 0, bottleContent: field.bottleContent ?? .formula,
+                           diaper: field.diaper, food: field.food, medicine: field.medicine, dose: field.dose,
+                           end: end, leftSeconds: field.leftSeconds, rightSeconds: rightSeconds,
+                           pumpedLeftML: field.pumpedLeftML, pumpedRightML: field.pumpedRightML,
+                           weightKg: field.weightKg, lengthCm: field.lengthCm, headCm: field.headCm, notes: field.notes)
+            )
             return PlannedImport(line: row.line, action: .insert, problems: row.problems, babyID: babyID)
         }
     }
@@ -239,7 +321,10 @@ public enum StandardImporter {
         guard let rows = object["rows"] as? [[String: Any]] else {
             return ImportFile(rows: [], fileProblems: [.missingHeader])
         }
-        return ImportFile(rows: rows.enumerated().map { index, row in parseFields(row, line: index + 1) }, fileProblems: [])
+        let dates = DateReader()
+        return ImportFile(rows: rows.enumerated().map { index, row in
+            parseFields(row, line: index + 1, dates: dates)
+        }, fileProblems: [])
     }
 
     private static func parseCSV(_ text: String) -> ImportFile {
@@ -251,7 +336,11 @@ public enum StandardImporter {
         }
         guard let headerLine = lines.first else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
         let header = parseCSVLine(headerLine)
-        guard Set(header) == Set(columns) else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
+        if header == CSVExporter.columns {
+            return parseAppExport(lines.dropFirst())
+        }
+        guard header.count == columns.count, Set(header) == Set(columns) else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
+        let dates = DateReader()
         let records = lines.dropFirst().enumerated().compactMap { offset, line -> ImportRow? in
             if line.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
             let cells = parseCSVLine(line)
@@ -259,14 +348,50 @@ public enum StandardImporter {
             for (index, name) in header.enumerated() where index < cells.count {
                 dict[name] = cells[index]
             }
-            return parseFields(dict.mapValues { $0 as Any }, line: offset + 2)
+            return parseFields(dict.mapValues { $0 as Any }, line: offset + 2, dates: dates)
         }
         return ImportFile(rows: records, fileProblems: [])
     }
 
-    private static func parseFields(_ raw: [String: Any], line: Int) -> ImportRow {
+    /// The original human-readable export contains events, but no stable baby/event IDs.
+    /// Restore supported event fields by name; this is not a complete device backup.
+    private static func parseAppExport(_ rows: ArraySlice<String>) -> ImportFile {
+        let dates = DateReader()
+        let records = rows.enumerated().compactMap { offset, line -> ImportRow? in
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+            let cells = parseCSVLine(line)
+            func cell(_ index: Int) -> String { cells.indices.contains(index) ? cells[index] : "" }
+            let kind = EventKind.allCases.first { $0.title == cell(1) }
+            var fields: [String: Any] = [
+                "babyName": cell(0), "kind": kind?.rawValue ?? cell(1),
+                "start": cell(2), "end": cell(3), "amountML": cell(7),
+                "bottleContent": BottleContent.allCases.first { $0.title == cell(8) }?.rawValue ?? cell(8),
+                "food": cell(9), "diaper": DiaperKind.allCases.first { $0.title == cell(10) }?.rawValue ?? cell(10),
+                "pumpedLeftML": cell(11), "pumpedRightML": cell(12),
+                "weightKg": cell(13), "lengthCm": cell(14), "headCm": cell(15),
+                "medicine": cell(16), "dose": cell(17), "notes": cell(18),
+            ]
+            // Undo the export's spreadsheet cell guard only for the app's own columns.
+            for key in ["babyName", "food", "medicine", "dose", "notes"] {
+                if let value = fields[key] as? String, value.first == "'" {
+                    let literal = String(value.dropFirst())
+                    if CSVExporter.guarded(literal) == value { fields[key] = literal }
+                }
+            }
+            for (column, key) in [(5, "leftSeconds"), (6, "rightSeconds")] {
+                let value = cell(column)
+                fields[key] = Double(value).map { String($0 * 60) } ?? value
+            }
+            return parseFields(fields, line: offset + 2, dates: dates)
+        }
+        return ImportFile(rows: records, fileProblems: [])
+    }
+
+    private static func parseFields(_ raw: [String: Any], line: Int, dates: DateReader) -> ImportRow {
         var field = ImportField()
         var problems: [ImportProblem] = []
+        let rowVersion = string(raw["schemaVersion"])
+        if !rowVersion.isEmpty && rowVersion != String(version) { problems.append(.unsupportedVersion) }
         field.babyName = string(raw["babyName"])
         field.babyId = UUID(uuidString: string(raw["babyId"]))
         let external = string(raw["externalId"])
@@ -277,7 +402,7 @@ public enum StandardImporter {
         } else {
             problems.append(.unknownKind(kindText))
         }
-        if let start = date(raw["start"]) {
+        if let start = dates.read(raw["start"]) {
             field.start = start
         } else if string(raw["start"]).isEmpty {
             problems.append(.missingStart)
@@ -285,7 +410,7 @@ public enum StandardImporter {
             problems.append(.badDate)
         }
         if !string(raw["end"]).isEmpty {
-            if let end = date(raw["end"]) {
+            if let end = dates.read(raw["end"]) {
                 field.end = end
             } else {
                 problems.append(.badDate)
@@ -296,13 +421,13 @@ public enum StandardImporter {
         }
         let unit = string(raw["amountUnit"]).isEmpty ? "ml" : string(raw["amountUnit"])
         if !string(raw["amountML"]).isEmpty {
-            if let amount = Double(string(raw["amountML"])) {
+            if let amount = Double(string(raw["amountML"])), amount.isFinite {
                 switch unit {
                 case "ml": field.amountML = amount
                 case "oz": field.amountML = VolumeUnit.ounces.milliliters(from: amount)
                 default: problems.append(.unknownUnit(unit))
                 }
-                if let ml = field.amountML, ml < 0 || ml > 2000 { problems.append(.amountNeedsReview) }
+                if let ml = field.amountML, !ml.isFinite || ml < 0 || ml > 2000 { problems.append(.amountNeedsReview) }
             } else {
                 problems.append(.unknownValue(string(raw["amountML"])))
             }
@@ -316,24 +441,36 @@ public enum StandardImporter {
                 problems.append(.unknownValue(string(raw["bottleContent"])))
             }
         }
-        field.leftSeconds = Double(string(raw["leftSeconds"])) ?? 0
-        field.rightSeconds = Double(string(raw["rightSeconds"])) ?? 0
+        func number(_ key: String) -> Double {
+            let value = string(raw[key])
+            guard !value.isEmpty else { return 0 }
+            // A broad storage/formatter limit, not a medical plausibility threshold.
+            guard let number = Double(value), number.isFinite, (0...1_000_000_000).contains(number) else {
+                problems.append(.unknownValue("\(key): \(value)"))
+                return 0
+            }
+            return number
+        }
+        field.leftSeconds = number("leftSeconds")
+        field.rightSeconds = number("rightSeconds")
         if !string(raw["diaper"]).isEmpty {
             if let diaper = DiaperKind(rawValue: string(raw["diaper"])) {
                 field.diaper = diaper
             } else {
                 problems.append(.unknownValue(string(raw["diaper"])))
             }
+        } else if field.kind == .diaper {
+            problems.append(.missingDiaper)
         }
         field.food = string(raw["food"])
-        field.pumpedLeftML = Double(string(raw["pumpedLeftML"])) ?? 0
-        field.pumpedRightML = Double(string(raw["pumpedRightML"])) ?? 0
-        field.weightKg = Double(string(raw["weightKg"])) ?? 0
-        field.lengthCm = Double(string(raw["lengthCm"])) ?? 0
-        field.headCm = Double(string(raw["headCm"])) ?? 0
+        field.pumpedLeftML = number("pumpedLeftML")
+        field.pumpedRightML = number("pumpedRightML")
+        field.weightKg = number("weightKg")
+        field.lengthCm = number("lengthCm")
+        field.headCm = number("headCm")
         field.medicine = string(raw["medicine"])
         field.dose = string(raw["dose"])
-        field.notes = string(raw["notes"])
+        field.notes = raw["notes"] as? String ?? string(raw["notes"])
         return ImportRow(line: line, field: field, problems: problems)
     }
 
@@ -343,34 +480,78 @@ public enum StandardImporter {
         return ""
     }
 
-    private static func date(_ value: Any?) -> Date? {
-        let text = string(value)
-        guard !text.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withColonSeparatorInTimeZone]
-        return formatter.date(from: text)
+    private struct DateReader {
+        private let whole = ISO8601DateFormatter()
+        private let fractional = ISO8601DateFormatter()
+
+        init() {
+            whole.formatOptions = [.withInternetDateTime, .withColonSeparatorInTimeZone]
+            fractional.formatOptions = whole.formatOptions.union(.withFractionalSeconds)
+        }
+
+        func read(_ value: Any?) -> Date? {
+            let text = StandardImporter.string(value)
+            guard !text.isEmpty else { return nil }
+            return whole.date(from: text) ?? fractional.date(from: text)
+        }
     }
 
-    private static func babyID(for field: ImportField, babies: [KnownBaby], assign: [String: UUID]) -> UUID? {
-        if let id = field.babyId, babies.contains(where: { $0.id == id }) { return id }
-        let key = field.babyName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let chosen = assign[key] { return chosen }
-        return babies.first { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key }?.id
+    private struct ExternalKey: Hashable {
+        var babyID: UUID
+        var value: String
     }
 
-    private static func samePayload(_ event: KnownEvent, babyID: UUID, kind: EventKind, start: Date, field: ImportField) -> Bool {
-        guard event.babyID == babyID, event.kind == kind, abs(event.start.timeIntervalSince(start)) < 1 else { return false }
-        switch kind {
+    private struct EventKey: Hashable {
+        var babyID: UUID
+        var kind: String
+        var second: Double
+    }
+
+    private static func second(_ date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate.rounded(.down)
+    }
+
+    private static func normalizedName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func samePayload(_ event: KnownEvent, start: Date, field: ImportField) -> Bool {
+        guard abs(event.start.timeIntervalSince(start)) < 1,
+              event.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                == field.notes.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        func sameEnd(_ a: Date?, _ b: Date?) -> Bool {
+            switch (a, b) {
+            case (nil, nil): return true
+            case let (a?, b?): return abs(a.timeIntervalSince(b)) < 1
+            default: return false
+            }
+        }
+        func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.01 }
+        switch event.kind {
         case .bottle:
-            return abs(event.amountML - (field.amountML ?? 0)) < 0.01 && event.bottleContent == (field.bottleContent ?? .formula)
+            return close(event.amountML, field.amountML ?? 0)
+                && (event.bottleContent ?? .formula) == (field.bottleContent ?? .formula)
         case .diaper:
             return event.diaper == field.diaper
         case .solids:
             return event.food == field.food
         case .medicine:
             return event.medicine == field.medicine && event.dose == field.dose
-        default:
-            return true
+        case .sleep:
+            return sameEnd(event.end, field.end)
+        case .breastfeed:
+            let right = field.leftSeconds + field.rightSeconds == 0
+                ? field.end.map { max(0, $0.timeIntervalSince(start)) } ?? 0
+                : field.rightSeconds
+            return close(event.leftSeconds, field.leftSeconds)
+                && close(event.rightSeconds, right)
+                && sameEnd(event.end, field.end.map { _ in start.addingTimeInterval(field.leftSeconds + right) })
+        case .pump:
+            return sameEnd(event.end, field.end) && close(event.pumpedLeftML, field.pumpedLeftML)
+                && close(event.pumpedRightML, field.pumpedRightML)
+        case .growth:
+            return close(event.weightKg, field.weightKg) && close(event.lengthCm, field.lengthCm)
+                && close(event.headCm, field.headCm)
         }
     }
 
@@ -390,7 +571,7 @@ public enum StandardImporter {
                 } else {
                     quoted.toggle()
                 }
-            } else if !quoted && (character == "\n" || character == "\r") {
+            } else if !quoted && (character == "\n" || character == "\r" || character == "\r\n") {
                 lines.append(current)
                 current = ""
                 if character == "\r", index + 1 < chars.count, chars[index + 1] == "\n" { index += 1 }
@@ -401,13 +582,6 @@ public enum StandardImporter {
         }
         if !current.isEmpty { lines.append(current) }
         return lines
-    }
-
-    private static func field(_ name: String, _ value: String) -> String {
-        if value.contains(",") || value.contains("\"") || value.contains("\n") {
-            return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-        }
-        return value
     }
 
     private static func parseCSVLine(_ line: String) -> [String] {

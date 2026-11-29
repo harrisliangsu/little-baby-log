@@ -23,10 +23,15 @@ enum AIRuntime {
     }
 
     @MainActor
-    static func send(preview: AISendPreview, ticket: Int) async throws -> Data {
+    static func send(
+        preview: AISendPreview,
+        ticket: Int,
+        confirming configuration: AIProviderConfiguration? = nil
+    ) async throws -> Data {
         let access = access()
         let catalog = AIConfigurationCatalog.load()
-        guard let active = catalog.active, active.provider == preview.provider else {
+        guard let active = catalog.active, active.provider == preview.provider,
+              configuration == nil || configuration == active else {
             throw AIClientError.noActiveProvider
         }
         guard access.maySend, let token = AIKeyStore.token(account: active.id.uuidString), !token.isEmpty else {

@@ -9,6 +9,8 @@ public struct DaySummary: Equatable {
     public var bottleML: Double = 0
     public var solidsCount: Int = 0
     public var diapers: [DiaperKind: Int] = [:]
+    /// Separate change entries, including the change generated from a wet record.
+    public var diaperChangeCount: Int = 0
     public var pumpML: Double = 0
     public var medicineCount: Int = 0
 
@@ -25,7 +27,7 @@ public struct DaySummary: Equatable {
             let startsInInterval = start >= interval.start && start < interval.end
             switch event.kind {
             case .sleep:
-                let end = event.endDate ?? now
+                let end = min(event.endDate ?? now, now)
                 let from = max(start, interval.start)
                 let to = min(end, interval.end)
                 if to > from { sleep += to.timeIntervalSince(from) }
@@ -42,7 +44,11 @@ public struct DaySummary: Equatable {
             case .solids:
                 if startsInInterval { solidsCount += 1 }
             case .diaper:
-                if startsInInterval, let kind = event.diaperKind { diapers[kind, default: 0] += 1 }
+                // A wet record's generated change appears on its own care card, not as a second diaper here.
+                if startsInInterval, let kind = event.diaperKind {
+                    if kind == .dry { diaperChangeCount += 1 }
+                    if !WetDiaperLink.isAutomatic(event) { diapers[kind, default: 0] += 1 }
+                }
             case .pump:
                 if startsInInterval { pumpML += event.leftML + event.rightML }
             case .medicine:

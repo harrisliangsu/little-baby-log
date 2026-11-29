@@ -194,7 +194,7 @@ private struct MediumFeeding: View {
                         .buttonStyle(.plain)
                     }
                 }
-                Button(intent: FinishNursingIntent(babyID: baby.id)) {
+                Button(intent: FinishNursingIntent(babyID: baby.id, eventID: nursing.eventID)) {
                     TileLabel(title: language == .zh ? "完成" : "Done", systemImage: "checkmark", tint: .green, filled: true)
                         .frame(maxHeight: 40)
                 }

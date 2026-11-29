@@ -12,6 +12,7 @@ struct KindHistoryView: View {
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @State private var editor: EditorTarget?
     @State private var pendingDelete: LogEvent?
+    @State private var deleteFailed = false
 
     init(baby: Baby, kind: EventKind) {
         self.baby = baby
@@ -56,13 +57,18 @@ struct KindHistoryView: View {
         ) {
             Button(language == .zh ? "删除" : "Delete", role: .destructive) {
                 if let event = pendingDelete {
-                    WetDiaperLink.deleteLinked(to: event, in: context)
-                    context.delete(event)
-                    context.saveIfNeeded()
+                    do {
+                        try WetDiaperLink.deleteRecords([event.objectID], in: context)
+                    } catch {
+                        deleteFailed = true
+                    }
                 }
                 pendingDelete = nil
             }
             Button(language == .zh ? "取消" : "Cancel", role: .cancel) { pendingDelete = nil }
+        }
+        .alert(language == .zh ? "未能删除记录" : "Couldn’t delete the record", isPresented: $deleteFailed) {
+            Button(UICopy.t(.done, language), role: .cancel) {}
         }
     }
 }

@@ -8,26 +8,29 @@ import BabyLogKit
 enum AppIntentActions {
     private static let log = Logger(subsystem: "app.littlebabylog", category: "intents")
 
-    static func nursing(babyID: String, side: BreastSide?) async {
-        await run("nursing", babyID) { id, context in
+    static func nursing(babyID: String, side: BreastSide?) async throws {
+        try await run("nursing", babyID) { id, context in
             WidgetActions.nursing(babyID: id, side: side, in: context)
         }
     }
 
-    static func finishNursing(babyID: String) async {
-        await run("finishNursing", babyID) { id, context in
-            WidgetActions.finishNursing(babyID: id, in: context)
+    static func finishNursing(babyID: String, eventID: String?) async throws {
+        try await run("finishNursing", babyID) { id, context in
+            guard let event = eventID.flatMap(UUID.init(uuidString:)) else { return false }
+            return WidgetActions.finishNursing(babyID: id, expectedEventID: event, in: context)
         }
     }
 
-    static func toggleSleep(babyID: String) async {
-        await run("toggleSleep", babyID) { id, context in
-            WidgetActions.toggleSleep(babyID: id, in: context)
+    static func setSleep(babyID: String, startsSleep: Bool, eventID: String?) async throws {
+        try await run("setSleep", babyID) { id, context in
+            if startsSleep { return WidgetActions.startSleep(babyID: id, in: context) }
+            guard let event = eventID.flatMap(UUID.init(uuidString:)) else { return false }
+            return WidgetActions.finishSleep(babyID: id, expectedEventID: event, in: context)
         }
     }
 
-    static func logDiaper(babyID: String, kind: DiaperKind) async {
-        await run("logDiaper", babyID) { id, context in
+    static func logDiaper(babyID: String, kind: DiaperKind) async throws {
+        try await run("logDiaper", babyID) { id, context in
             WidgetActions.logDiaper(babyID: id, kind: kind, in: context)
         }
     }
@@ -38,17 +41,17 @@ enum AppIntentActions {
         _ name: String,
         _ babyID: String,
         _ action: (UUID, NSManagedObjectContext) -> Bool
-    ) async {
+    ) async throws {
         let persistence = PersistenceController.shared
         guard persistence.loadError == nil, let id = UUID(uuidString: babyID) else {
             log.error("\(name, privacy: .public): store unavailable or bad baby id")
-            return
+            throw IsolatedWriteError.storeUnavailable
         }
-        let context = persistence.viewContext
-        if action(id, context) {
-            context.saveIfNeeded()
-        } else {
-            log.notice("\(name, privacy: .public): baby or timer not found")
+        let changed = try persistence.viewContext.performIsolatedWrite { writer in
+            action(id, writer)
+        }
+        if !changed {
+            log.notice("\(name, privacy: .public): no matching state change")
         }
         await AppServices.syncNow(.intent)
     }

@@ -2,20 +2,6 @@ import Foundation
 import Testing
 @testable import BabyLogKit
 
-struct FormulaPreparedTests {
-    @Test func preparedTotalsAreTheShortcutsAndWaterIsNot() {
-        #expect(FormulaPreparedTable.milliliters == [65, 100, 130, 170, 200])
-        #expect(FormulaPreparedTable.milliliters.count >= 4)
-        #expect(!FormulaPreparedTable.milliliters.contains(60))
-        #expect(!FormulaPreparedTable.milliliters.contains(11))
-        #expect(!FormulaPreparedTable.milliliters.contains(41))
-        #expect(FormulaPreparedTable.prefill(last: 130, pinned: nil) == 130)
-        #expect(FormulaPreparedTable.prefill(last: 11, pinned: nil) == nil)
-        #expect(FormulaPreparedTable.prefill(last: 11, pinned: 11) == 11)
-        #expect(FormulaPreparedTable.prefill(last: nil, pinned: nil) == nil)
-    }
-}
-
 struct VoiceCaptureTests {
     @Test func releaseEditsAndSwipeDiscardsWithoutSending() {
         var machine = VoiceCaptureMachine()
@@ -34,6 +20,20 @@ struct VoiceCaptureTests {
         #expect(machine.release() == .discard)
         #expect(machine.phase == .idle)
         #expect(machine.confirm() == .none)
+    }
+
+    @Test func cancelButtonClearsHoldingAndRecording() {
+        for ready in [false, true] {
+            var machine = VoiceCaptureMachine()
+            _ = machine.pressDown()
+            if ready { _ = machine.captureReady() }
+            _ = machine.move(-80)
+            #expect(machine.discardEdit() == .discard)
+            #expect(machine.phase == .idle)
+            #expect(!machine.cancelArmed)
+            #expect(machine.release() == .none)
+            #expect(machine.confirm() == .none)
+        }
     }
 
     @Test func deniedCaptureDoesNotSend() {

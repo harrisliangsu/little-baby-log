@@ -40,7 +40,7 @@ final class SmokeUITests: XCTestCase {
 
         logFormula(millilitres: "120")
         saveCurrentForm("add-wet")
-        saveCurrentForm("add-dirty")
+        logStoolDetails()
         saveCurrentForm("add-diaper-change")
         saveCurrentForm("add-sleep")
         app.swipeDown()
@@ -51,6 +51,9 @@ final class SmokeUITests: XCTestCase {
         XCTAssertFalse(formula.label.contains("今日"))
         XCTAssertTrue(loggedAge(element("summary-wet").label), "wet card stayed \(element("summary-wet").label) \(saveTrace)")
         XCTAssertTrue(loggedAge(element("summary-dirty").label), "dirty card stayed \(element("summary-dirty").label) \(saveTrace)")
+        XCTAssertTrue(element("summary-dirty").label.contains("量中等"))
+        XCTAssertTrue(element("summary-dirty").label.contains("糊状"))
+        XCTAssertTrue(element("summary-dirty").label.contains("黄色"))
         XCTAssertTrue(loggedAge(element("summary-change").label), "change card stayed \(element("summary-change").label) \(saveTrace)")
         let breast = element("summary-breast")
         let showedDuration = XCTNSPredicateExpectation(
@@ -965,6 +968,27 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(formula.waitForExistence(timeout: 4), "today did not appear after the dock tap")
     }
 
+    func testFormulaOuncesArePersistedAsMilliliters() throws {
+        app.launchArguments += ["-lbl-ui-reset", "-volumeUnit", "ounces"]
+        app.launch()
+        createBabyNamed("Volume test")
+        app.buttons["add-formula"].tap()
+        let amount = app.textFields["bottle-amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["oz"].exists)
+        amount.tap()
+        amount.typeText("2")
+        let save = tapSave("formula-ounces")
+        XCTAssertTrue(save.waitForNonExistence(timeout: 4))
+
+        app.terminate()
+        app.launchArguments = ["-volumeUnit", "milliliters"]
+        app.launch()
+        let card = element("summary-formula")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.label.contains("59"), "Expected 2 oz ≈ 59 mL, got \(card.label)")
+    }
+
     func testBottomOfTodayStaysInteractive() throws {
         app.launchArguments += ["-lbl-ui-reset"]
         app.launch()
@@ -1083,7 +1107,12 @@ final class SmokeUITests: XCTestCase {
         assertRendered("dark", name: "cycle-dark-sheet")
         app.buttons["caregiver-relation-cancel"].tap()
         XCTAssertTrue(app.buttons["caregiver-relation-cancel"].waitForNonExistence(timeout: 4))
-        popNavigation()
+        // The explicit dark choice must survive a cold launch while the simulated device is light.
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "-lbl-ui-reset" }
+        app.launch()
+        captureCheckedAppearance("dark", name: "cycle-dark-relaunch")
+        tab("设置").tap()
         app.descendants(matching: .any)["settings-module-appearance"].tap()
         chooseAppearance("light")
         assertRendered("light", name: "cycle-light-again")
@@ -1179,15 +1208,40 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func chooseAppearance(_ raw: String) {
-        let option = app.descendants(matching: .any)["appearance-\(raw)"]
+        let option = app.buttons["appearance-\(raw)"]
         XCTAssertTrue(option.waitForExistence(timeout: 4))
-        option.tap()
+        XCTAssertGreaterThanOrEqual(option.frame.height, 44)
+        // The middle of the row is blank between the label and checkmark.
+        // It is still part of the tap target.
+        option.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "selected"), object: option)
+        XCTAssertEqual(XCTWaiter().wait(for: [selected], timeout: 8), .completed)
         let probe = app.descendants(matching: .any)["appearance-scheme"]
-        let expected = raw == "system" ? "dark" : raw
         if raw != "system" {
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: probe)
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", raw), object: probe)
             XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 8), .completed, "scheme stayed \(probe.label)")
         }
+    }
+
+    func testDailySummaryDrillsDownToSavedRecord() throws {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
+        app.launch()
+        createBabyNamed("Daily Summary")
+        logFormula(millilitres: "120")
+
+        tab("历史").tap()
+        let day = app.buttons.matching(identifier: "daily-summary-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 6))
+        XCTAssertTrue(element("daily-summary-metric-bottle").label.contains("120"))
+        day.tap()
+
+        let close = app.buttons["daily-summary-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let event = app.buttons.matching(identifier: "recap-entry").firstMatch
+        for _ in 0..<4 where !event.isHittable { app.swipeUp() }
+        XCTAssertTrue(event.isHittable)
+        event.tap()
+        XCTAssertTrue(app.textFields["bottle-amount"].waitForExistence(timeout: 5))
     }
 
     func testReviewSurfacesLeaveScreenshots() throws {
@@ -1255,7 +1309,7 @@ final class SmokeUITests: XCTestCase {
         tab("历史").tap()
         XCTAssertTrue(app.navigationBars["历史"].waitForExistence(timeout: 4))
         shot("review-15-history")
-        app.buttons["列表"].tap()
+        app.buttons["全部记录"].tap()
         let entry = app.buttons["history-entry"]
         XCTAssertTrue(entry.waitForExistence(timeout: 4))
         entry.tap()
@@ -1353,6 +1407,26 @@ final class SmokeUITests: XCTestCase {
             app.swipeUp()
             swipes += 1
         }
+    }
+
+    private func logStoolDetails() {
+        tap("add-dirty")
+        let save = app.buttons["save-entry"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        for identifier in ["stool-color-yellow", "stool-amount-medium", "stool-texture-pasty"] {
+            let option = app.buttons[identifier]
+            for _ in 0..<6 where !option.isHittable { app.swipeUp() }
+            XCTAssertTrue(option.isHittable, identifier)
+            option.tap()
+        }
+        let change = app.switches["diaper-companion-change"]
+        for _ in 0..<6 where !change.isHittable { app.swipeUp() }
+        XCTAssertTrue(change.isHittable)
+        XCTAssertEqual(change.value as? String, "1")
+        XCTAssertEqual(app.switches["diaper-companion-pee"].value as? String, "0")
+        setSwitch(change, on: false)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
     }
 
     private func openForm(_ identifier: String, shotName: String, check: (() -> Void)?) {

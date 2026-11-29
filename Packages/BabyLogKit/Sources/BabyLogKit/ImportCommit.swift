@@ -13,7 +13,7 @@ public struct ImportUndoResult: Equatable, Sendable {
 }
 
 public enum ImportCommit {
-    /// Inserts the planned rows in one save. A failed save rolls the context back.
+    /// Inserts the planned rows in one save. A failed save discards only this batch.
     /// Does not update or delete rows that were already there.
     public static func apply(
         file: ImportFile,
@@ -23,11 +23,30 @@ public enum ImportCommit {
         now: Date = Date()
     ) throws -> ImportCommitResult {
         let batchID = UUID()
+        guard file.fileProblems.isEmpty else {
+            return ImportCommitResult(batchID: batchID, inserted: 0, skipped: plan.count)
+        }
+        let babyObjectIDs = babies.mapValues(\.objectID)
+        return try context.performIsolatedWrite { writer in
+            try apply(file: file, plan: plan, babyObjectIDs: babyObjectIDs, in: writer, now: now, batchID: batchID)
+        }
+    }
+
+    private static func apply(
+        file: ImportFile,
+        plan: [PlannedImport],
+        babyObjectIDs: [UUID: NSManagedObjectID],
+        in context: NSManagedObjectContext,
+        now: Date,
+        batchID: UUID
+    ) throws -> ImportCommitResult {
         var inserted = 0
         var skipped = 0
+        let rowsByLine = Dictionary(file.rows.map { ($0.line, $0) }, uniquingKeysWith: { first, _ in first })
+        var babies: [UUID: Baby] = [:]
         for item in plan {
-            guard item.action == .insert, let babyID = item.babyID, let baby = babies[babyID],
-                  let row = file.rows.first(where: { $0.line == item.line }),
+            guard item.action == .insert, let babyID = item.babyID, let objectID = babyObjectIDs[babyID],
+                  let row = rowsByLine[item.line], !row.hold, !row.blocksImport, row.field.hasSafeMeasurements,
                   let kind = row.field.kind, let start = row.field.start else {
                 skipped += 1
                 continue
@@ -35,6 +54,13 @@ public enum ImportCommit {
             if kind == .diaper, row.field.diaper == nil {
                 skipped += 1
                 continue
+            }
+            let baby: Baby
+            if let cached = babies[babyID] {
+                baby = cached
+            } else {
+                baby = try context.savedRecord(objectID, as: Baby.self)
+                babies[babyID] = baby
             }
             let event = LogEvent.create(kind: kind, for: baby, start: start, in: context)
             var draft = EventDraft(kind: kind, now: start)
@@ -63,6 +89,10 @@ public enum ImportCommit {
             draft.apply(to: event, now: now)
             if kind == .sleep || kind == .pump {
                 event.endDate = row.field.end
+            } else if kind == .breastfeed, row.field.end == nil {
+                // Running/paused nursing still stores already banked time per side.
+                event.leftSeconds = draft.leftSeconds
+                event.rightSeconds = draft.rightSeconds
             }
             event.importBatchID = batchID
             event.externalID = row.field.externalId
@@ -70,32 +100,26 @@ public enum ImportCommit {
             event.modifiedAt = now
             inserted += 1
         }
-        if context.hasChanges {
-            do {
-                try context.save()
-            } catch {
-                context.rollback()
-                throw error
-            }
-        }
         return ImportCommitResult(batchID: batchID, inserted: inserted, skipped: skipped)
     }
 
     /// Deletes unedited rows from this batch. Edited rows and every other record stay.
     public static func undo(batchID: UUID, in context: NSManagedObjectContext) throws -> ImportUndoResult {
-        let request = LogEvent.fetchRequest()
-        let events = try context.fetch(request)
-        var deleted = 0
-        var kept = 0
-        for event in events where event.importBatchID == batchID {
-            if event.modifiedAt == event.createdAt {
-                context.delete(event)
-                deleted += 1
-            } else {
-                kept += 1
+        try context.performIsolatedWrite { writer in
+            let request = LogEvent.fetchRequest()
+            request.predicate = NSPredicate(format: "importBatchID == %@", batchID as NSUUID)
+            let events = try writer.fetch(request)
+            var deleted = 0
+            var kept = 0
+            for event in events {
+                if event.modifiedAt == event.createdAt {
+                    writer.delete(event)
+                    deleted += 1
+                } else {
+                    kept += 1
+                }
             }
+            return ImportUndoResult(deleted: deleted, keptBecauseEdited: kept)
         }
-        if context.hasChanges { try context.save() }
-        return ImportUndoResult(deleted: deleted, keptBecauseEdited: kept)
     }
 }

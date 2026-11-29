@@ -22,6 +22,15 @@ struct HomeLayoutLanguageTests {
         #expect(resolved.contains(.formula))
     }
 
+    @Test func preferencePreservesOrderUntilRecommendedCardsAreApplied() {
+        let original = BabyHomeLayout(preference: .mixed, cards: [.sleep, .wet, .formula], detailCards: [.sleep])
+        let changed = original.settingPreference(.breast)
+        #expect(changed.preference == .breast)
+        #expect(changed.cards == [.sleep, .wet, .formula])
+        #expect(changed.detailCards == [.sleep])
+        #expect(changed.applyingSuggestedCards().cards == FeedPreference.breast.suggestedCards)
+    }
+
     @Test func reorderAndHide() {
         var layout = BabyHomeLayout()
         layout = layout.moving(.formula, up: true)

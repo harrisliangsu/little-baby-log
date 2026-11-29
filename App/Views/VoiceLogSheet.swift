@@ -176,7 +176,7 @@ struct VoiceLogSheet: View {
             return
         }
         phase = .recording
-        if let started = await speech.start() {
+        if let started = await speech.start(language: language) {
             anchor = started
         } else {
             failure = language == .zh ? "没识别出来" : "Nothing recognized"
@@ -279,11 +279,7 @@ struct VoiceLogSheet: View {
     }
 
     private func persist(_ item: VoiceItemDraft) -> Bool {
-        guard let draft = item.eventDraft(),
-              let target = babies.first(where: { $0.displayName == item.assignedBabyName }) else { return false }
-        let event = LogEvent.create(kind: draft.kind, for: target, start: draft.startDate, in: context)
-        draft.apply(to: event)
-        return context.saveIfNeeded()
+        AIChatCommit.save(item, babies: Array(babies), in: context)
     }
 
     private func edit(_ item: VoiceItemDraft) {

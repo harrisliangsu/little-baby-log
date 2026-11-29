@@ -200,9 +200,10 @@ public enum ReminderPlanner {
         babies: [ReminderBaby],
         now: Date,
         calendar: Calendar = .current,
-        locale: Locale = .autoupdatingCurrent
+        locale: Locale = .autoupdatingCurrent,
+        language: ResolvedLanguage = .en
     ) -> [ReminderRequest] {
-        let planned = babies.flatMap { requests(for: $0, now: now, calendar: calendar, locale: locale) }
+        let planned = babies.flatMap { requests(for: $0, now: now, calendar: calendar, locale: locale, language: language) }
         return CareRulePlanner.fairlyLimited(planned)
     }
 
@@ -210,15 +211,16 @@ public enum ReminderPlanner {
         for baby: ReminderBaby,
         now: Date,
         calendar: Calendar = .current,
-        locale: Locale = .autoupdatingCurrent
+        locale: Locale = .autoupdatingCurrent,
+        language: ResolvedLanguage = .en
     ) -> [ReminderRequest] {
         var result: [ReminderRequest] = []
         // Saved rules replace the older feed-interval and daily rows so the two don't both fire.
         let rulesOn = !baby.settings.rules.isEmpty
-        if !rulesOn, let request = feedIntervalRequest(for: baby, now: now, calendar: calendar) { result.append(request) }
-        if let request = napWindowRequest(for: baby, now: now, calendar: calendar, locale: locale) { result.append(request) }
-        if !rulesOn { result += dailyRequests(for: baby) }
-        result += CareRulePlanner.requests(for: baby, now: now, calendar: calendar)
+        if !rulesOn, let request = feedIntervalRequest(for: baby, now: now, calendar: calendar, language: language) { result.append(request) }
+        if let request = napWindowRequest(for: baby, now: now, calendar: calendar, locale: locale, language: language) { result.append(request) }
+        if !rulesOn { result += dailyRequests(for: baby, language: language) }
+        result += CareRulePlanner.requests(for: baby, now: now, calendar: calendar, language: language)
         return result
     }
 
@@ -251,21 +253,21 @@ public enum ReminderPlanner {
         return (due, anchorDate)
     }
 
-    static func feedIntervalRequest(for baby: ReminderBaby, now: Date, calendar: Calendar) -> ReminderRequest? {
+    static func feedIntervalRequest(for baby: ReminderBaby, now: Date, calendar: Calendar, language: ResolvedLanguage = .en) -> ReminderRequest? {
         guard let feed = baby.lastFeed,
               let (fire, since) = nextFeedDue(settings: baby.settings.feedEvery, lastFeed: feed, now: now, calendar: calendar)
         else { return nil }
-        let name = displayName(baby.name)
+        let name = displayName(baby.name, language: language)
         let info = FeedReminderInfo(babyName: name, feedStart: feed.start, since: since, kind: feed.kind, lastSide: feed.lastSide)
-        return feedRequest(babyID: baby.id, identifier: ReminderIdentifier.feedInterval(babyID: baby.id), info: info, fire: fire)
+        return feedRequest(babyID: baby.id, identifier: ReminderIdentifier.feedInterval(babyID: baby.id), info: info, fire: fire, language: language)
     }
 
-    private static func feedRequest(babyID: UUID, identifier: String, info: FeedReminderInfo, fire: Date) -> ReminderRequest {
+    private static func feedRequest(babyID: UUID, identifier: String, info: FeedReminderInfo, fire: Date, language: ResolvedLanguage) -> ReminderRequest {
         ReminderRequest(
             identifier: identifier,
             babyID: babyID,
-            title: "Time to feed \(info.babyName)",
-            body: feedBody(info: info, firesAt: fire),
+            title: language == .zh ? "该给\(info.babyName)喂奶了" : "Time to feed \(info.babyName)",
+            body: feedBody(info: info, firesAt: fire, language: language),
             categoryIdentifier: ReminderCategory.feed,
             urgency: .timeSensitive,
             trigger: .date(fire),
@@ -274,9 +276,18 @@ public enum ReminderPlanner {
     }
 
     /// "It's been 3h since Juniper's last feed (Right side). Next: Left"
-    static func feedBody(info: FeedReminderInfo, firesAt fire: Date) -> String {
+    static func feedBody(info: FeedReminderInfo, firesAt fire: Date, language: ResolvedLanguage = .en) -> String {
         let elapsed = fire.timeIntervalSince1970 - info.since
         let rounded = max(60, (elapsed / 60).rounded() * 60)
+        if language == .zh {
+            var text = "距上次喂奶已过 \(Copy.duration(rounded, .zh))"
+            if info.kind == .bottle {
+                text += "（奶瓶）"
+            } else if let side = info.lastSide {
+                text += "（\(UICopy.side(side, .zh))侧）。下次：\(UICopy.side(side.other, .zh))侧"
+            }
+            return text
+        }
         var text = "It's been \(DurationFormat.short(rounded)) since \(info.babyName)'s last feed"
         if info.kind == .bottle {
             text += " (bottle)"
@@ -299,7 +310,8 @@ public enum ReminderPlanner {
         for baby: ReminderBaby,
         now: Date,
         calendar: Calendar,
-        locale: Locale
+        locale: Locale,
+        language: ResolvedLanguage = .en
     ) -> ReminderRequest? {
         let settings = baby.settings.napWindow
         guard settings.isEnabled, let birthDate = baby.birthDate,
@@ -311,15 +323,16 @@ public enum ReminderPlanner {
         let fire = prediction.window.start.addingTimeInterval(-settings.lead)
         guard fire > now else { return nil }
 
-        let name = displayName(baby.name)
+        let name = displayName(baby.name, language: language)
         let noun = prediction.kind == .nap ? "nap" : "bedtime"
         let minutes = Int(settings.lead / 60)
         let range = PredictionText.clockRange(of: prediction.window, calendar: calendar, locale: locale)
+        let sleepLabel = prediction.kind == .nap ? "小睡" : "就寝"
         return ReminderRequest(
             identifier: ReminderIdentifier.napWindow(babyID: baby.id),
             babyID: baby.id,
-            title: prediction.kind == .nap ? "Nap window coming up" : "Bedtime coming up",
-            body: "\(name)'s \(noun) window opens in \(minutes) min (\(range))",
+            title: language == .zh ? "快到\(sleepLabel)时间了" : (prediction.kind == .nap ? "Nap window coming up" : "Bedtime coming up"),
+            body: language == .zh ? "\(name)的\(sleepLabel)时段将在 \(minutes) 分钟后开始（\(range)）" : "\(name)'s \(noun) window opens in \(minutes) min (\(range))",
             urgency: .active,
             trigger: .date(fire),
             userInfo: [ReminderUserInfoKey.babyID: baby.id.uuidString]
@@ -328,22 +341,30 @@ public enum ReminderPlanner {
 
     // MARK: Daily reminders
 
-    static func dailyRequests(for baby: ReminderBaby) -> [ReminderRequest] {
-        let name = displayName(baby.name)
+    static func dailyRequests(for baby: ReminderBaby, language: ResolvedLanguage = .en) -> [ReminderRequest] {
+        let name = displayName(baby.name, language: language)
         return baby.settings.daily
             .filter(\.isEnabled)
             .sorted { ($0.minutesOfDay, $0.id.uuidString) < ($1.minutesOfDay, $1.id.uuidString) }
             .map { reminder in
                 let body: String
+                let zhTitle: String
                 switch reminder.kind {
-                case .feed: body = "Time to feed \(name)."
-                case .medicine: body = "Medicine for \(name)."
-                case .custom: body = "Reminder for \(name)."
+                case .feed:
+                    zhTitle = "喂奶时间"
+                    body = language == .zh ? "该给\(name)喂奶了。" : "Time to feed \(name)."
+                case .medicine:
+                    zhTitle = "用药时间"
+                    body = language == .zh ? "该记录\(name)的用药了。" : "Medicine for \(name)."
+                case .custom:
+                    zhTitle = "提醒"
+                    body = language == .zh ? "\(name)的提醒。" : "Reminder for \(name)."
                 }
+                let customLabel = reminder.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 return ReminderRequest(
                     identifier: ReminderIdentifier.daily(babyID: baby.id, reminderID: reminder.id),
                     babyID: baby.id,
-                    title: reminder.displayLabel,
+                    title: language == .zh && customLabel.isEmpty ? zhTitle : reminder.displayLabel,
                     body: body,
                     categoryIdentifier: reminder.kind == .feed ? ReminderCategory.feed : nil,
                     urgency: reminder.kind == .custom ? .active : .timeSensitive,
@@ -364,14 +385,15 @@ public enum ReminderPlanner {
         urgency: ReminderUrgency,
         userInfo: [String: String],
         now: Date,
-        delay: TimeInterval = TimeInterval(ReminderCategory.snoozeMinutes * 60)
+        delay: TimeInterval = TimeInterval(ReminderCategory.snoozeMinutes * 60),
+        language: ResolvedLanguage = .en
     ) -> ReminderRequest? {
         guard let babyID = userInfo[ReminderUserInfoKey.babyID].flatMap(UUID.init(uuidString:)) else { return nil }
         let fire = now.addingTimeInterval(delay)
         let ruleID = userInfo[ReminderUserInfoKey.ruleID].flatMap(UUID.init(uuidString:))
         let snoozeID = ruleID.map { ReminderIdentifier.snooze(babyID: babyID, ruleID: $0) } ?? ReminderIdentifier.snooze(babyID: babyID)
         if let info = FeedReminderInfo(userInfo: userInfo) {
-            return feedRequest(babyID: babyID, identifier: snoozeID, info: info, fire: fire)
+            return feedRequest(babyID: babyID, identifier: snoozeID, info: info, fire: fire, language: language)
         }
         return ReminderRequest(
             identifier: snoozeID,
@@ -404,8 +426,8 @@ public enum ReminderPlanner {
         return abs(feed.start.timeIntervalSince1970 - info.feedStart) > 0.5
     }
 
-    private static func displayName(_ name: String) -> String {
+    private static func displayName(_ name: String, language: ResolvedLanguage) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Baby" : trimmed
+        return trimmed.isEmpty ? (language == .zh ? "宝宝" : "Baby") : trimmed
     }
 }

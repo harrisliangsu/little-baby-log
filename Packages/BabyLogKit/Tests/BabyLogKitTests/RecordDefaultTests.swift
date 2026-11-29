@@ -12,22 +12,51 @@ struct RecordDefaultTests {
         return event
     }
 
-    @Test func formulaUsesThePreparedTotalAndTimeIsNow() throws {
+    @Test func formulaUsesRecentIntakeAverageForOneBabyAndRoundsUp() throws {
         let (_, context) = TestSupport.makeContext()
-        let baby = Baby.create(name: "Ada", birthDate: .now, in: context)
-        _ = bottle(context, baby, ml: 11, content: .formula, at: Date().addingTimeInterval(-3600))
-        _ = bottle(context, baby, ml: 130, content: .formula, at: Date().addingTimeInterval(-7200))
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let baby = Baby.create(name: "Ada", birthDate: now, in: context)
+        let other = Baby.create(name: "Bo", birthDate: now, in: context)
+        for (offset, amount) in [11.0, 129, 114, 120].enumerated() {
+            _ = bottle(context, baby, ml: amount, content: .formula, at: now.addingTimeInterval(Double(-(offset + 1) * 3600)))
+        }
+        _ = bottle(context, baby, ml: 129, content: .formula, at: now.addingTimeInterval(-7_200)) // duplicate
+        _ = bottle(context, baby, ml: 180, content: .breastMilk, at: now.addingTimeInterval(-60))
+        _ = bottle(context, other, ml: 200, content: .formula, at: now.addingTimeInterval(-90))
+        _ = bottle(context, baby, ml: 180, content: .formula, at: now.addingTimeInterval(-20 * 86_400))
         let events = try context.fetch(LogEvent.fetchRequest())
-        let now = Date()
-        let draft = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: events, now: now)
-        #expect(draft.amountML == 0)
-        let onlyOffTable = [bottle(context, baby, ml: 83, content: .formula, at: Date())]
-        let off = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: onlyOffTable, now: now)
-        #expect(off.amountML == 0)
-        let pinned = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: onlyOffTable, now: now, formulaPin: 40)
-        #expect(pinned.amountML == 40)
-        #expect(abs(draft.startDate.timeIntervalSince(now)) < 2)
+        let draft = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: events, now: now, formulaBaby: baby)
+        #expect(draft.amountML == 130) // (129 + 114 + 120) / 3 = 121
+        #expect(draft.startDate == now)
         #expect(draft.notes.isEmpty)
+    }
+
+    @Test func sparseOrInconsistentIntakeRemainsBlank() {
+        let (_, context) = TestSupport.makeContext()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let baby = Baby.create(name: "Ada", birthDate: now, in: context)
+        let tiny = bottle(context, baby, ml: 11, content: .formula, at: now)
+        let partial = bottle(context, baby, ml: 22, content: .formula, at: now.addingTimeInterval(-3_600))
+        let full = bottle(context, baby, ml: 150, content: .formula, at: now.addingTimeInterval(-7_200))
+        #expect(RecordDefaults.newDraft(kind: .bottle, events: [tiny], now: now, formulaBaby: baby).amountML == 0)
+        #expect(RecordDefaults.newDraft(kind: .bottle, events: [tiny, partial, full], now: now, formulaBaby: baby).amountML == 0)
+        #expect(tiny.amountML == 11) // valid manually recorded intake is not rewritten
+    }
+
+    @Test func clusteredTinyTopUpsAndVeryLargeAmountsDoNotSeedDefaults() {
+        let (_, context) = TestSupport.makeContext()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let baby = Baby.create(name: "Ada", birthDate: now, in: context)
+        let tiny = (1...3).map {
+            bottle(context, baby, ml: 11, content: .formula, at: now.addingTimeInterval(Double(-$0 * 3600)))
+        }
+        let large = (1...3).map {
+            bottle(context, baby, ml: 700, content: .formula, at: now.addingTimeInterval(Double(-$0 * 7200)))
+        }
+        #expect(RecordDefaults.recentFormulaDefault(events: tiny, baby: baby, now: now) == nil)
+        #expect(RecordDefaults.recentFormulaDefault(events: large, baby: baby, now: now) == nil)
+        #expect(tiny.allSatisfy { $0.amountML == 11 })
+        #expect(large.allSatisfy { $0.amountML == 700 })
     }
 
     @Test func medicineKeepsTheNameAndDropsTheDose() throws {

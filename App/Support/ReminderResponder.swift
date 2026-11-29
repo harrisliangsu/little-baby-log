@@ -1,6 +1,7 @@
 import CoreData
 import Foundation
 import UIKit
+import UserNotifications
 import os
 import BabyLogKit
 
@@ -66,23 +67,20 @@ enum ReminderResponder {
         guard let babyID else { return }
         let persistence = PersistenceController.shared
         guard persistence.loadError == nil else { return }
-        let context = persistence.viewContext
-
-        // Start means start: if this side is already running, leave it alone rather than pausing it.
-        let alreadyRunning = (try? context.fetch(Baby.fetchRequest()))?
-            .first(where: { $0.uuid == babyID })
-            .flatMap { baby in
-                (try? context.fetch(LogEvent.requestRunning(baby: baby)))?
-                    .first(where: { $0.kind == .breastfeed })
+        do {
+            try persistence.viewContext.performIsolatedWrite { writer in
+                let request = Baby.fetchRequest()
+                request.predicate = NSPredicate(format: "uuid == %@", babyID as CVarArg)
+                request.fetchLimit = 1
+                guard let baby = try writer.fetch(request).first else { return }
+                // Start means start: if this side is already running, don't pause it.
+                let running = try writer.fetch(LogEvent.requestRunning(baby: baby)).first { $0.kind == .breastfeed }
+                guard running?.activeSide != side else { return }
+                WidgetActions.nursing(babyID: babyID, side: side, in: writer)
             }
-            .map { $0.activeSide == side } ?? false
-
-        if !alreadyRunning {
-            if WidgetActions.nursing(babyID: babyID, side: side, in: context) {
-                context.saveIfNeeded()
-            } else {
-                log.notice("startNursing: baby not found")
-            }
+        } catch {
+            log.error("Couldn't save the notification action: \(error.localizedDescription, privacy: .private)")
+            return
         }
         await AppServices.syncNow(.intent)
         keepAliveForSync()
@@ -104,6 +102,9 @@ enum ReminderResponder {
         guard let index = settings.rules.firstIndex(where: { $0.id == ruleID }) else { return }
         settings.rules[index].acknowledgedAt = Date()
         store.save(settings, for: babyID)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: [ReminderIdentifier.snooze(babyID: babyID, ruleID: ruleID)]
+        )
         await ReminderScheduler.shared.refresh()
     }
 
@@ -114,7 +115,8 @@ enum ReminderResponder {
             categoryIdentifier: response.categoryIdentifier.isEmpty ? nil : response.categoryIdentifier,
             urgency: .timeSensitive,
             userInfo: response.userInfo,
-            now: Date()
+            now: Date(),
+            language: L10n.resolved
         ) else { return }
         await ReminderScheduler.shared.schedule(request)
     }

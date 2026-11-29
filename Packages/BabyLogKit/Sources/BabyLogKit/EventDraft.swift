@@ -15,6 +15,7 @@ public struct EventDraft: Equatable {
     public var foodName: String
     public var solids: SolidsDetail
     public var diaperKind: DiaperKind
+    public var stoolDetail: StoolDetail
     public var leftML: Double
     public var rightML: Double
     public var weightKg: Double
@@ -38,6 +39,7 @@ public struct EventDraft: Equatable {
         self.foodName = ""
         self.solids = .empty
         self.diaperKind = .wet
+        self.stoolDetail = .empty
         self.leftML = 0
         self.rightML = 0
         self.weightKg = 0
@@ -101,8 +103,11 @@ public struct EventDraft: Equatable {
         self.amountML = event.amountML
         self.bottleContent = event.bottleContent ?? .formula
         self.foodName = event.foodName ?? ""
-        self.solids = SolidsDetail.reading(foodName: event.foodName, json: event.solidsDetail)
+        if event.kind == .solids {
+            self.solids = SolidsDetail.reading(foodName: event.foodName, json: event.solidsDetail)
+        }
         self.diaperKind = event.diaperKind ?? .wet
+        self.stoolDetail = event.stoolDetail
         self.leftML = event.leftML
         self.rightML = event.rightML
         self.weightKg = event.weightKg
@@ -116,6 +121,10 @@ public struct EventDraft: Equatable {
 
     /// nil when savable.
     public var validationMessage: String? {
+        if !startDate.timeIntervalSinceReferenceDate.isFinite ||
+            endDate?.timeIntervalSinceReferenceDate.isFinite == false {
+            return "Enter a valid time."
+        }
         if startDate > Date.now.addingTimeInterval(60) {
             return "The start time can't be in the future."
         }
@@ -126,15 +135,21 @@ public struct EventDraft: Equatable {
                 if endDate.timeIntervalSince(startDate) > 24 * 3600 { return "A sleep can't be longer than 24 hours." }
             }
         case .breastfeed:
+            if ![leftSeconds, rightSeconds].allSatisfy({ $0.isFinite && $0 >= 0 }) {
+                return "Enter a valid nursing duration."
+            }
             if !isRunning, leftSeconds + rightSeconds <= 0 {
                 return "Enter how long you nursed on at least one side."
             }
         case .bottle:
-            if amountML <= 0 { return "Enter the amount." }
+            if !amountML.isFinite || amountML <= 0 { return "Enter the amount." }
         case .pump:
-            if leftML + rightML <= 0 { return "Enter the amount pumped." }
+            if ![leftML, rightML, pumpDuration].allSatisfy({ $0.isFinite && $0 >= 0 }) || leftML + rightML <= 0 {
+                return "Enter the amount pumped."
+            }
         case .growth:
-            if weightKg <= 0, lengthCm <= 0, headCm <= 0 { return "Enter at least one measurement." }
+            if ![weightKg, lengthCm, headCm].allSatisfy({ $0.isFinite && $0 >= 0 }) ||
+                (weightKg == 0 && lengthCm == 0 && headCm == 0) { return "Enter at least one measurement." }
         case .medicine:
             if medicineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Enter the medicine name." }
         case .solids, .diaper:
@@ -173,6 +188,7 @@ public struct EventDraft: Equatable {
         case .diaper:
             event.endDate = nil
             event.diaperKind = diaperKind
+            event.stoolDetail = stoolDetail
         case .pump:
             event.leftML = leftML
             event.rightML = rightML

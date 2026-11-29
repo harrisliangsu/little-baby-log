@@ -74,8 +74,14 @@ struct ImportManualMapSheet: View {
 
 /// Confirms, then sends only the extracted text to the current chat endpoint.
 struct ImportAssistSheet: View {
-    let excerpt: String
     var onFile: (ImportFile) -> Void
+    @State private var editableExcerpt: String
+    @State private var consent: ImportAssistConsent?
+
+    init(excerpt: String, onFile: @escaping (ImportFile) -> Void) {
+        _editableExcerpt = State(initialValue: excerpt)
+        self.onFile = onFile
+    }
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
@@ -91,11 +97,14 @@ struct ImportAssistSheet: View {
             Form {
                 Section {
                     Text(language == .zh
-                         ? "文件里的文字可能包含宝宝的健康记录，将发给当前的 AI 供应商。密钥不会发出。当前接口不能直接读二进制或未知备份。"
-                         : "Text from the file may include health notes and will be sent to the current assistant. The key is not sent. This chat API cannot read raw binary or an unknown backup.")
+                         ? "文件文字可能包含宝宝的健康记录。发送前可删减；下一步会显示接收方与完整发送内容。"
+                         : "File text may include health notes. You can remove details before sending; the next step shows the recipient and full text.")
                 }
                 Section {
-                    Text(excerpt).font(.footnote).lineLimit(8)
+                    TextEditor(text: $editableExcerpt)
+                        .font(.footnote)
+                        .frame(minHeight: 200)
+                        .accessibilityLabel(language == .zh ? "待发送的文件文字" : "File text to send")
                 }
                 if let errorText {
                     Text(errorText).foregroundStyle(.red)
@@ -109,30 +118,44 @@ struct ImportAssistSheet: View {
                         .accessibilityIdentifier("import-assist-cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(language == .zh ? "确认发送" : "Send") { Task { await send() } }
-                        .disabled(sending)
+                    Button(language == .zh ? "预览" : "Review") { showPreview() }
+                        .disabled(sending || editableExcerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("import-assist-send")
                 }
+            }
+            .sheet(item: $consent) { item in
+                AIConsentSheet(preview: item.preview) {
+                    guard !sending else { return }
+                    sending = true
+                    AITasks.shared.run { await send(item) }
+                }
+                .adoptedAppearance()
             }
         }
     }
 
-    private func send() async {
-        guard AIRuntime.access().maySend else {
+    private func showPreview() {
+        guard let active = AIConfigurationCatalog.load().active, AIRuntime.access().maySend else {
             errorText = language == .zh ? "AI 已关闭，没有发送。" : "The assistant is off. Nothing was sent."
             return
         }
-        sending = true
-        defer { sending = false }
-        ImportTraffic.noteModelRequest(lane: .assisted)
         let preview = AISendPreview(
-            provider: AIPreferences.provider,
+            provider: active.provider,
             task: .columnMapping,
-            userText: ImportIntake.assistPrompt(excerpt),
+            userText: ImportIntake.assistPrompt(editableExcerpt),
             removedBabyNames: false
         )
+        consent = ImportAssistConsent(preview: preview, configuration: active)
+    }
+
+    private func send(_ item: ImportAssistConsent) async {
+        defer { sending = false }
+        errorText = nil
+        ImportTraffic.noteModelRequest(lane: .assisted)
         do {
-            let data = try await AIRuntime.send(preview: preview, ticket: AIFlight.shared.ticket())
+            let data = try await AIRuntime.send(
+                preview: item.preview, ticket: AIFlight.shared.ticket(), confirming: item.configuration
+            )
             let json = try AIProposalDecoder.modelJSON(from: data)
             let file = StandardImporter.parse(data: json)
             guard file.fileProblems.isEmpty else {
@@ -146,4 +169,10 @@ struct ImportAssistSheet: View {
         }
     }
 
+}
+
+private struct ImportAssistConsent: Identifiable {
+    let id = UUID()
+    let preview: AISendPreview
+    let configuration: AIProviderConfiguration
 }

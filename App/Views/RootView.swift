@@ -11,6 +11,7 @@ struct RootView: View {
     /// switching babies rebuilds `MainTabView`.
     @State private var pendingLink: DeepLink?
     @State private var showMissingBaby = false
+    @State private var onboardingError: String?
     @StateObject private var desk = AIDesk()
     @StateObject private var voice = VoiceSession()
     @StateObject private var activity = BabyActivity()
@@ -40,11 +41,13 @@ struct RootView: View {
                     .onAppear { AIDesk.current = desk }
                     .id(baby.objectID)
             } else {
-                OnboardingView { name, birthDate in
-                    let baby = Baby.create(name: name, birthDate: birthDate, in: context)
-                    context.saveIfNeeded()
-                    selectedBabyID = baby.uuid?.uuidString ?? ""
-                }
+                OnboardingView(onCreate: createBaby)
+                    .alert(language == .zh ? "无法添加宝宝" : "Couldn't add baby",
+                           isPresented: Binding(get: { onboardingError != nil }, set: { if !$0 { onboardingError = nil } })) {
+                        Button(language == .zh ? "好" : "OK", role: .cancel) {}
+                    } message: {
+                        Text(onboardingError ?? "")
+                    }
             }
         }
         .alert(Copy.missingBaby(language), isPresented: $showMissingBaby) {
@@ -62,6 +65,18 @@ struct RootView: View {
         }
         .task {
             if let link = DeepLinkRouter.take() { open(link) }
+        }
+    }
+
+    private func createBaby(name: String, birthDate: Date) {
+        do {
+            let id = try context.performIsolatedWrite { writer in
+                Baby.create(name: name, birthDate: birthDate, in: writer).uuid
+            }
+            if let id { selectedBabyID = id.uuidString }
+            Haptics.success()
+        } catch {
+            onboardingError = error.localizedDescription
         }
     }
 

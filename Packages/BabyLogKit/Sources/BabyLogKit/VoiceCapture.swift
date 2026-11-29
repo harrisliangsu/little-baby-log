@@ -99,12 +99,12 @@ public struct VoiceCaptureMachine: Equatable {
 
     public mutating func discardEdit() -> Effect {
         switch phase {
-        case .editing, .denied, .interrupted:
+        case .editing, .denied, .interrupted, .holding, .recording:
             phase = .idle
             partial = ""
             cancelArmed = false
             return .discard
-        case .idle, .holding, .recording:
+        case .idle:
             return .none
         }
     }

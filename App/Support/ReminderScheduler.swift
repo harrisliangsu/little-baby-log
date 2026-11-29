@@ -109,7 +109,9 @@ final class ReminderScheduler {
         let now = Date()
         let babies = loadBabies(persistence, now: now)
         let allowed = await permission() == .granted
-        let planned = allowed ? ReminderPlanner.plan(babies: babies, now: now, calendar: .current) : []
+        let language = L10n.resolved
+        let locale = Locale(identifier: language == .zh ? "zh-Hans" : "en")
+        let planned = allowed ? ReminderPlanner.plan(babies: babies, now: now, calendar: .current, locale: locale, language: language) : []
 
         // Pending: remove what isn't planned any more (a snooze stays until it fires or goes stale).
         let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(ReminderIdentifier.prefix) }
@@ -167,7 +169,8 @@ final class ReminderScheduler {
 
     private func loadBabies(_ persistence: PersistenceController, now: Date) -> [ReminderBaby] {
         let context: NSManagedObjectContext
-        if let existing = readContext {
+        if let existing = readContext,
+           existing.persistentStoreCoordinator === persistence.container.persistentStoreCoordinator {
             context = existing
         } else {
             context = persistence.container.newBackgroundContext()

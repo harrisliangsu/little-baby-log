@@ -48,6 +48,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         /// End of the latest finished sleep.
         public var lastSleepEndedAt: Date?
         public var runningSleepStartedAt: Date?
+        public var runningSleepEventID: UUID?
         public var runningNursing: Nursing?
         public var today: Today
         /// The next nap window or bedtime. Absent in snapshots written by older versions, and while asleep.
@@ -70,6 +71,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             lastDiaperKind: DiaperKind? = nil,
             lastSleepEndedAt: Date? = nil,
             runningSleepStartedAt: Date? = nil,
+            runningSleepEventID: UUID? = nil,
             runningNursing: Nursing? = nil,
             today: Today = Today(),
             nextSleep: NextSleep? = nil,
@@ -86,6 +88,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             self.lastDiaperKind = lastDiaperKind
             self.lastSleepEndedAt = lastSleepEndedAt
             self.runningSleepStartedAt = runningSleepStartedAt
+            self.runningSleepEventID = runningSleepEventID
             self.runningNursing = runningNursing
             self.today = today
             self.nextSleep = nextSleep
@@ -159,6 +162,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public struct Nursing: Codable, Equatable, Sendable {
         public var startedAt: Date
+        public var eventID: UUID?
         /// Banked (paused) seconds per side.
         public var leftSeconds: TimeInterval
         public var rightSeconds: TimeInterval
@@ -167,12 +171,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
         public init(
             startedAt: Date,
+            eventID: UUID? = nil,
             leftSeconds: TimeInterval = 0,
             rightSeconds: TimeInterval = 0,
             activeSide: BreastSide? = nil,
             activeSideStartedAt: Date? = nil
         ) {
             self.startedAt = startedAt
+            self.eventID = eventID
             self.leftSeconds = leftSeconds
             self.rightSeconds = rightSeconds
             self.activeSide = activeSide
@@ -278,10 +284,12 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
                 let running = (try? context.fetch(LogEvent.requestRunning(baby: baby))) ?? []
                 if let sleep = running.first(where: { $0.kind == .sleep }) {
                     summary.runningSleepStartedAt = sleep.startDate
+                    summary.runningSleepEventID = sleep.uuid
                 }
                 if let nursing = running.first(where: { $0.kind == .breastfeed }), let start = nursing.startDate {
                     summary.runningNursing = Nursing(
                         startedAt: start,
+                        eventID: nursing.uuid,
                         leftSeconds: nursing.leftSeconds,
                         rightSeconds: nursing.rightSeconds,
                         activeSide: nursing.activeSide,

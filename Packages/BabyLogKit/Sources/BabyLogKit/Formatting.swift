@@ -128,6 +128,7 @@ public struct EventDescriber {
             return event.foodName ?? ""
 
         case .diaper:
+            if let detail = event.stoolDetail.localizedSummary(language) { return detail }
             return event.diaperKind.map { zh ? UICopy.diaper($0, .zh) : $0.title } ?? ""
 
         case .pump:

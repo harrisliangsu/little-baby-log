@@ -19,7 +19,7 @@ final class SpeechTranscriber: ObservableObject {
     private var tapInstalled = false
 
     /// Asks for speech and microphone permission, then starts. Returns nil when either is refused or the engine fails.
-    func start() async -> VoiceAnchor? {
+    func start(language: ResolvedLanguage) async -> VoiceAnchor? {
         stopEngine()
         generation += 1
         let token = generation
@@ -29,7 +29,7 @@ final class SpeechTranscriber: ObservableObject {
         guard await authorize(), token == generation else { return nil }
         let anchor = VoiceAnchor(startedAt: Date(), timeZone: .current)
         do {
-            try startEngine(token: token)
+            try startEngine(token: token, language: language)
             guard token == generation else { return nil }
             return anchor
         } catch {
@@ -45,9 +45,9 @@ final class SpeechTranscriber: ObservableObject {
         while Date() < deadline, token == generation, !finished {
             try? await Task.sleep(for: .milliseconds(40))
         }
+        guard token == generation, !discarded else { return nil }
         let text = partial
         stopEngine()
-        guard token == generation, !discarded else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
@@ -87,11 +87,16 @@ final class SpeechTranscriber: ObservableObject {
         return microphone
     }
 
-    private func startEngine(token: Int) throws {
+    private func startEngine(token: Int, language: ResolvedLanguage) throws {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
         try session.setActive(true)
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) else {
+        let preferredEnglish = Locale.preferredLanguages.first { $0 == "en" || $0.hasPrefix("en-") }
+        let identifier = language == .zh ? "zh-CN" : (preferredEnglish ?? "en-US")
+        let supported = SFSpeechRecognizer.supportedLocales()
+        let locale = Locale(identifier: identifier)
+        let fallback = Locale(identifier: language == .zh ? "zh-CN" : "en-US")
+        guard let recognizer = SFSpeechRecognizer(locale: supported.contains(locale) ? locale : fallback) else {
             throw CocoaError(.featureUnsupported)
         }
         let request = SFSpeechAudioBufferRecognitionRequest()

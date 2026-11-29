@@ -148,6 +148,7 @@ private struct TimerButtons: View {
     let state: TimerActivityAttributes.ContentState
 
     private var babyID: UUID? { UUID(uuidString: attributes.babyID) }
+    private var eventID: UUID? { attributes.eventID.flatMap(UUID.init(uuidString:)) }
 
     var body: some View {
         if let babyID {
@@ -166,13 +167,13 @@ private struct TimerButtons: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Button(intent: FinishNursingIntent(babyID: babyID)) {
+                    Button(intent: FinishNursingIntent(babyID: babyID, eventID: eventID)) {
                         TileLabel(title: activityLanguage() == .zh ? "完成" : "Done", systemImage: "checkmark", tint: .green, filled: true)
                     }
                     .buttonStyle(.plain)
                 }
             } else {
-                Button(intent: ToggleSleepIntent(babyID: babyID)) {
+                Button(intent: SetSleepIntent(babyID: babyID, startsSleep: false, eventID: eventID)) {
                     TileLabel(title: activityLanguage() == .zh ? "醒来" : "Wake up", systemImage: "sun.max.fill", tint: .orange, filled: true)
                 }
                 .buttonStyle(.plain)

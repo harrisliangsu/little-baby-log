@@ -350,22 +350,26 @@ struct SettingsView: View {
         Group {
             Section {
                 ForEach(AppearanceMode.allCases) { mode in
-                Button {
-                    chrome.setMode(mode)
-                } label: {
-                    HStack {
-                        Text(appearanceTitle(mode))
-                            .foregroundStyle(theme.primaryText)
-                        Spacer()
-                        if chrome.mode == mode {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(theme.accent)
+                    Button {
+                        chrome.setMode(mode)
+                    } label: {
+                        HStack {
+                            Text(appearanceTitle(mode))
+                                .foregroundStyle(theme.primaryText)
+                            Spacer()
+                            if chrome.mode == mode {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(theme.accent)
+                                    .accessibilityHidden(true)
+                            }
                         }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("appearance-\(mode.rawValue)")
-                .accessibilityValue(chrome.mode == mode ? "selected" : "unselected")
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("appearance-\(mode.rawValue)")
+                    .accessibilityValue(chrome.mode == mode ? "selected" : "unselected")
+                    .accessibilityAddTraits(chrome.mode == mode ? .isSelected : [])
                 }
             } header: {
                 Text(UICopy.t(.appearance, language))
@@ -374,22 +378,26 @@ struct SettingsView: View {
 
             Section {
                 ForEach(InterfaceStyle.allCases) { style in
-                Button {
-                    chrome.setStyle(style)
-                } label: {
-                    HStack {
-                        Text(style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"))
-                            .foregroundStyle(theme.primaryText)
-                        Spacer()
-                        if chrome.style == style {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(theme.accent)
+                    Button {
+                        chrome.setStyle(style)
+                    } label: {
+                        HStack {
+                            Text(style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"))
+                                .foregroundStyle(theme.primaryText)
+                            Spacer()
+                            if chrome.style == style {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(theme.accent)
+                                    .accessibilityHidden(true)
+                            }
                         }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("style-\(style.rawValue)")
-                .accessibilityValue(chrome.style == style ? "selected" : "unselected")
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("style-\(style.rawValue)")
+                    .accessibilityValue(chrome.style == style ? "selected" : "unselected")
+                    .accessibilityAddTraits(chrome.style == style ? .isSelected : [])
                 }
             } header: {
                 Text(language == .zh ? "风格" : "Style")

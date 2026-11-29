@@ -140,6 +140,7 @@ struct BljdImportTests {
         let (_, context) = TestSupport.makeContext()
         let ada = Baby.create(name: "虚构甲", birthDate: .now, in: context)
         let bo = Baby.create(name: "虚构甲", birthDate: .now, in: context)
+        try context.save()
         let known = [
             KnownBaby(id: ada.uuid!, name: ada.displayName),
             KnownBaby(id: bo.uuid!, name: bo.displayName),

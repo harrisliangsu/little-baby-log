@@ -2,18 +2,14 @@ import SwiftUI
 import UIKit
 import BabyLogKit
 
-extension Notification.Name {
-    /// Posted when the person picks 浅色, 深色, or 跟随系统. The window listens and updates immediately.
-    static let lblAppearanceModeChanged = Notification.Name("lbl.appearanceMode.changed")
-}
-
 extension AppearanceMode {
-    /// `nil` means follow the device. A concrete value is only for an explicit light or dark choice.
-    var colorScheme: ColorScheme? {
+    /// An unspecified window override keeps inheriting the device appearance,
+    /// including subsequent device changes without reopening the app.
+    var windowStyle: UIUserInterfaceStyle {
         switch self {
         case .light: return .light
         case .dark: return .dark
-        case .system: return nil
+        case .system: return .unspecified
         }
     }
 }
@@ -25,47 +21,24 @@ final class ChromeBox: ObservableObject {
     static let shared = ChromeBox()
 
     @Published private(set) var selection: ChromeSelection
-    /// Device appearance, including after the app returns to the foreground.
-    @Published private(set) var systemStyle: UIUserInterfaceStyle
 
     private init() {
         selection = ChromeSelection.load(from: .standard)
-        systemStyle = ScreenStyle.current()
     }
 
     var mode: AppearanceMode { selection.mode }
     var style: InterfaceStyle { selection.style }
 
-    func noteSystem(_ style: UIUserInterfaceStyle) {
-        let resolved: UIUserInterfaceStyle = style == .dark ? .dark : .light
-        guard resolved != systemStyle else { return }
-        systemStyle = resolved
-    }
-
     func setMode(_ mode: AppearanceMode) {
+        guard mode != selection.mode else { return }
         selection = selection.choosingMode(mode)
         selection.save(to: .standard)
-        if mode == .system {
-            noteSystem(ScreenStyle.current())
-        }
-        NotificationCenter.default.post(name: .lblAppearanceModeChanged, object: mode)
     }
 
     func setStyle(_ style: InterfaceStyle) {
+        guard style != selection.style else { return }
         selection = selection.choosingStyle(style)
         selection.save(to: .standard)
-    }
-}
-
-/// The device's light or dark setting, not a style this app has forced on a window.
-enum ScreenStyle {
-    static func current() -> UIUserInterfaceStyle {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        for scene in scenes {
-            let style = scene.screen.traitCollection.userInterfaceStyle
-            if style == .light || style == .dark { return style }
-        }
-        return UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light
     }
 }
 
@@ -97,29 +70,20 @@ struct AppearanceHost: ViewModifier {
                     .allowsHitTesting(false)
             }
             .background {
-                DeviceStyleReader { style in
-                    chrome.noteSystem(style)
-                }
+                WindowAppearanceBridge(style: chrome.mode.windowStyle)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
-            }
-            .background(alignment: .topLeading) {
-                Text(chrome.systemStyle == .dark ? "dark" : "light")
-                    .frame(width: 1, height: 1)
-                    .accessibilityIdentifier("appearance-read")
-                    .accessibilityLabel(chrome.systemStyle == .dark ? "dark" : "light")
-                    .allowsHitTesting(false)
             }
     }
 }
 
-/// A sheet keeps its own hosting controller. The window preference updates pages already
-/// on the stack; the sheet content has to ask for the same scheme or it stays on the old one.
+/// Keep chrome choices in presentation content, but inherit light/dark from the
+/// same window as the underlying page instead of setting a second preference.
 struct AdoptedAppearance: ViewModifier {
     @ObservedObject private var chrome = ChromeBox.shared
 
     func body(content: Content) -> some View {
-        content.preferredColorScheme(chrome.mode.colorScheme)
+        content.environment(\.interfaceStyle, chrome.style)
     }
 }
 
@@ -133,40 +97,36 @@ extension View {
     }
 }
 
-/// Reports device appearance changes while 跟随系统 is in effect, including a change
-/// that happened while the app was in the background.
-private struct DeviceStyleReader: UIViewControllerRepresentable {
-    var onChange: (UIUserInterfaceStyle) -> Void
+/// Scope the override to the app window that actually hosts this scene. UIKit
+/// forwards the override to UIKit controls and current/future presentations.
+private struct WindowAppearanceBridge: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
 
-    func makeUIViewController(context: Context) -> Reader {
-        let reader = Reader()
-        reader.onChange = onChange
-        return reader
+    func makeUIView(context: Context) -> BridgeView {
+        let view = BridgeView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.style = style
+        return view
     }
 
-    func updateUIViewController(_ controller: Reader, context: Context) {
-        controller.onChange = onChange
+    func updateUIView(_ view: BridgeView, context: Context) {
+        view.style = style
+        // Avoid recursively changing traits in the middle of a SwiftUI update.
+        // Apply the latest style even if several taps were coalesced in one pass.
+        DispatchQueue.main.async { [weak view] in view?.applyStyle() }
     }
 
-    final class Reader: UIViewController {
-        var onChange: ((UIUserInterfaceStyle) -> Void)?
+    final class BridgeView: UIView {
+        var style: UIUserInterfaceStyle = .unspecified
 
-        override func viewDidLoad() {
-            super.viewDidLoad()
-            view.isUserInteractionEnabled = false
-            view.backgroundColor = .clear
-            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (reader: Reader, _) in
-                reader.report()
-            }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyStyle()
         }
 
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            report()
-        }
-
-        private func report() {
-            onChange?(ScreenStyle.current())
+        func applyStyle() {
+            guard let window, window.overrideUserInterfaceStyle != style else { return }
+            window.overrideUserInterfaceStyle = style
         }
     }
 }

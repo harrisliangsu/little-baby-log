@@ -19,7 +19,7 @@ Baby trackers shouldn't cost a monthly subscription, and they shouldn't know eve
 
 - **Free forever.** No paywall, no premium tier.
 - **Open source.** Read it, fork it, fix it.
-- **Private.** No servers, no accounts, no ads, no analytics. Your data stays on your device and in your own iCloud. Nobody else, including the developers, can see it.
+- **Private.** No servers, no accounts, no ads, no analytics. Logging works locally. Optional iCloud sync depends on a configured container. If you enable AI and confirm a request, the chosen provider receives the reviewed content.
 
 ## Features
 
@@ -40,8 +40,8 @@ Baby trackers shouldn't cost a monthly subscription, and they shouldn't know eve
 - **Easy on the battery**: anything that costs battery, like keeping the screen on during the nursing timer, is opt-in and says so
 - **Widgets and Live Activities**: Home Screen and Lock Screen widgets with one-tap buttons (start nursing on the next side, sleep or wake up, log a diaper), plus Lock Screen and Dynamic Island timers for running sleep and nursing
 - **Reminders** on each phone: "feed every 3 hours" (counted from the start or end of the last feed, with optional quiet hours) that moves whenever a feed is logged, an opt-in nap window reminder ("Juniper's nap window opens in 10 min", 5 to 20 minutes ahead, from the on-device sleep estimate; bedtime optional), plus daily reminders for things like vitamin D drops. Feed reminders have Start Left, Start Right, and Snooze buttons, and feed and medicine reminders are Time Sensitive so they get through Focus
-- **Caregiver sharing via iCloud**: invite a partner or grandparent and timers sync live
-- **CSV export** of all your data
+- **iCloud and caregiver sharing**: require a configured schema and a verified cross-account sharing setup; local logging works without them
+- **CSV export** of log rows; this is a spreadsheet export, not a full app backup
 - **Multiple babies**
 
 ## Building

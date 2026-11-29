@@ -35,16 +35,22 @@ public enum AIChatCommit {
     /// False when the card is incomplete, names a baby that is not in `babies`, or was already saved.
     @discardableResult
     public static func save(_ item: VoiceItemDraft, babies: [Baby], in context: NSManagedObjectContext) -> Bool {
-        guard let draft = item.eventDraft() else { return false }
-        guard let baby = babies.first(where: { $0.displayName == item.assignedBabyName }) else { return false }
+        guard let draft = item.eventDraft(), draft.validationMessage == nil else { return false }
+        let matches = babies.filter { $0.displayName == item.assignedBabyName }
+        guard matches.count == 1, let babyID = matches.first?.objectID, !babyID.isTemporaryID else {
+            return false
+        }
         let key = externalID(for: item)
-        let existing = LogEvent.fetchRequest()
-        existing.predicate = NSPredicate(format: "externalID == %@", key)
-        existing.fetchLimit = 1
-        if let found = try? context.fetch(existing), !found.isEmpty { return false }
-        let event = LogEvent.create(kind: draft.kind, for: baby, start: draft.startDate, in: context)
-        draft.apply(to: event)
-        event.externalID = key
-        return context.saveIfNeeded()
+        return (try? context.performIsolatedWrite { writer in
+            let baby = try writer.savedRecord(babyID, as: Baby.self)
+            let existing = LogEvent.fetchRequest()
+            existing.predicate = NSPredicate(format: "externalID == %@", key)
+            existing.fetchLimit = 1
+            guard try writer.count(for: existing) == 0 else { return false }
+            let event = LogEvent.create(kind: draft.kind, for: baby, start: draft.startDate, in: writer)
+            draft.apply(to: event)
+            event.externalID = key
+            return true
+        }) ?? false
     }
 }

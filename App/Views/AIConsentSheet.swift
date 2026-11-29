@@ -17,10 +17,10 @@ struct AIConsentSheet: View {
             List {
                 LabeledContent(language == .zh ? "供应商" : "Provider", value: preview.provider.displayName)
                 LabeledContent(language == .zh ? "地址" : "Host", value: preview.host)
-                Text(preview.removedBabyNames
-                     ? (language == .zh ? "宝宝姓名已换成 Baby。" : "Baby names were replaced with Baby.")
-                     : (language == .zh ? "这段文字里没有匹配到已保存的宝宝姓名。" : "No saved baby name was found in this text."))
-                    .font(.footnote)
+                if preview.removedBabyNames {
+                    Text(language == .zh ? "宝宝姓名已替换。" : "Baby names were replaced.")
+                        .font(.footnote)
+                }
                 Text(preview.userText)
                     .font(.footnote)
                     .textSelection(.enabled)
@@ -40,6 +40,7 @@ struct AIConsentSheet: View {
                         onApprove()
                         dismiss()
                     }
+                    .accessibilityIdentifier("ai-consent-send")
                 }
             }
         }

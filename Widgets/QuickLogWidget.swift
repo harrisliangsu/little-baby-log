@@ -96,7 +96,7 @@ struct QuickLogWidgetView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Button(intent: ToggleSleepIntent(babyID: baby.id)) {
+                Button(intent: SetSleepIntent(babyID: baby.id, startsSleep: !baby.isSleeping, eventID: baby.runningSleepEventID)) {
                     TileLabel(
                         title: baby.isSleeping ? (entry.language == .zh ? "醒来" : "Wake") : Copy.card(.sleep, entry.language),
                         systemImage: "sun.max.fill",
