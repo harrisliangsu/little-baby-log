@@ -85,8 +85,11 @@ public enum RecordDefaults {
         // large entries are valid manual records but are not used to seed a full-feed
         // logging field. These are product guardrails, not pediatric limits.
         let prefillConfidenceML = 20.0...350.0
+        // A missing type is the legacy formula default. Do not assume that a
+        // non-empty, unrecognized type (for example, one from a newer client) is formula.
         let formula = events.filter {
-            !$0.isDeleted && $0.kind == .bottle && $0.bottleContent == .formula &&
+            !$0.isDeleted && $0.kind == .bottle &&
+            ($0.bottleContent == .formula || $0.bottleContentRaw == nil) &&
             $0.amountML.isFinite && prefillConfidenceML.contains($0.amountML)
         }
         // Existing batch callers may pass the history for one baby without an explicit owner.

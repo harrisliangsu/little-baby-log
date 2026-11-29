@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct RecordDefaultTests {
-    private func bottle(_ context: NSManagedObjectContext, _ baby: Baby, ml: Double, content: BottleContent, at: Date) -> LogEvent {
+    private func bottle(_ context: NSManagedObjectContext, _ baby: Baby, ml: Double, content: BottleContent?, at: Date) -> LogEvent {
         let event = LogEvent.create(kind: .bottle, for: baby, start: at, in: context)
         event.amountML = ml
         event.bottleContent = content
@@ -29,6 +29,25 @@ struct RecordDefaultTests {
         #expect(draft.amountML == 130) // (129 + 114 + 120) / 3 = 121
         #expect(draft.startDate == now)
         #expect(draft.notes.isEmpty)
+    }
+
+    @Test func legacyUntypedBottlesUseTheSameRoundedDefaultAsTypedFormula() {
+        let (_, context) = TestSupport.makeContext()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let baby = Baby.create(name: "Ada", birthDate: now, in: context)
+        let legacy = [100.0, 120, 141].enumerated().map { index, amount in
+            bottle(context, baby, ml: amount, content: nil,
+                   at: now.addingTimeInterval(Double(-(index + 1) * 3600)))
+        }
+        let expressedMilk = bottle(context, baby, ml: 185, content: .breastMilk, at: now)
+        let unknown = bottle(context, baby, ml: 185, content: nil, at: now)
+        unknown.bottleContentRaw = "future-type"
+        let events = legacy + [expressedMilk, unknown]
+        #expect(RecordDefaults.recentFormulaDefault(events: events, baby: baby, now: now) == 130)
+        #expect(legacy.allSatisfy { $0.bottleContentRaw == nil }) // no migration or rewrite
+
+        for event in legacy { event.bottleContent = .formula }
+        #expect(RecordDefaults.recentFormulaDefault(events: events, baby: baby, now: now) == 130)
     }
 
     @Test func sparseOrInconsistentIntakeRemainsBlank() {
