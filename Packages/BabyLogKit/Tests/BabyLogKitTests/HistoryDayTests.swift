@@ -20,8 +20,13 @@ struct HistoryDayTests {
 
         let days = HistoryDay.group([bottle, sleep], calendar: calendar, now: now)
         #expect(days.map(\.id) == [day3, day2, day1])
-        #expect(days.map { $0.summary(now: now).sleep } == [6 * 3600, 24 * 3600, 2 * 3600])
-        #expect(days.map { $0.summary(now: now).bottleML } == [0, 120, 0])
+        let summaries = days.map { $0.summary(now: now) }
+        let actualSleep: [TimeInterval] = summaries.map(\.sleep)
+        let expectedSleep: [TimeInterval] = [21_600, 86_400, 7_200]
+        let actualBottle: [Double] = summaries.map(\.bottleML)
+        let expectedBottle: [Double] = [0, 120, 0]
+        #expect(actualSleep == expectedSleep)
+        #expect(actualBottle == expectedBottle)
     }
 
     @Test func doesNotCreateAnExtraDayForMidnightWakeAndIgnoresFutureRows() {
