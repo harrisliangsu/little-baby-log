@@ -1362,11 +1362,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(babyName.waitForExistence(timeout: 8), "edit form did not open\n\(app.debugDescription)")
         let title = app.navigationBars["编辑宝宝"]
         XCTAssertTrue(title.waitForExistence(timeout: 4), "edit title missing\n\(app.debugDescription)")
-        let back = title.buttons["BackButton"]
-        XCTAssertTrue(back.waitForExistence(timeout: 4), "back missing\n\(app.debugDescription)")
-        XCTAssertTrue(back.isHittable, "back not hittable\n\(app.debugDescription)")
+        let formBack = title.buttons["BackButton"]
+        XCTAssertTrue(formBack.waitForExistence(timeout: 4), "back missing\n\(app.debugDescription)")
+        XCTAssertTrue(formBack.isHittable, "back not hittable\n\(app.debugDescription)")
         shot("review-19-baby-form")
-        back.tap()
+        formBack.tap()
         popNavigation()
 
         openLabeled("settings-module-records")
