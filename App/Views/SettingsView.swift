@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CloudKit
 import CoreData
 import UniformTypeIdentifiers
@@ -344,18 +345,23 @@ struct SettingsView: View {
         .themedSection()
     }
 
+    @ScaledMetric(relativeTo: .body) private var appearanceButtonHeight = 48.0
+
     private var appearanceScreen: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 appearanceGroup(UICopy.t(.appearance, language)) {
                     ForEach(AppearanceMode.allCases) { mode in
                         if mode != AppearanceMode.allCases.first { Divider() }
-                        appearanceRow(
-                            appearanceTitle(mode), identifier: "appearance-\(mode.rawValue)",
-                            selected: chrome.mode == mode
-                        ) {
-                            chrome.setMode(mode)
-                        }
+                        AppearanceModeButton(
+                            title: appearanceTitle(mode),
+                            identifier: "appearance-\(mode.rawValue)",
+                            selected: chrome.mode == mode,
+                            foreground: UIColor(theme.primaryText),
+                            accent: UIColor(theme.accent),
+                            action: { chrome.setMode(mode) }
+                        )
+                        .frame(maxWidth: .infinity, minHeight: appearanceButtonHeight)
                     }
                 }
 
@@ -871,6 +877,67 @@ private struct BabyRelationLink: View {
         .onReceive(NotificationCenter.default.publisher(for: CaregiverRelationStore.didChange)) { _ in
             revision += 1
         }
+    }
+}
+
+/// UIKit owns the entire row's hit area, including the space between title and checkmark.
+private struct AppearanceModeButton: UIViewRepresentable {
+    let title: String
+    let identifier: String
+    let selected: Bool
+    let foreground: UIColor
+    let accent: UIColor
+    let action: () -> Void
+
+    func makeUIView(context: Context) -> RowButton {
+        RowButton()
+    }
+
+    func updateUIView(_ button: RowButton, context: Context) {
+        button.rowTitle.text = title
+        button.rowTitle.textColor = foreground
+        button.checkmark.tintColor = accent
+        button.checkmark.alpha = selected ? 1 : 0
+        button.action = action
+        button.accessibilityLabel = title
+        button.accessibilityIdentifier = identifier
+        button.accessibilityValue = selected ? "selected" : "unselected"
+        button.accessibilityTraits = selected ? [.button, .selected] : .button
+    }
+
+    final class RowButton: UIButton {
+        let rowTitle = UILabel()
+        let checkmark = UIImageView(image: UIImage(systemName: "checkmark"))
+        var action: (() -> Void)?
+
+        init() {
+            super.init(frame: .zero)
+            addTarget(self, action: #selector(choose), for: .touchUpInside)
+            isAccessibilityElement = true
+            rowTitle.font = .preferredFont(forTextStyle: .body)
+            rowTitle.adjustsFontForContentSizeCategory = true
+            rowTitle.isAccessibilityElement = false
+            checkmark.isAccessibilityElement = false
+            checkmark.contentMode = .scaleAspectFit
+            checkmark.setContentHuggingPriority(.required, for: .horizontal)
+            let row = UIStackView(arrangedSubviews: [rowTitle, checkmark])
+            row.spacing = 10
+            row.alignment = .center
+            row.isUserInteractionEnabled = false
+            row.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(row)
+            NSLayoutConstraint.activate([
+                row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+                row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+                row.centerYAnchor.constraint(equalTo: centerYAnchor),
+                checkmark.widthAnchor.constraint(equalToConstant: 18),
+                checkmark.heightAnchor.constraint(equalToConstant: 18),
+            ])
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        @objc private func choose() { action?() }
     }
 }
 
