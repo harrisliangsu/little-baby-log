@@ -23,7 +23,7 @@ jobs:
   simulator:
     name: iOS Simulator tests
     runs-on: macos-26-intel
-    timeout-minutes: 90
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
 
@@ -164,11 +164,20 @@ jobs:
         run: |
           set +e
           mkdir -p artifacts/screenshots
-          xcrun xcresulttool export attachments \
-            --path "$RUNNER_TEMP/TestResults.xcresult" \
-            --output-path artifacts/screenshots
+          for result in "$RUNNER_TEMP"/TestResults*.xcresult; do
+            test -f "$result/Info.plist" || continue
+            name=$(basename "$result" .xcresult)
+            xcrun xcresulttool export attachments --path "$result" --output-path "artifacts/screenshots/$name"
+            cp -R "$result" artifacts/
+          done
+          UDID="${{ steps.sim.outputs.udid }}"
+          if [ -n "$UDID" ]; then
+            xcrun simctl spawn "$UDID" log show --last 2h --style compact \
+              --predicate 'subsystem == "com.harrisliangsu.littlebabylog.appearance"' \
+              > artifacts/appearance-hit-testing.log 2>&1 || true
+            tail -120 artifacts/appearance-hit-testing.log
+          fi
           find artifacts -type f | head -100
-          cp -R "$RUNNER_TEMP/TestResults.xcresult" artifacts/TestResults.xcresult 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()
