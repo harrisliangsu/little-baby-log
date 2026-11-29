@@ -172,38 +172,16 @@ struct GrowthCurveView: View {
         return Chart {
             ForEach(lines) { line in
                 ForEach(line.points, id: \.ageMonths) { point in
-                    LineMark(x: .value("Age", point.ageMonths), y: .value(unit, plotted(point.metricValue)),
-                             series: .value("Reference", line.id))
-                        .foregroundStyle(Color.secondary.opacity(point.percentile == 50 ? 0.75 : 0.5))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: point.percentile == 50 ? [] : [4, 3]))
-                        .interpolationMethod(.linear)
+                    referenceMark(point, series: line.id)
                 }
                 if let point = line.points.last, point.ageMonths == lastReferenceAge {
-                    PointMark(x: .value("Age", min(point.ageMonths, maxAge)),
-                              y: .value(unit, plotted(point.metricValue)))
-                        .foregroundStyle(.clear)
-                        .symbolSize(0)
-                        .annotation(position: .leading, alignment: .center, spacing: 2) {
-                            Text(point.series)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(theme.primary)
-                                .padding(.horizontal, 2)
-                                .background(theme.surface)
-                        }
+                    referenceLabel(point, maxAge: maxAge)
                 }
             }
             ForEach(rows) { row in
                 if let age = row.ageMonths {
-                    LineMark(x: .value("Age", age), y: .value(unit, plotted(row.value)),
-                             series: .value("Measurements", "child"))
-                        .foregroundStyle(theme.accent)
-                        .lineStyle(StrokeStyle(lineWidth: 2.5))
-                        .interpolationMethod(.linear)
-                    PointMark(x: .value("Age", age), y: .value(unit, plotted(row.value)))
-                        .foregroundStyle(theme.accent)
-                        .symbolSize(38)
-                        .accessibilityLabel(Text(row.date.formatted(date: .abbreviated, time: .omitted)))
-                        .accessibilityValue(Text(display(row.value)))
+                    measurementLine(row, age: age)
+                    measurementDot(row, age: age)
                 }
             }
         }
@@ -219,6 +197,53 @@ struct GrowthCurveView: View {
         }
         .frame(height: 270)
         .accessibilityIdentifier("growth-chart")
+    }
+
+    private func referenceMark(_ point: GrowthReferencePoint, series: String) -> some ChartContent {
+        let x = PlottableValue<Double>.value("Age", point.ageMonths)
+        let y = PlottableValue<Double>.value(unit, plotted(point.metricValue))
+        let group = PlottableValue<String>.value("Reference", series)
+        let median = point.percentile == 50
+        let dash: [CGFloat] = median ? [] : [4, 3]
+        return LineMark(x: x, y: y, series: group)
+            .foregroundStyle(Color.secondary.opacity(median ? 0.75 : 0.5))
+            .lineStyle(StrokeStyle(lineWidth: 1, dash: dash))
+            .interpolationMethod(.linear)
+    }
+
+    private func referenceLabel(_ point: GrowthReferencePoint, maxAge: Double) -> some ChartContent {
+        let x = PlottableValue<Double>.value("Age", min(point.ageMonths, maxAge))
+        let y = PlottableValue<Double>.value(unit, plotted(point.metricValue))
+        return PointMark(x: x, y: y)
+            .foregroundStyle(Color.clear)
+            .symbolSize(0.0)
+            .annotation(position: .leading, alignment: .center, spacing: 2) {
+                Text(point.series)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(theme.primary)
+                    .padding(.horizontal, 2)
+                    .background(theme.surface)
+            }
+    }
+
+    private func measurementLine(_ row: Measurement, age: Double) -> some ChartContent {
+        let x = PlottableValue<Double>.value("Age", age)
+        let y = PlottableValue<Double>.value(unit, plotted(row.value))
+        let group = PlottableValue<String>.value("Measurements", "child")
+        return LineMark(x: x, y: y, series: group)
+            .foregroundStyle(theme.accent)
+            .lineStyle(StrokeStyle(lineWidth: 2.5))
+            .interpolationMethod(.linear)
+    }
+
+    private func measurementDot(_ row: Measurement, age: Double) -> some ChartContent {
+        let x = PlottableValue<Double>.value("Age", age)
+        let y = PlottableValue<Double>.value(unit, plotted(row.value))
+        return PointMark(x: x, y: y)
+            .foregroundStyle(theme.accent)
+            .symbolSize(38.0)
+            .accessibilityLabel(Text(row.date.formatted(date: .abbreviated, time: .omitted)))
+            .accessibilityValue(Text(display(row.value)))
     }
 
     private func records(_ rows: [Measurement]) -> some View {
