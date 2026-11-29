@@ -187,7 +187,7 @@ struct GrowthCurveView: View {
         }
         .chartXScale(domain: 0...maxAge)
         .chartYScale(domain: max(0, bottom - margin)...(top + margin))
-        .chartXAxisLabel(Text(language == .zh ? "月龄（月）" : "Age (months)"))
+        .chartXAxisLabel(language == .zh ? "月龄（月）" : "Age (months)")
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 6)) { _ in
                 AxisGridLine()
