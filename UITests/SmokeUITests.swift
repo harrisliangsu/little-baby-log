@@ -1122,7 +1122,16 @@ final class SmokeUITests: XCTestCase {
         let glassReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "liquidGlass"), object: glass)
         XCTAssertEqual(XCTWaiter().wait(for: [glassReady], timeout: 8), .completed)
         XCTAssertEqual(app.descendants(matching: .any)["appearance-scheme"].label, "light")
-        app.descendants(matching: .any)["style-classic"].tap()
+        let classic = app.buttons["style-classic"]
+        XCTAssertTrue(classic.isHittable)
+        classic.tap()
+        let classicSelected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "selected"), object: classic
+        )
+        let classicApplied = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "classic"), object: glass
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [classicSelected, classicApplied], timeout: 8), .completed)
         chooseAppearance("dark")
         chooseAppearance("system")
         let followed = app.descendants(matching: .any)["appearance-scheme"]
@@ -1205,11 +1214,29 @@ final class SmokeUITests: XCTestCase {
         }
         XCTAssertEqual(scheme, "dark", "follow system stayed \(scheme)")
         assertRendered("dark", name: "cycle-system-dark")
+        tab("设置").tap()
+        let appearance = app.descendants(matching: .any)["settings-module-appearance"]
+        XCTAssertTrue(appearance.waitForExistence(timeout: 6))
+        appearance.tap()
+        let system = app.buttons["appearance-system"]
+        XCTAssertTrue(system.waitForExistence(timeout: 6))
+        XCTAssertEqual(system.value as? String, "selected", "appearance came from an override, not saved System mode")
     }
 
     private func chooseAppearance(_ raw: String) {
         let option = app.buttons["appearance-\(raw)"]
         XCTAssertTrue(option.waitForExistence(timeout: 4))
+        // A Form may keep an accessibility entry for a row behind the navigation bar.
+        // Bring the center below the bar before using the coordinate-based tap.
+        func ready() -> Bool {
+            option.isHittable && onScreen(option) &&
+                option.frame.midY > app.navigationBars.firstMatch.frame.maxY + 8
+        }
+        for _ in 0..<3 where !ready() { app.swipeDown() }
+        guard ready() else {
+            XCTFail("Appearance row \(raw) is not tappable: \(option.debugDescription)")
+            return
+        }
         XCTAssertGreaterThanOrEqual(option.frame.height, 44)
         // The middle of the row is blank between the label and checkmark.
         // It is still part of the tap target.
@@ -1335,11 +1362,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(babyName.waitForExistence(timeout: 8), "edit form did not open\n\(app.debugDescription)")
         let title = app.navigationBars["编辑宝宝"]
         XCTAssertTrue(title.waitForExistence(timeout: 4), "edit title missing\n\(app.debugDescription)")
-        let cancel = app.navigationBars.buttons["取消"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 4), "cancel missing\n\(app.debugDescription)")
-        XCTAssertTrue(cancel.isHittable, "cancel not hittable\n\(app.debugDescription)")
+        let back = title.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 4), "back missing\n\(app.debugDescription)")
+        XCTAssertTrue(back.isHittable, "back not hittable\n\(app.debugDescription)")
         shot("review-19-baby-form")
-        cancel.tap()
+        back.tap()
         popNavigation()
 
         openLabeled("settings-module-records")
