@@ -50,7 +50,7 @@ struct EventEditorView: View {
     @State private var attemptedSave = false
     @State private var storageFailed = false
     @State private var seededFormula = false
-    @State private var formulaHistoryDefault: Double?
+    @State private var formulaStartML = 60.0
     @State private var editedBottleAmount = false
     @State private var diaperCompanions = DiaperCompanions()
     /// Characters in the minute boxes. Save reads these even when the second binding is still 0.
@@ -241,25 +241,15 @@ struct EventEditorView: View {
 
     private var bottleFields: some View {
         Section {
-            InlineAmountEditor(milliliters: $draft.amountML, unit: volumeUnit) {
+            InlineAmountEditor(
+                milliliters: $draft.amountML,
+                unit: $volumeUnit,
+                shortcuts: isManualNew && draft.bottleContent == .formula
+                    ? RecordDefaults.formulaAmountShortcuts(startingAt: formulaStartML) : [],
+                amountLabel: draft.bottleContent == .formula
+                    ? (language == .zh ? "成品奶量" : "Prepared formula drunk") : nil
+            ) {
                 editedBottleAmount = true
-            }
-            if draft.bottleContent == .formula {
-                Text(language == .zh ? "成品奶量" : "Prepared formula drunk")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("formula-amount-label")
-                Text(language == .zh ? "记实际喝下的量，不是冲调前的水量。按奶粉包装说明冲调。" : "Log the amount actually drunk, not mixing water. Follow the formula label for preparation.")
-                    .font(.footnote)
-                    .foregroundStyle(theme.secondary)
-                if isManualNew {
-                    if formulaHistoryDefault != nil {
-                        Text(language == .zh ? "默认值来自近期记录，平均后向上取整到 10 mL。请按本次实际喝量修改。" : "The default uses recent logs, rounded up to 10 mL. Adjust it to what was actually drunk.")
-                            .font(.footnote)
-                            .foregroundStyle(theme.secondary)
-                    } else {
-                        FormulaFallbackHint(baby: baby, language: language)
-                    }
-                }
             }
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
             if target.homeCard != .formula {
@@ -274,8 +264,8 @@ struct EventEditorView: View {
                     if previous == .formula {
                         draft.amountML = 0
                     }
-                    if next == .formula, draft.amountML == 0, let formulaHistoryDefault {
-                        draft.amountML = formulaHistoryDefault
+                    if next == .formula {
+                        draft.amountML = formulaStartML
                     }
                 }
             }
@@ -409,14 +399,14 @@ struct EventEditorView: View {
             return
         case .new(let kind):
             draft = RecordDefaults.newDraft(kind: kind, events: events, now: .now, formulaBaby: baby)
-            if kind == .bottle { formulaHistoryDefault = draft.amountML > 0 ? draft.amountML : nil }
+            if kind == .bottle { formulaStartML = draft.amountML }
         case .card(let card):
             switch card {
             case .breast:
                 draft = RecordDefaults.newDraft(kind: .breastfeed, events: events, now: .now)
             case .formula:
                 draft = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: events, now: .now, formulaBaby: baby)
-                formulaHistoryDefault = draft.amountML > 0 ? draft.amountML : nil
+                formulaStartML = draft.amountML
             case .wet:
                 draft = RecordDefaults.newDraft(kind: .diaper, diaper: .wet, events: events, now: .now)
             case .dirty:
@@ -673,14 +663,21 @@ private struct TimeValueRow: View {
 /// Logs the measured amount in the selected display unit; the draft always stores milliliters.
 private struct InlineAmountEditor: View {
     @Binding var milliliters: Double
-    let unit: VolumeUnit
+    @Binding var unit: VolumeUnit
+    let shortcuts: [Double]
+    let amountLabel: String?
     let onInput: () -> Void
+    @Environment(\.uiLanguage) private var language
     @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        let shown = unit.value(fromMilliliters: milliliters)
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            if let amountLabel {
+                Text(amountLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("formula-amount-label")
+            }
             HStack(spacing: 4) {
                 TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
@@ -689,21 +686,94 @@ private struct InlineAmountEditor: View {
                     .focused($focused)
                     .frame(minWidth: 56, minHeight: 56)
                     .accessibilityIdentifier("bottle-amount")
-                Text(unit.symbol)
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
+                Menu {
+                    ForEach(VolumeUnit.allCases) { choice in
+                        Button {
+                            unit = choice
+                        } label: {
+                            if unit == choice {
+                                Label(choice.label(language), systemImage: "checkmark")
+                            } else {
+                                Text(choice.label(language))
+                            }
+                        }
+                        .accessibilityIdentifier("bottle-unit-\(choice.rawValue)")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(unit.symbol).font(.title3)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("bottle-unit")
+                .accessibilityLabel(language == .zh ? "单位：\(unit.symbol)" : "Unit: \(unit.symbol)")
+
+                if amountLabel != nil {
+                    stepButton(delta: -10, icon: "chevron.down", identifier: "bottle-amount-down")
+                    stepButton(delta: 10, icon: "chevron.up", identifier: "bottle-amount-up")
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 64)
+            if !shortcuts.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 6), count: 4), spacing: 6) {
+                    ForEach(shortcuts, id: \.self) { amount in
+                        Button {
+                            apply(amount)
+                        } label: {
+                            Text(formatted(amount))
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(milliliters == amount ? .accentColor : .secondary)
+                        .accessibilityIdentifier("bottle-preset-\(Int(amount))")
+                        .accessibilityLabel(unit.format(milliliters: amount))
+                        .accessibilityAddTraits(milliliters == amount ? .isSelected : [])
+                    }
+                }
+            }
         }
         .padding(.vertical, 4)
-        .onAppear {
-            text = milliliters > 0 ? NumberField.format(shown, digits: 1) : ""
+        .onAppear { refreshText() }
+        .onChange(of: milliliters) { _, _ in
+            if !focused { refreshText() }
         }
-        .onChange(of: milliliters) { _, newAmount in
-            if !focused {
-                text = newAmount > 0 ? NumberField.format(unit.value(fromMilliliters: newAmount), digits: 1) : ""
-            }
+        .onChange(of: unit) { _, _ in refreshText() }
+    }
+
+    private func stepButton(delta: Double, icon: String, identifier: String) -> some View {
+        Button {
+            apply(max(0, milliliters + delta))
+        } label: {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.borderless)
+        .disabled(delta < 0 && milliliters <= 0)
+        .accessibilityIdentifier(identifier)
+        .accessibilityLabel(delta < 0
+            ? (language == .zh ? "减少 10 毫升" : "Decrease by 10 milliliters")
+            : (language == .zh ? "增加 10 毫升" : "Increase by 10 milliliters"))
+    }
+
+    private func formatted(_ amount: Double) -> String {
+        NumberField.format(unit.value(fromMilliliters: amount), digits: 1)
+    }
+
+    private func refreshText() {
+        text = milliliters > 0 ? formatted(milliliters) : ""
+    }
+
+    private func apply(_ amount: Double) {
+        onInput()
+        milliliters = amount
+        text = amount > 0 ? formatted(amount) : ""
     }
 
     private var amountText: Binding<String> {
@@ -711,7 +781,12 @@ private struct InlineAmountEditor: View {
             get: { text },
             set: { newText in
                 text = newText
-                guard let parsed = NumberField.parse(newText) else { return }
+                if newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    onInput()
+                    milliliters = 0
+                    return
+                }
+                guard let parsed = NumberField.parse(newText), parsed.isFinite, parsed >= 0 else { return }
                 let converted = unit.milliliters(from: parsed)
                 if converted.isFinite {
                     onInput()
