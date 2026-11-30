@@ -50,6 +50,8 @@ struct EventEditorView: View {
     @State private var draft: EventDraft
     @State private var confirmDelete = false
     @State private var showRecordReminder = false
+    @AppStorage("metricWeightGrams") private var weightInGrams = false
+    @State private var recentNames: [String] = []
     @State private var showNotes = false
     @State private var attemptedSave = false
     @State private var storageFailed = false
@@ -321,6 +323,7 @@ struct EventEditorView: View {
                 TextField(UICopy.t(.food, language), text: $draft.foodName,
                           prompt: Text(UICopy.t(.food, language)).foregroundColor(.secondary))
                     .accessibilityIdentifier("solids-name")
+                recentNameMenu { draft.foodName = $0 }
             }
             ForEach(draft.solids.items.indices, id: \.self) { index in
                 TextField(language == .zh ? "食物" : "Food", text: $draft.solids.items[index].name,
@@ -405,7 +408,15 @@ struct EventEditorView: View {
         Section {
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
             if unitSystem == .metric {
-                NumberField(UICopy.t(.weight, language), value: $draft.weightKg, unit: "kg", digits: 3)
+                Picker(language == .zh ? "体重单位" : "Weight unit", selection: $weightInGrams) {
+                    Text("kg").tag(false)
+                    Text("g").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("growth-weight-unit")
+                NumberField(UICopy.t(.weight, language), value: displayedMetricWeight,
+                            unit: weightInGrams ? "g" : "kg", digits: weightInGrams ? 0 : 3)
+                    .id(weightInGrams)
             } else {
                 NumberField(UICopy.t(.weight, language), value: poundsBinding, unit: "lb", digits: 0)
                 NumberField(UICopy.t(.ounces, language), value: ouncesBinding, unit: "oz", digits: 1)
@@ -424,6 +435,7 @@ struct EventEditorView: View {
                       prompt: Text(UICopy.t(.medicine, language)).foregroundColor(.secondary))
                 .textInputAutocapitalization(.words)
                 .frame(minHeight: 56)
+            recentNameMenu { draft.medicineName = $0 }
             TextField(UICopy.t(.dose, language), text: $draft.dose,
                       prompt: Text(UICopy.t(.dose, language)).foregroundColor(.secondary))
                 .frame(minHeight: 56)
@@ -457,6 +469,18 @@ struct EventEditorView: View {
         seededFormula = true
         guard isManualNew else { return }
         let events = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? []
+        if draft.kind == .medicine || draft.kind == .solids {
+            var seen = Set<String>()
+            recentNames = Array(events.filter { $0.kind == draft.kind }
+                .sorted { ($0.startDate ?? .distantPast) > ($1.startDate ?? .distantPast) }
+                .compactMap { event -> String? in
+                    let name = (draft.kind == .medicine ? event.medicineName : event.foodName)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard !name.isEmpty, seen.insert(name.lowercased()).inserted else { return nil }
+                    return name
+                }
+                .prefix(12))
+        }
         switch target {
         case .edit, .seeded:
             return
@@ -484,7 +508,28 @@ struct EventEditorView: View {
         }
     }
 
+    @ViewBuilder
+    private func recentNameMenu(select: @escaping (String) -> Void) -> some View {
+        if !recentNames.isEmpty {
+            Menu {
+                ForEach(recentNames, id: \.self) { name in
+                    Button(name) { select(name) }
+                }
+            } label: {
+                Label(language == .zh ? "最近用过" : "Recent names", systemImage: "clock.arrow.circlepath")
+            }
+            .accessibilityIdentifier("record-recent-names")
+        }
+    }
+
     // MARK: Bindings
+
+    private var displayedMetricWeight: Binding<Double> {
+        Binding(
+            get: { weightInGrams ? draft.weightKg * 1_000 : draft.weightKg },
+            set: { draft.weightKg = weightInGrams ? $0 / 1_000 : $0 }
+        )
+    }
 
     private var sleepSeconds: TimeInterval {
         guard let end = draft.endDate else { return 0 }
