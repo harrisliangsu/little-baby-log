@@ -135,7 +135,7 @@ struct CareCardRow: View {
     }
 }
 
-/// Functions that are not in the record area. One icon opens that form. No summary row and no extra plus.
+/// Compact shortcuts for records outside the main cards. Tap to add; long-press for history.
 struct OtherLogStrip: View {
     let cards: [HomeCard]
     let kinds: [EventKind]
@@ -145,7 +145,7 @@ struct OtherLogStrip: View {
 
     @Environment(\.uiLanguage) private var language
 
-    private let columns = [GridItem(.adaptive(minimum: 88), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 88), spacing: 12, alignment: .top)]
 
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
@@ -166,6 +166,16 @@ struct OtherLogStrip: View {
                     identifier: "add-\(kind.rawValue)",
                     action: { onKind(kind) }
                 )
+                .contextMenu {
+                    if let onHistory {
+                        let historyTitle = kind == .growth
+                            ? (language == .zh ? "生长曲线" : "Growth curve")
+                            : (language == .zh ? "查看\(UICopy.kind(kind, language))记录" : "View \(UICopy.kind(kind, language)) history")
+                        Button { onHistory(kind) } label: {
+                            Label(historyTitle, systemImage: kind == .growth ? "chart.xyaxis.line" : "clock.arrow.circlepath")
+                        }
+                    }
+                }
             }
         }
         .padding(.vertical, 4)
@@ -179,47 +189,26 @@ struct OtherLogStrip: View {
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
-        VStack(spacing: 0) {
-            Button(action: action) {
-                VStack(spacing: 4) {
-                    RecordGlyph(name: icon, color: .white)
-                        .frame(width: 22, height: 22)
-                        .clipped()
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(tint))
-                        .frame(minWidth: 44, minHeight: 44)
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
+        Button(action: action) {
+            VStack(spacing: 4) {
+                RecordGlyph(name: icon, color: .white)
+                    .frame(width: 22, height: 22)
+                    .clipped()
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(tint))
+                    .frame(minWidth: 44, minHeight: 44)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
             }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier(identifier)
-            .accessibilityLabel(language == .zh ? "添加\(title)" : "Add \(title)")
-
-            if let onHistory, let kind = EventKind(rawValue: String(identifier.dropFirst(4))), OtherLogKinds.kinds.contains(kind) {
-                let historyTitle = kind == .growth
-                    ? (language == .zh ? "生长曲线" : "Growth curve")
-                    : (language == .zh ? "记录" : "History")
-                Button { onHistory(kind) } label: {
-                    Text(historyTitle)
-                        .font(.caption.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier(identifier.replacingOccurrences(of: "add-", with: "history-"))
-                .accessibilityLabel(kind == .growth
-                    ? historyTitle
-                    : (language == .zh ? "查看\(title)记录" : "View \(title) history"))
-            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .top)
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier(identifier)
+        .accessibilityLabel(language == .zh ? "添加\(title)" : "Add \(title)")
     }
 
     private func kind(_ card: HomeCard) -> EventKind {
