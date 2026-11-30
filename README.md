@@ -62,15 +62,15 @@ The `.xcodeproj` is generated from `project.yml` and is not checked in. Re-run `
 
 The container is `iCloud.com.harrisliangsu.littlebabylog`. The app group is `group.com.harrisliangsu.littlebabylog`. Team `D2MBDWD85F`. Development and Production schemas are still empty. This is not fixed by turning sync off, and the app does not delete `private.sqlite`.
 
-Initialize the Development schema on a Mac that is signed into the same iCloud account as the phone, with a Debug build and a development provisioning profile (not a TestFlight install):
+First check the live Development and Production schemas in CloudKit Console; the repository notes are not a live check. If Development is missing record types, use a Debug build with a development provisioning profile (not TestFlight) and a dedicated test device or simulator signed in to an iCloud test account:
 
 1. `xcodegen generate`, then open the project in Xcode.
 2. Scheme LittleBabyLog, Run, Debug. Add the launch argument `-lbl-init-cloudkit-schema`.
-3. Run on that Mac's simulator or a development-signed device. The flag opens a temporary store. It does not open the phone's `private.sqlite`.
+3. Run on the test destination. The flag opens a separate maintenance screen that loads only a temporary SQLite store. Do not run this on a device with real records. For a no-upload rehearsal add `-lbl-cloudkit-schema-dry-run` as well.
 4. Success is the console line `LBL: Development CloudKit schema initialization returned`. A failure line means it did not. Do not use `-lblInitializeCloudKitSchema`.
 5. In [CloudKit Console](https://icloud.developer.apple.com/), open container `iCloud.com.harrisliangsu.littlebabylog`, Development, and confirm record types `CD_Baby` and `CD_LogEvent`.
-6. Deploy Schema Changes to Production. Do not choose Reset Development Environment.
-7. Install the production-signed build on a second device with the same iCloud account. A new record on one device should show on the other. Until this deploy, the phone still shows “iCloud 还不能同步。记录仍在这台手机。”
+6. Validate Development sync with synthetic records. After the owner approves the additive production schema deployment, use Deploy Schema Changes to Production. Do not choose Reset Development Environment. Remove the launch argument before going back to normal app use.
+7. On two unlocked test devices using the same iCloud account and Production build, add a synthetic baby/record on one and verify it appears on the other; edit it on the second and verify the change returns. Verify caregiver sharing separately with another test Apple Account and an explicitly accepted invitation. A valid signature or a status line alone is not proof of either flow.
 
 Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` only to set `DEVELOPMENT_TEAM` for a local Debug run. Do not clear `CLOUDKIT_CONTAINER`.
 

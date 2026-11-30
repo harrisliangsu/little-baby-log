@@ -6,11 +6,11 @@ import BabyLogKit
 struct LittleBabyLogApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var gate = PersistenceGate()
-    @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
-
     init() {
+        #if DEBUG
+        // Schema maintenance must not initialize the normal store or its background services.
+        guard !CloudKitDevelopmentSchema.isRequested else { return }
+        #endif
         AppearanceMigration.apply(UserDefaults.standard)
         AIKeyStore.migrateLegacyConfigurations()
         let arguments = ProcessInfo.processInfo.arguments
@@ -30,19 +30,15 @@ struct LittleBabyLogApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(\.managedObjectContext, gate.controller.viewContext)
-                .environment(\.persistence, gate.controller)
-                .environment(gate)
-                .environment(\.uiLanguage, (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved())
-                .id(ObjectIdentifier(gate.controller))
-                .appearanceHost()
-                .onChange(of: scenePhase, initial: true) { _, phase in
-                    // Live Activities for timers that were already running (or arrived from a partner while
-                    // the app wasn't in the foreground) can only be started now.
-                    guard phase == .active else { return }
-                    Task { await AppServices.sceneDidBecomeActive() }
-                }
+            #if DEBUG
+            if CloudKitDevelopmentSchema.isRequested {
+                CloudKitDevelopmentSchemaView()
+            } else {
+                BabyLogWindow()
+            }
+            #else
+            BabyLogWindow()
+            #endif
         }
     }
 
@@ -65,4 +61,26 @@ struct LittleBabyLogApp: App {
         }
     }
     #endif
+}
+
+private struct BabyLogWindow: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var gate = PersistenceGate()
+    @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
+
+    var body: some View {
+        RootView()
+            .environment(\.managedObjectContext, gate.controller.viewContext)
+            .environment(\.persistence, gate.controller)
+            .environment(gate)
+            .environment(\.uiLanguage, (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved())
+            .id(ObjectIdentifier(gate.controller))
+            .appearanceHost()
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                // Live Activities for timers that were already running (or arrived from a partner while
+                // the app wasn't in the foreground) can only be started now.
+                guard phase == .active else { return }
+                Task { await AppServices.sceneDidBecomeActive() }
+            }
+    }
 }

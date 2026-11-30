@@ -75,7 +75,6 @@ struct RootView: View {
                  : "Save or cancel the open record, recording, or AI action before switching babies or opening a new page.")
         }
         .background(alignment: .topLeading) { AppearanceSchemeProbe() }
-        .task { await CloudKitDevelopmentSchema.initializeIfRequested(persistence) }
         .onOpenURL { url in
             if let link = DeepLink(url: url) { open(link) }
         }
