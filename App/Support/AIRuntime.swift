@@ -50,11 +50,38 @@ enum AIRuntime {
             )
         } catch let error as AIClientError {
             if case .http(let code) = error, code == 401 || code == 403 {
-                AIDesk.current?.markRejected(preview.provider)
+                AIDesk.current?.markRejected(active)
                 AIFlight.shared.cancelAll()
             }
             throw error
         }
+    }
+
+    static func verificationPreview(for configuration: AIProviderConfiguration) -> AISendPreview {
+        AISendPreview(provider: configuration.provider, task: .connectionTest,
+                      userText: AIProbe.userText, removedBabyNames: false)
+    }
+
+    /// An explicitly approved, fixed test request can check any saved card, including a
+    /// previously rejected key. Normal assistant requests still use only the active card.
+    @MainActor
+    static func verify(
+        _ configuration: AIProviderConfiguration,
+        token: String,
+        approved: AISendPreview,
+        ticket: Int
+    ) async throws {
+        let preview = verificationPreview(for: configuration)
+        guard !Task.isCancelled, approved == preview, AIPreferences.isEnabled, AIFlight.shared.isCurrent(ticket),
+              AIConfigurationCatalog.load().items.contains(configuration), !token.isEmpty,
+              AIKeyStore.token(account: configuration.id.uuidString)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) == token
+        else { throw AIClientError.cancelled }
+        guard NetworkGate.shared.isOnline else { throw URLError(.notConnectedToInternet) }
+        _ = try await AIClient(transport: LockedHostTransport()).send(
+            provider: configuration.provider, preview: preview, token: token, approved: approved,
+            model: configuration.model, access: .ready, flight: AIFlight.shared, ticket: ticket
+        )
     }
 }
 
