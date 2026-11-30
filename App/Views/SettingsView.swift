@@ -55,7 +55,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID: String = ""
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
     @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
-    @ObservedObject private var chrome = ChromeBox.shared
     @AppStorage(Prefs.nightStartMinutes) private var nightStartMinutes = NightSchedule.defaultStartMinutes
     @AppStorage(Prefs.nightEndMinutes) private var nightEndMinutes = NightSchedule.defaultEndMinutes
     @AppStorage(Prefs.dimScreenAtNight) private var dimScreenAtNight = false
@@ -113,7 +112,7 @@ struct SettingsView: View {
                     .navigationTitle(language == .zh ? "记录" : "Records")
                 }
                 settingsLink(language == .zh ? "外观" : "Appearance", "circle.lefthalf.filled", "settings-module-appearance") {
-                    appearanceScreen
+                    AppearanceSettingsView()
                 }
                 settingsLink(language == .zh ? "AI 与语音" : "Assistant", "sparkles", "settings-assistant") {
                     AISettingsView()
@@ -346,81 +345,6 @@ struct SettingsView: View {
         .themedSection()
     }
 
-    @ScaledMetric(relativeTo: .body) private var appearanceButtonHeight = 48.0
-
-    private var appearanceScreen: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                appearanceGroup(UICopy.t(.appearance, language)) {
-                    ForEach(AppearanceMode.allCases) { mode in
-                        if mode != AppearanceMode.allCases.first { Divider() }
-                        AppearanceModeButton(
-                            title: appearanceTitle(mode),
-                            identifier: "appearance-\(mode.rawValue)",
-                            selected: chrome.mode == mode,
-                            foreground: UIColor(theme.primaryText),
-                            accent: UIColor(theme.accent),
-                            action: { chrome.setMode(mode) }
-                        )
-                        .frame(maxWidth: .infinity, minHeight: appearanceButtonHeight)
-                    }
-                }
-
-                appearanceGroup(language == .zh ? "风格" : "Style") {
-                    ForEach(InterfaceStyle.allCases) { style in
-                        if style != InterfaceStyle.allCases.first { Divider() }
-                        appearanceRow(
-                            style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"),
-                            identifier: "style-\(style.rawValue)", selected: chrome.style == style
-                        ) {
-                            chrome.setStyle(style)
-                        }
-                    }
-                }
-            }
-            .padding(16)
-        }
-        .background(theme.background)
-        .navigationTitle(language == .zh ? "外观" : "Appearance")
-        .navigationBarTitleDisplayMode(.inline)
-        .systemBarChrome()
-    }
-
-    private func appearanceGroup<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(theme.primaryText)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0, content: rows)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
-        }
-    }
-
-    /// Keep each full-width tap target independent of any Form cell recycling
-    /// while a style or the window's interface appearance is changing.
-    private func appearanceRow(_ title: String, identifier: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                    .foregroundStyle(theme.primaryText)
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(theme.accent)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier)
-        .accessibilityValue(selected ? "selected" : "unselected")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
     private var nursingTimerSection: some View {
         Section {
             Toggle(language == .zh ? "计时中保持屏幕常亮" : "Keep screen on during nursing timer", isOn: $keepScreenOnWhileNursing)
@@ -524,14 +448,6 @@ struct SettingsView: View {
     }
 
     // MARK: Export
-
-    private func appearanceTitle(_ mode: AppearanceMode) -> String {
-        switch mode {
-        case .system: return language == .zh ? "跟随系统" : "System"
-        case .light: return language == .zh ? "浅色" : "Light"
-        case .dark: return language == .zh ? "深色" : "Dark"
-        }
-    }
 
     private func acceptImport(data: Data, filename: String) {
         if importDoorIsAssisted {
@@ -877,6 +793,96 @@ private struct BabyRelationLink: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: CaregiverRelationStore.didChange)) { _ in
             revision += 1
+        }
+    }
+}
+
+/// Observe the selection in the mounted destination, not in the parent NavigationLink.
+private struct AppearanceSettingsView: View {
+    @ObservedObject private var chrome = ChromeBox.shared
+    @Environment(\.appTheme) private var theme
+    @Environment(\.uiLanguage) private var language
+
+    @ScaledMetric(relativeTo: .body) private var appearanceButtonHeight = 48.0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                appearanceGroup(UICopy.t(.appearance, language)) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        if mode != AppearanceMode.allCases.first { Divider() }
+                        AppearanceModeButton(
+                            title: appearanceTitle(mode),
+                            identifier: "appearance-\(mode.rawValue)",
+                            selected: chrome.mode == mode,
+                            foreground: UIColor(theme.primaryText),
+                            accent: UIColor(theme.accent),
+                            action: { chrome.setMode(mode) }
+                        )
+                        .frame(maxWidth: .infinity, minHeight: appearanceButtonHeight)
+                    }
+                }
+
+                appearanceGroup(language == .zh ? "风格" : "Style") {
+                    ForEach(InterfaceStyle.allCases) { style in
+                        if style != InterfaceStyle.allCases.first { Divider() }
+                        appearanceRow(
+                            style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"),
+                            identifier: "style-\(style.rawValue)", selected: chrome.style == style
+                        ) {
+                            chrome.setStyle(style)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(theme.background)
+        .navigationTitle(language == .zh ? "外观" : "Appearance")
+        .navigationBarTitleDisplayMode(.inline)
+        .systemBarChrome()
+    }
+
+    private func appearanceGroup<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(theme.primaryText)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0, content: rows)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    /// Keep each full-width tap target independent of any Form cell recycling
+    /// while a style or the window's interface appearance is changing.
+    private func appearanceRow(_ title: String, identifier: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .foregroundStyle(theme.primaryText)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityValue(selected ? "selected" : "unselected")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func appearanceTitle(_ mode: AppearanceMode) -> String {
+        switch mode {
+        case .system: return language == .zh ? "跟随系统" : "System"
+        case .light: return language == .zh ? "浅色" : "Light"
+        case .dark: return language == .zh ? "深色" : "Dark"
         }
     }
 }
