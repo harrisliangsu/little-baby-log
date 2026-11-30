@@ -200,12 +200,17 @@ jobs:
 
   # Uploads a build to App Store Connect only. It does not submit for App Store
   # review, Beta App Review, or an external TestFlight group.
+  # PR #19 has a one-time release on its exact authorized merge from the 1.1.8 main head.
+  # Ordinary main pushes do not release a build.
   testflight-internal:
     name: Internal TestFlight upload
     needs: simulator
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       github.event.before == 'acb1681f7b7a13bdc13b8d3b59f6b99ca82dfa83' &&
+       startsWith(github.event.head_commit.message, '宝宝小记 1.1.9 (11): internal TestFlight (#19)'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:
