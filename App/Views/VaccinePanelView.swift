@@ -132,7 +132,7 @@ struct VaccinePanelView: View {
 
             Section {
                 Picker(title, selection: $tab) {
-                    Text(t("待接种", "Planned")).tag(Tab.upcoming)
+                    Text(t("接种参考", "Schedule")).tag(Tab.upcoming)
                     Text(t("已接种", "Recorded")).tag(Tab.recorded)
                     Text(t("疫苗说明", "Guide")).tag(Tab.guide)
                 }
@@ -207,7 +207,7 @@ struct VaccinePanelView: View {
                 ForEach(prioritizeUpcoming(doses)) { dose in
                     row(dose.entry.name(in: locale), subtitle: doseSubtitle(dose),
                         badge: shortFunding(dose.entry.funding)) { detail = .dose(dose) }
-                        .accessibilityIdentifier("vaccine-dose-\(dose.id)")
+                        .accessibilityIdentifier(dose.isStartingAgeOnly ? "vaccine-milestone-\(dose.entry.id)" : "vaccine-dose-\(dose.id)")
                 }
             }
         } header: {
@@ -332,6 +332,10 @@ struct VaccinePanelView: View {
 
     private func doseSubtitle(_ dose: VaccinePlannedDose) -> String {
         let date = dateLabel(dose.referenceDate)
+        if dose.isStartingAgeOnly {
+            return t("\(dose.referenceAgeMonths) 月龄起 · 参考 \(date)",
+                     "Starts at \(dose.referenceAgeMonths) months · Reference \(date)")
+        }
         return t("第 \(dose.doseNumber) 剂 · 参考 \(date)", "Dose \(dose.doseNumber) · Reference \(date)")
     }
 
@@ -353,18 +357,25 @@ struct VaccinePanelView: View {
                 case .dose(let dose):
                     Section {
                         rowText(dose.entry.name(in: locale), doseSubtitle(dose))
-                        Button(t("记录为已接种", "Record vaccination")) {
-                            editorAction = .add(dose)
-                            detail = nil
+                        if !dose.isStartingAgeOnly {
+                            Button(t("记录为已接种", "Record vaccination")) {
+                                editorAction = .add(dose)
+                                detail = nil
+                            }
+                            .accessibilityIdentifier("vaccine-record-dose")
                         }
-                        .accessibilityIdentifier("vaccine-record-dose")
                     } footer: {
-                        Text(t("仅在实际接种后录入。参考日期不会自动成为接种日期。",
-                               "Record only after actual vaccination. The reference date is not used as an actual date."))
+                        if dose.isStartingAgeOnly {
+                            Text(t("仅显示共同起始月龄。具体产品和后续剂次由门诊确认。实际接种可在面板右上角添加。",
+                                   "This is the shared starting age only. Confirm the product and remaining doses with your clinic. Use + in the panel to record an actual vaccination."))
+                        } else {
+                            Text(t("仅在实际接种后录入。参考日期不会自动成为接种日期。",
+                                   "Record only after actual vaccination. The reference date is not used as an actual date."))
+                        }
                     }
                     .themedSection()
                     details(dose.entry)
-                    if onLink != nil, !unlinkedRecords.isEmpty {
+                    if !dose.isStartingAgeOnly, onLink != nil, !unlinkedRecords.isEmpty {
                         Section {
                             ForEach(unlinkedRecords, id: \.objectID) { record in
                                 row(recordName(record), subtitle: record.startDate.map(dateLabel), badge: nil) {
@@ -421,7 +432,7 @@ struct VaccinePanelView: View {
     private func linkedEntry(_ id: String) -> VaccineEntry? {
         for city in [coverage] + VaccineCity.allCases.filter({ $0 != coverage }) {
             let doses = VaccineCatalog(city: city).plannedDoses(birthDate: Date(timeIntervalSince1970: 0))
-            if let entry = doses.first(where: { $0.id == id })?.entry { return entry }
+            if let entry = doses.first(where: { !$0.isStartingAgeOnly && $0.id == id })?.entry { return entry }
         }
         return nil
     }
