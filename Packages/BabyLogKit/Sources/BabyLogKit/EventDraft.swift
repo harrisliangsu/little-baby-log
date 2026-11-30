@@ -25,6 +25,7 @@ public struct EventDraft: Equatable {
     public var dose: String
     public var temperatureC: Double
     public var activityName: String
+    public var vaccineDoseID: String? = nil
 
     /// New-entry defaults.
     public init(kind: EventKind, now: Date = .now) {
@@ -123,6 +124,7 @@ public struct EventDraft: Equatable {
         self.dose = event.dose ?? ""
         self.temperatureC = event.temperatureC
         self.activityName = event.activityName
+        self.vaccineDoseID = event.vaccineDoseID
     }
 
     public var isRunning: Bool { kind.isTimerBased && endDate == nil }
@@ -232,7 +234,8 @@ public struct EventDraft: Equatable {
             event.setRecordDetail(temperatureC: temperatureC)
         case .supplement, .vaccine:
             event.endDate = nil
-            event.setRecordDetail(name: Self.trimmedOrNil(activityName))
+            event.setRecordDetail(name: Self.trimmedOrNil(activityName),
+                                  vaccineDoseID: kind == .vaccine ? vaccineDoseID : nil)
         case .memo:
             event.endDate = nil
         case .bath, .outing, .custom:
