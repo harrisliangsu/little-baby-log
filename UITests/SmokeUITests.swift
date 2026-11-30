@@ -1024,6 +1024,37 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(card.label.contains("59"), "Expected 2 oz ≈ 59 mL, got \(card.label)")
     }
 
+    func testCatalogueSavesWaterAndStopsBathTimer() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans", "-volumeUnit", "milliliters"]
+        app.launch()
+        createBabyNamed("Care examples")
+        openCatalogueItem("add-water")
+        let increase = app.buttons["extra-water-increase"]
+        for _ in 0..<4 where !increase.isHittable { app.swipeUp() }
+        XCTAssertTrue(increase.isHittable)
+        increase.tap()
+        let water = app.textFields["extra-water"]
+        XCTAssertEqual(water.value as? String, "10")
+        XCTAssertTrue(tapSave("water").waitForNonExistence(timeout: 5))
+
+        openCatalogueItem("add-bath")
+        let timer = app.buttons["计时"]
+        XCTAssertTrue(timer.waitForExistence(timeout: 5))
+        timer.tap()
+        XCTAssertTrue(tapSave("bath timer").waitForNonExistence(timeout: 5))
+        let stop = app.buttons["active-timer-bath"]
+        XCTAssertTrue(reveal("active-timer-bath", swiping: .down))
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 6))
+        tab("历史").tap()
+        let day = app.buttons.matching(identifier: "daily-summary-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 6))
+        day.tap()
+        let entries = app.buttons.matching(identifier: "recap-entry")
+        XCTAssertTrue(entries.matching(NSPredicate(format: "label CONTAINS %@", "喝水")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(entries.matching(NSPredicate(format: "label CONTAINS %@", "洗澡")).firstMatch.exists)
+    }
+
     func testBottomOfTodayStaysInteractive() throws {
         app.launchArguments += ["-lbl-ui-reset"]
         app.launch()
@@ -1528,14 +1559,7 @@ final class SmokeUITests: XCTestCase {
         if primary[identifier] != nil, reveal(identifier, swiping: .down) {
             app.buttons[identifier].tap()
         } else {
-            XCTAssertTrue(reveal("open-record-catalog", swiping: .up), identifier)
-            app.buttons["open-record-catalog"].tap()
-            let close = app.buttons["record-catalog-close"]
-            XCTAssertTrue(close.waitForExistence(timeout: 6), identifier)
-            let item = primary[identifier] ?? identifier
-            XCTAssertTrue(reveal(item, swiping: .up), item)
-            app.buttons[item].tap()
-            XCTAssertTrue(close.waitForNonExistence(timeout: 6), item)
+            openCatalogueItem(primary[identifier] ?? identifier)
         }
         let save = app.buttons["save-entry"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), identifier)
@@ -1545,6 +1569,16 @@ final class SmokeUITests: XCTestCase {
         app.navigationBars.buttons["取消"].tap()
         // The list unloads rows that scrolled away, so return to the top before looking for the first card.
         XCTAssertTrue(reveal("add-formula", swiping: .down), identifier)
+    }
+
+    private func openCatalogueItem(_ item: String) {
+        XCTAssertTrue(reveal("open-record-catalog", swiping: .up), item)
+        app.buttons["open-record-catalog"].tap()
+        let close = app.buttons["record-catalog-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 6), item)
+        XCTAssertTrue(reveal(item, swiping: .up), item)
+        app.buttons[item].tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), item)
     }
 
     /// Settings rows are links, and a lazy list drops the ones that scrolled away.
