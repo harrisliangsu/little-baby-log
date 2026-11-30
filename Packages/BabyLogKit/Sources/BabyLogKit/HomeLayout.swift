@@ -111,6 +111,16 @@ public struct BabyHomeLayout: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// A drag occupies the target's original slot, in either direction.
+    public func moving(_ card: HomeCard, onto target: HomeCard) -> BabyHomeLayout {
+        guard let from = cards.firstIndex(of: card), let to = cards.firstIndex(of: target),
+              from != to else { return self }
+        var copy = self
+        copy.cards.remove(at: from)
+        copy.cards.insert(card, at: to)
+        return copy
+    }
+
     public func settingDetail(_ card: HomeCard, detailed: Bool) -> BabyHomeLayout {
         var copy = self
         if detailed {
