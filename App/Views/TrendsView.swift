@@ -16,24 +16,6 @@ struct TrendsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(language == .zh ? "每日照护对比" : "Daily care comparison")
-                        .font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Text(language == .zh ? "按自然日看照护记录，不把漏记当作没发生。" : "Compare calendar days without treating missing logs as zero activity.")
-                        .font(.subheadline)
-                        .foregroundStyle(theme.secondary)
-                }
-
-                Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
-                    Text(UICopy.t(.days7, language)).tag(7)
-                    Text(UICopy.t(.days14, language)).tag(14)
-                    Text(UICopy.t(.days30, language)).tag(30)
-                }
-                .pickerStyle(.segmented)
-                .controlChrome()
-                .accessibilityIdentifier("trends-day-range")
-
                 NavigationLink {
                     GrowthCurveView(baby: baby)
                 } label: {
@@ -62,6 +44,24 @@ struct TrendsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("growth-curve-link")
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(language == .zh ? "每日照护对比" : "Daily care comparison")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text(language == .zh ? "按自然日看照护记录，不把漏记当作没发生。" : "Compare calendar days without treating missing logs as zero activity.")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.secondary)
+                }
+
+                Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
+                    Text(UICopy.t(.days7, language)).tag(7)
+                    Text(UICopy.t(.days14, language)).tag(14)
+                    Text(UICopy.t(.days30, language)).tag(30)
+                }
+                .pickerStyle(.segmented)
+                .controlChrome()
+                .accessibilityIdentifier("trends-day-range")
 
                 TrendsContent(baby: baby, days: days, now: now, metric: $metric)
                     .id("\(days)-\(Calendar.current.startOfDay(for: now).timeIntervalSinceReferenceDate)")
