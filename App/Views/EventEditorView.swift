@@ -33,6 +33,8 @@ enum EditorTarget: Identifiable {
     }
 }
 
+private enum VaccineLinkError: Error { case alreadyLinked }
+
 /// Add or edit one log entry. Edits a value-type `EventDraft`, so Cancel discards everything.
 struct EventEditorView: View {
     let baby: Baby
@@ -55,6 +57,7 @@ struct EventEditorView: View {
     @State private var showNotes = false
     @State private var attemptedSave = false
     @State private var storageFailed = false
+    @State private var vaccineLinkConflict = false
     @State private var seededFormula = false
     @State private var formulaStartML = 60.0
     @State private var editedBottleAmount = false
@@ -65,7 +68,7 @@ struct EventEditorView: View {
     /// Stable for this form's state. A new id means SwiftUI rebuilt the form.
     @State private var formID = UUID()
 
-    init(baby: Baby, target: EditorTarget, onFinish: ((Bool) -> Void)? = nil) {
+    init(baby: Baby, target: EditorTarget, vaccineDoseID: String? = nil, onFinish: ((Bool) -> Void)? = nil) {
         self.baby = baby
         self.target = target
         self.onFinish = onFinish
@@ -77,7 +80,9 @@ struct EventEditorView: View {
             bottle.bottleContent = .breastMilk
             _draft = State(initialValue: bottle)
         case .edit(let event):
-            _draft = State(initialValue: EventDraft(event: event))
+            var existing = EventDraft(event: event)
+            if existing.kind == .vaccine, let vaccineDoseID { existing.vaccineDoseID = vaccineDoseID }
+            _draft = State(initialValue: existing)
         case .card(let card):
             _draft = State(initialValue: EventDraft(card: card))
         case .seeded(let draft):
@@ -446,7 +451,12 @@ struct EventEditorView: View {
 
     @ViewBuilder
     private var saveError: some View {
-        if storageFailed {
+        if vaccineLinkConflict {
+            Text(language == .zh ? "该剂次已关联另一条记录。请先核对接种证。" : "That dose is already linked to another record. Check the vaccination record first.")
+                .font(.footnote)
+                .foregroundStyle(theme.destructive)
+                .accessibilityIdentifier("vaccine-dose-link-conflict")
+        } else if storageFailed {
             Text(language == .zh ? "记录没有写入。请重试，你填写的内容还在。" : "The record was not saved. Try again; your draft is still here.")
                 .font(.footnote)
                 .foregroundStyle(theme.destructive)
@@ -607,6 +617,7 @@ struct EventEditorView: View {
     private func save() {
         SaveTrace.shared.reset()
         storageFailed = false
+        vaccineLinkConflict = false
         SaveTrace.shared.record("action form=\(SaveTrace.babyID(formID)) kind=\(draft.kind.rawValue)")
         if draft.kind == .bottle, draft.amountML == 0 {
             let live = LiveFieldText.text(identifier: "bottle-amount") ?? ""
@@ -647,6 +658,12 @@ struct EventEditorView: View {
                     let owner = try writer.savedRecord(ownerID, as: Baby.self)
                     event = LogEvent.create(kind: record.kind, for: owner, start: record.startDate, in: writer)
                 }
+                if record.kind == .vaccine, let doseID = record.vaccineDoseID, let owner = event.baby {
+                    let peers = try writer.fetch(LogEvent.requestAll(baby: owner, kinds: [.vaccine]))
+                    guard !peers.contains(where: { $0 !== event && $0.vaccineDoseID == doseID }) else {
+                        throw VaccineLinkError.alreadyLinked
+                    }
+                }
                 record.apply(to: event)
                 if existingID != nil {
                     try WetDiaperLink.updateExistingChange(for: event, in: writer)
@@ -655,6 +672,8 @@ struct EventEditorView: View {
                 }
             }
             closeSheet("save")
+        } catch VaccineLinkError.alreadyLinked {
+            vaccineLinkConflict = true
         } catch {
             storageFailed = true
         }
