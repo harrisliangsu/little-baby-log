@@ -125,6 +125,7 @@ struct VaccinePanelView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("vaccine-city")
+                if !hasCityPreference { currentCityControls }
             } footer: {
                 Text(coverageNote)
             }
@@ -484,28 +485,34 @@ struct VaccinePanelView: View {
         editingCity = false
     }
 
+    @ViewBuilder
+    private var currentCityControls: some View {
+        Button {
+            locator.locate()
+        } label: {
+            HStack {
+                Label(t("使用当前城市", "Use current city"), systemImage: "location")
+                Spacer()
+                if locator.busy { ProgressView() }
+            }
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.borderless)
+        .disabled(locator.busy)
+        .accessibilityIdentifier("vaccine-locate-city")
+        if let failure = locator.failure {
+            Text(failure == .denied
+                 ? t("未授权定位，仍可手动选择。", "Location is not authorized. You can choose a city manually.")
+                 : t("暂时无法获取城市，请手动选择。", "Could not determine your city. Please choose one manually."))
+            .foregroundStyle(.secondary)
+        }
+    }
+
     private var citySheet: some View {
         NavigationStack {
             List {
                 Section {
-                    Button {
-                        locator.locate()
-                    } label: {
-                        HStack {
-                            Label(t("使用当前城市", "Use current city"), systemImage: "location")
-                            Spacer()
-                            if locator.busy { ProgressView() }
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .disabled(locator.busy)
-                    .accessibilityIdentifier("vaccine-locate-city")
-                    if let failure = locator.failure {
-                        Text(failure == .denied
-                             ? t("未授权定位，仍可手动选择。", "Location is not authorized. You can choose a city manually.")
-                             : t("暂时无法获取城市，请手动选择。", "Could not determine your city. Please choose one manually."))
-                        .foregroundStyle(.secondary)
-                    }
+                    currentCityControls
                 } footer: {
                     Text(t("通过 Apple 定位服务获取城市，App 只保存城市，不保存经纬度。",
                            "Apple location services resolve the city. The app saves only the city, not coordinates."))
