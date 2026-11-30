@@ -100,7 +100,7 @@ struct TodayView: View {
                             onOpen: { timelineCard = card },
                             onAdd: { add(card) },
                             move: { source, target in
-                                saveLayout(layout.placing(source, before: target))
+                                saveLayout(layout.moving(source, onto: target))
                             }
                         )
                     }
@@ -424,7 +424,7 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
         let press = UILongPressGestureRecognizer(target: self, action: #selector(handle(_:)))
         press.minimumPressDuration = 0.45
         press.allowableMovement = 80
-        press.cancelsTouchesInView = false
+        press.cancelsTouchesInView = true
         press.delegate = self
         window.addGestureRecognizer(press)
     }
@@ -471,10 +471,11 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
 
     private func commit(drop: CGPoint, in window: UIWindow?) {
         guard let source else { return }
+        defer { self.source = nil }
         let movedUp = drop.y < start.y - 24
         let movedDown = drop.y > start.y + 24
-        let target = card(at: drop, in: window) ?? ((movedUp || movedDown) ? neighbor(of: source, movingUp: movedUp) : nil)
-        self.source = nil
+        guard movedUp || movedDown else { return }
+        let target = card(at: drop, in: window) ?? neighbor(of: source, movingUp: movedUp)
         if let target, target != source {
             move(source, target)
         }
