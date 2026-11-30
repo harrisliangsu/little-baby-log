@@ -41,12 +41,19 @@ public struct ImportField: Equatable, Sendable {
     public var medicine: String
     public var dose: String
     public var notes: String
+    public var temperatureC: Double = 0
+    public var activityName: String = ""
 
     /// Protects the writer and views even when a row comes from a legacy adapter,
     /// rather than the standard decoder. These are generous storage limits.
     var hasSafeMeasurements: Bool {
         let values = [leftSeconds, rightSeconds, pumpedLeftML, pumpedRightML,
                       weightKg, lengthCm, headCm, amountML ?? 0]
+        if kind == .temperature && !(20...50).contains(temperatureC) { return false }
+        if kind == .water && (amountML ?? 0) <= 0 { return false }
+        if [.supplement, .vaccine, .custom].contains(where: { $0 == kind }),
+           activityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        if kind == .memo && notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
         return values.allSatisfy { $0.isFinite && (0...1_000_000_000).contains($0) }
     }
 
@@ -132,6 +139,8 @@ public struct KnownEvent: Equatable, Sendable {
     public var food: String
     public var medicine: String
     public var dose: String
+    public var temperatureC: Double
+    public var activityName: String
 
     public init(
         babyID: UUID,
@@ -152,7 +161,9 @@ public struct KnownEvent: Equatable, Sendable {
         weightKg: Double = 0,
         lengthCm: Double = 0,
         headCm: Double = 0,
-        notes: String = ""
+        notes: String = "",
+        temperatureC: Double = 0,
+        activityName: String = ""
     ) {
         self.babyID = babyID
         self.externalID = externalID
@@ -173,18 +184,22 @@ public struct KnownEvent: Equatable, Sendable {
         self.lengthCm = lengthCm
         self.headCm = headCm
         self.notes = notes
+        self.temperatureC = temperatureC
+        self.activityName = activityName
     }
 }
 
 public enum StandardImporter {
     public static let schema = "littlebabylog.import"
     public static let version = 1
-    public static let columns = [
+    static let legacyColumns = [
         "schemaVersion", "babyName", "babyId", "externalId", "kind", "start", "end",
         "amountML", "amountUnit", "bottleContent", "leftSeconds", "rightSeconds", "diaper",
         "food", "pumpedLeftML", "pumpedRightML", "weightKg", "lengthCm", "headCm",
         "medicine", "dose", "notes",
     ]
+
+    public static let columns = legacyColumns + ["temperatureC", "activityName"]
 
     /// Reads headers and cells without requiring the standard schema. Used to build a mapping preview.
     public static func rawTable(data: Data) -> (headers: [String], rows: [[String: String]])? {
@@ -302,7 +317,8 @@ public enum StandardImporter {
                            diaper: field.diaper, food: field.food, medicine: field.medicine, dose: field.dose,
                            end: end, leftSeconds: field.leftSeconds, rightSeconds: rightSeconds,
                            pumpedLeftML: field.pumpedLeftML, pumpedRightML: field.pumpedRightML,
-                           weightKg: field.weightKg, lengthCm: field.lengthCm, headCm: field.headCm, notes: field.notes)
+                           weightKg: field.weightKg, lengthCm: field.lengthCm, headCm: field.headCm, notes: field.notes,
+                           temperatureC: field.temperatureC, activityName: field.activityName)
             )
             return PlannedImport(line: row.line, action: .insert, problems: row.problems, babyID: babyID)
         }
@@ -336,10 +352,10 @@ public enum StandardImporter {
         }
         guard let headerLine = lines.first else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
         let header = parseCSVLine(headerLine)
-        if header == CSVExporter.columns {
+        if matchesAppExport(header) {
             return parseAppExport(lines.dropFirst())
         }
-        guard header.count == columns.count, Set(header) == Set(columns) else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
+        guard matchesStandardCSV(header) else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
         let dates = DateReader()
         let records = lines.dropFirst().enumerated().compactMap { offset, line -> ImportRow? in
             if line.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
@@ -351,6 +367,15 @@ public enum StandardImporter {
             return parseFields(dict.mapValues { $0 as Any }, line: offset + 2, dates: dates)
         }
         return ImportFile(rows: records, fileProblems: [])
+    }
+
+    static func matchesAppExport(_ header: [String]) -> Bool {
+        header == CSVExporter.columns || header == CSVExporter.legacyColumns
+    }
+
+    static func matchesStandardCSV(_ header: [String]) -> Bool {
+        let keys = Set(header)
+        return keys.count == header.count && (keys == Set(columns) || keys == Set(legacyColumns))
     }
 
     /// The original human-readable export contains events, but no stable baby/event IDs.
@@ -370,9 +395,10 @@ public enum StandardImporter {
                 "pumpedLeftML": cell(11), "pumpedRightML": cell(12),
                 "weightKg": cell(13), "lengthCm": cell(14), "headCm": cell(15),
                 "medicine": cell(16), "dose": cell(17), "notes": cell(18),
+                "temperatureC": cell(19), "activityName": cell(20),
             ]
             // Undo the export's spreadsheet cell guard only for the app's own columns.
-            for key in ["babyName", "food", "medicine", "dose", "notes"] {
+            for key in ["babyName", "food", "medicine", "dose", "notes", "activityName"] {
                 if let value = fields[key] as? String, value.first == "'" {
                     let literal = String(value.dropFirst())
                     if CSVExporter.guarded(literal) == value { fields[key] = literal }
@@ -431,7 +457,7 @@ public enum StandardImporter {
             } else {
                 problems.append(.unknownValue(string(raw["amountML"])))
             }
-        } else if field.kind == .bottle {
+        } else if field.kind == .bottle || field.kind == .water {
             problems.append(.missingAmount)
         }
         if !string(raw["bottleContent"]).isEmpty {
@@ -471,6 +497,18 @@ public enum StandardImporter {
         field.medicine = string(raw["medicine"])
         field.dose = string(raw["dose"])
         field.notes = raw["notes"] as? String ?? string(raw["notes"])
+        field.temperatureC = number("temperatureC")
+        field.activityName = string(raw["activityName"])
+        if field.kind == .temperature && !(20...50).contains(field.temperatureC) {
+            problems.append(.unknownValue("temperatureC"))
+        }
+        if field.kind == .water, let amount = field.amountML, amount <= 0 { problems.append(.amountNeedsReview) }
+        if [.supplement, .vaccine, .custom].contains(where: { $0 == field.kind }), field.activityName.isEmpty {
+            problems.append(.unknownValue("activityName"))
+        }
+        if field.kind == .memo && field.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            problems.append(.unknownValue("notes"))
+        }
         return ImportRow(line: line, field: field, problems: problems)
     }
 
@@ -537,6 +575,16 @@ public enum StandardImporter {
             return event.food == field.food
         case .medicine:
             return event.medicine == field.medicine && event.dose == field.dose
+        case .water:
+            return close(event.amountML, field.amountML ?? 0)
+        case .temperature:
+            return close(event.temperatureC, field.temperatureC)
+        case .supplement, .vaccine:
+            return event.activityName == field.activityName
+        case .memo:
+            return true // compared in the common notes check
+        case .bath, .outing, .custom:
+            return event.activityName == field.activityName && sameEnd(event.end, field.end)
         case .sleep:
             return sameEnd(event.end, field.end)
         case .breastfeed:

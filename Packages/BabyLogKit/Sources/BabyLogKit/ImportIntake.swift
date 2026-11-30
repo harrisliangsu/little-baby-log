@@ -144,7 +144,7 @@ public enum ImportIntake {
             return stripped.isEmpty ? .rejected("网页里没有读出文字。没有上传。") : .prose(stripped)
         }
         if let table = StandardImporter.rawTable(data: data), table.headers.count > 1 {
-            if table.headers == CSVExporter.columns || Set(table.headers) == Set(StandardImporter.columns)
+            if StandardImporter.matchesAppExport(table.headers) || StandardImporter.matchesStandardCSV(table.headers)
                 || trimmed.hasPrefix("# littlebabylog.import") {
                 return .schema(StandardImporter.parse(data: data))
             }

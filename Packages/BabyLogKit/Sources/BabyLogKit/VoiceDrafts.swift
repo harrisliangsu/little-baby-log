@@ -127,7 +127,7 @@ public struct VoiceItemDraft: Identifiable, Equatable, Sendable {
             return (durationMinutes ?? 0) > 0 && side != nil
         case .solids:
             return true
-        case .pump, .growth, .medicine:
+        case .pump, .growth, .medicine, .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
             return false
         }
     }
@@ -210,6 +210,8 @@ public struct VoiceItemDraft: Identifiable, Equatable, Sendable {
             draft.medicineName = medicine ?? ""
         case .growth:
             draft.endDate = nil
+        case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
+            break
         }
         return draft
     }

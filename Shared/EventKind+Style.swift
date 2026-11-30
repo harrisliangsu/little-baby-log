@@ -12,6 +12,14 @@ extension EventKind {
         case .pump: return .purple
         case .growth: return .blue
         case .medicine: return .red
+        case .temperature: return .red
+        case .water: return .blue
+        case .supplement: return .green
+        case .vaccine: return .purple
+        case .memo: return .indigo
+        case .bath: return .teal
+        case .outing: return .orange
+        case .custom: return .pink
         }
     }
 }
@@ -56,6 +64,8 @@ enum RecordIcons {
         case .pump: return "drop-half"
         case .growth: return "ruler"
         case .medicine: return "pill"
+        case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
+            return "sf:" + kind.symbolName
         case .diaper:
             switch diaper {
             case .wet: return "drop"

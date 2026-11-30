@@ -56,7 +56,8 @@ struct ImportPreviewSheet: View {
                 food: event.foodName ?? "", medicine: event.medicineName ?? "", dose: event.dose ?? "",
                 end: event.endDate, leftSeconds: event.leftSeconds, rightSeconds: event.rightSeconds,
                 pumpedLeftML: event.leftML, pumpedRightML: event.rightML, weightKg: event.weightKg,
-                lengthCm: event.lengthCm, headCm: event.headCm, notes: event.notes ?? ""
+                lengthCm: event.lengthCm, headCm: event.headCm, notes: event.notes ?? "",
+                temperatureC: event.temperatureC, activityName: event.activityName
             )
         }
     }

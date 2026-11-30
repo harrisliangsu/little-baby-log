@@ -146,6 +146,20 @@ public struct EventDescriber {
             }
             return parts.joined(separator: " · ")
 
+        case .water:
+            return volumeUnit.format(milliliters: event.amountML, locale: locale)
+        case .temperature:
+            guard event.temperatureC > 0 else { return "" }
+            return event.temperatureC.formatted(.number.precision(.fractionLength(0...2)).locale(locale)) + " °C"
+        case .supplement, .vaccine:
+            return event.activityName
+        case .memo:
+            return "" // The timeline already displays the notes below the summary.
+        case .bath, .outing, .custom:
+            let seconds = event.duration(at: now)
+            let duration = event.isRunning ? (zh ? "计时中" : "Timer running") :
+                (seconds > 0 ? (zh ? chineseMinutes(seconds) : DurationFormat.compact(seconds)) : "")
+            return [event.activityName, duration].filter { !$0.isEmpty }.joined(separator: " · ")
         case .medicine:
             return [event.medicineName, event.dose]
                 .compactMap { $0 }

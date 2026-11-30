@@ -50,6 +50,41 @@ public final class LogEvent: NSManagedObject {
 
     @NSManaged public var baby: Baby?
 
+    public var temperatureC: Double {
+        guard kind == .temperature else { return 0 }
+        return recordDetail?.temperatureC ?? 0
+    }
+
+    public var activityName: String {
+        switch kind {
+        case .supplement, .vaccine, .bath, .outing, .custom: return recordDetail?.name ?? ""
+        default: return ""
+        }
+    }
+
+    private var recordDetail: RecordDetail? {
+        guard let solidsDetail,
+              solidsDetail.hasPrefix(RecordDetail.prefix) else { return nil }
+        return try? JSONDecoder().decode(RecordDetail.self, from: Data(solidsDetail.dropFirst(RecordDetail.prefix.count).utf8))
+    }
+
+    func setRecordDetail(temperatureC: Double? = nil, name: String? = nil) {
+        guard temperatureC != nil || name != nil else {
+            if solidsDetail?.hasPrefix(RecordDetail.prefix) == true { solidsDetail = nil }
+            return
+        }
+        let detail = RecordDetail(temperatureC: temperatureC, name: name)
+        solidsDetail = (try? JSONEncoder().encode(detail)).map {
+            RecordDetail.prefix + String(decoding: $0, as: UTF8.self)
+        }
+    }
+
+    private struct RecordDetail: Codable {
+        static let prefix = "babylog.record.v1:"
+        var temperatureC: Double?
+        var name: String?
+    }
+
     public var stoolDetail: StoolDetail {
         get {
             guard kind == .diaper, diaperKind?.isDirty == true else { return .empty }
@@ -121,9 +156,9 @@ extension LogEvent {
         switch kind {
         case .breastfeed:
             return totalBreastSeconds(at: now)
-        case .sleep, .pump:
+        case .sleep, .pump, .bath, .outing, .custom:
             guard let start = startDate else { return 0 }
-            return max(0, (endDate ?? now).timeIntervalSince(start))
+            return max(0, (endDate ?? (kind == .custom ? start : now)).timeIntervalSince(start))
         default:
             return 0
         }
@@ -133,7 +168,7 @@ extension LogEvent {
 // MARK: - Fetch requests
 
 extension LogEvent {
-    private static let timerKindRaws = [EventKind.sleep.rawValue, EventKind.breastfeed.rawValue]
+    private static let timerKindRaws = EventKind.allCases.filter(\.isTimerBased).map(\.rawValue)
 
     private static func sortedRequest(ascending: Bool = false) -> NSFetchRequest<LogEvent> {
         let request = fetchRequest()

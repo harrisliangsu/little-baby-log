@@ -12,7 +12,14 @@ struct RecordGlyph: View {
         case "diaper-mark":
             DiaperMark().fill(color)
         default:
-            BundledIcon(name: name, color: color)
+            if name.hasPrefix("sf:") {
+                Image(systemName: String(name.dropFirst(3)))
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(color)
+            } else {
+                BundledIcon(name: name, color: color)
+            }
         }
     }
 }

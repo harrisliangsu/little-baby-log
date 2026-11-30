@@ -50,6 +50,8 @@ public enum RecordDefaults {
             draft.leftML = 0
             draft.rightML = 0
             draft.pumpDuration = 0
+        case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
+            break
         case .growth:
             draft.startDate = now
             draft.weightKg = 0

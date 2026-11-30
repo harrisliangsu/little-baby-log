@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CSVExporter {
-    public static let columns: [String] = [
+    static let legacyColumns: [String] = [
         "Baby", "Type", "Start", "End", "Duration (min)",
         "Left (min)", "Right (min)",
         "Amount (ml)", "Contents", "Food", "Diaper",
@@ -9,6 +9,8 @@ public enum CSVExporter {
         "Weight (kg)", "Length (cm)", "Head (cm)",
         "Medicine", "Dose", "Notes",
     ]
+
+    public static let columns = legacyColumns + ["Temperature (°C)", "Name"]
 
     /// RFC 4180 quoting (CRLF line endings); ISO-8601 dates with offset; text fields starting with
     /// `= + - @` (or tab/CR) get a leading `'` (formula injection). Rows are sorted by start date ascending.
@@ -53,7 +55,13 @@ public enum CSVExporter {
             case .medicine:
                 row[16] = guarded(event.medicineName ?? "")
                 row[17] = guarded(event.dose ?? "")
-            case .sleep:
+            case .water:
+                row[7] = event.amountML > 0 ? String(event.amountML) : ""
+            case .temperature:
+                row[19] = event.temperatureC > 0 ? String(event.temperatureC) : ""
+            case .supplement, .vaccine, .bath, .outing, .custom:
+                row[20] = guarded(event.activityName)
+            case .sleep, .memo:
                 break
             }
             row[18] = guarded(event.notes ?? "")
