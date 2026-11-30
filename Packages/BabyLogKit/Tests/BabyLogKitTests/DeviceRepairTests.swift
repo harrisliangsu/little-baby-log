@@ -55,6 +55,16 @@ struct DeviceRepairTests {
         #expect(loaded.cards == [.breast, .sleep, .formula])
     }
 
+    @Test func draggingToTheTargetSlotWorksInEitherDirection() {
+        let original = BabyHomeLayout(cards: [.breast, .formula, .sleep])
+        let down = original.moving(.formula, onto: .sleep)
+        #expect(down.cards == [.breast, .sleep, .formula])
+        let up = down.moving(.formula, onto: .sleep)
+        #expect(up == original)
+        #expect(up.moving(.formula, onto: .formula) == up)
+        #expect(up.moving(.formula, onto: .wet) == up)
+    }
+
     @Test func homeCardsMoveWithoutCopyingOrDeleting() {
         var layout = BabyHomeLayout(cards: HomeCard.defaultOrder)
         layout = layout.setting(.formula, visible: false)
