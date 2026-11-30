@@ -20,14 +20,16 @@ permissions:
   contents: read
 
 # Cancel only superseded pushes to the same PR, never a main upload or dispatch.
+# Keep the PR validation lane isolated from the legacy iOS concurrency group.
 concurrency:
-  group: ios-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.event_name == 'pull_request' && format('ios-pr-validation-{0}', github.event.pull_request.number) || format('ios-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   simulator:
     name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
-    runs-on: macos-26-intel
+    # PR validation uses the standard Apple Silicon pool. Preserve the proven release host.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 115
     strategy:
       fail-fast: false
