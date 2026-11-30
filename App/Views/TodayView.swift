@@ -32,6 +32,7 @@ struct TodayView: View {
     @State private var showAIDraft = false
     @State private var showHomeCards = false
     @State private var reorderOwner = UUID()
+    @State private var reminderCard: HomeCard?
     @State private var timerWriteError: String?
     /// Relative labels refresh on a timer. The list itself is not a TimelineView:
     /// wrapping it rebuilt the whole scroll view, and the bottom section only appeared
@@ -69,7 +70,7 @@ struct TodayView: View {
 
     private var allowsReorder: Bool {
         isTabActive && editor == nil && nursing == nil && !feedChoice
-            && timelineCard == nil && kindHistory == nil && !showAIDraft && !showHomeCards
+            && timelineCard == nil && kindHistory == nil && !showAIDraft && !showHomeCards && reminderCard == nil
     }
 
     var body: some View {
@@ -103,6 +104,18 @@ struct TodayView: View {
                                 saveLayout(layout.moving(source, onto: target))
                             }
                         )
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button {
+                                reminderCard = card
+                            } label: {
+                                Label(language == .zh ? "设提醒" : "Remind", systemImage: "bell")
+                            }
+                            .tint(.indigo)
+                            .accessibilityIdentifier("card-swipe-reminder")
+                        }
+                        .accessibilityAction(named: Text(language == .zh ? "设提醒" : "Set reminder")) {
+                            reminderCard = card
+                        }
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 0) {
@@ -173,6 +186,10 @@ struct TodayView: View {
         }
         .sheet(isPresented: $showAIDraft) {
             AIChatView(baby: baby)
+                .adoptedAppearance()
+        }
+        .sheet(item: $reminderCard) { card in
+            RecordReminderSheet(recordName: Copy.card(card, language), language: language, babyID: baby.uuid, card: card)
                 .adoptedAppearance()
         }
         .sheet(isPresented: $showHomeCards) {
@@ -423,7 +440,8 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
         guard installed.insert(key).inserted else { return }
         let press = UILongPressGestureRecognizer(target: self, action: #selector(handle(_:)))
         press.minimumPressDuration = 0.45
-        press.allowableMovement = 80
+        // Leave scrolling and horizontal swipe actions alone before a press is recognized.
+        press.allowableMovement = 18
         press.cancelsTouchesInView = true
         press.delegate = self
         window.addGestureRecognizer(press)
