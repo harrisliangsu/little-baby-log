@@ -117,7 +117,7 @@ struct SettingsView: View {
                 settingsLink(language == .zh ? "AI 与语音" : "Assistant", "sparkles", "settings-assistant") {
                     AISettingsView()
                 }
-                settingsLink(language == .zh ? "通知" : "Notifications", "bell.badge", "settings-reminders") {
+                settingsLink(Copy.reminders(language), "bell.badge", "settings-reminders") {
                     RemindersSettingsView()
                 }
                 settingsLink(language == .zh ? "小组件" : "Widgets", "rectangle.3.group", "settings-module-widgets") {
