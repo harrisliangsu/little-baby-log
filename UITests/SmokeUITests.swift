@@ -1024,6 +1024,37 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(card.label.contains("59"), "Expected 2 oz ≈ 59 mL, got \(card.label)")
     }
 
+    func testVaccinePanelCityAndExplicitlySavedDose() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
+        app.launch()
+        createBabyNamed("Vaccine fixture")
+        tab("趋势").tap()
+        XCTAssertTrue(reveal("vaccine-panel-link", swiping: .up))
+        app.buttons["vaccine-panel-link"].tap()
+        let city = app.buttons["vaccine-city"]
+        XCTAssertTrue(city.waitForExistence(timeout: 6))
+        city.tap()
+        let hangzhou = app.buttons["vaccine-city-hangzhou"]
+        XCTAssertTrue(hangzhou.waitForExistence(timeout: 5))
+        hangzhou.tap()
+        XCTAssertTrue(city.waitForExistence(timeout: 5))
+        XCTAssertTrue(city.label.contains("杭州"))
+        shot("audit-vaccine-city-and-planned")
+
+        let dose = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-dose-")).firstMatch
+        XCTAssertTrue(dose.waitForExistence(timeout: 5))
+        dose.tap()
+        let record = app.buttons["vaccine-record-dose"]
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        shot("audit-vaccine-dose-reference")
+        record.tap()
+        XCTAssertTrue(app.textFields["extra-activity-name"].waitForExistence(timeout: 6))
+        XCTAssertTrue(tapSave("linked vaccine").waitForNonExistence(timeout: 6))
+        app.buttons["已接种"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "vaccine-record").firstMatch.waitForExistence(timeout: 6))
+        shot("audit-vaccine-recorded-dose")
+    }
+
     func testCatalogueSavesWaterAndStopsBathTimer() {
         app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans", "-volumeUnit", "milliliters"]
         app.launch()
