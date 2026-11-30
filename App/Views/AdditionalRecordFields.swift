@@ -111,8 +111,8 @@ struct AdditionalRecordFields: View {
     @ViewBuilder
     private var namedFields: some View {
         nameField(draft.kind == .vaccine
-            ? copy("疫苗名称（选填）", "Vaccine name (optional)")
-            : copy("补充剂名称（选填）", "Supplement name (optional)"))
+            ? copy("疫苗名称", "Vaccine name")
+            : copy("营养品名称", "Supplement name"))
             .task(id: draft.kind) { fetchRecentNames() }
 
         if !recentNames.isEmpty {
