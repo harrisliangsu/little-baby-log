@@ -29,6 +29,31 @@ public enum BabySwitch {
         case confirmDiscard(from: UUID, to: UUID)
     }
 
+    /// Today and external links do not discard a form or recording implicitly. Inspect the
+    /// recording session directly as its publication can arrive before the activity mirror.
+    public static func allowsNavigation(
+        current: UUID?, target: UUID, replacesScreen: Bool, voicePresented: Bool, work: Work?
+    ) -> Bool {
+        if current == target, !replacesScreen { return true }
+        return !voicePresented && work?.hasWork != true
+    }
+
+    /// A link is consumed only by the selected baby's newly mounted view, never by the outgoing tab.
+    public struct RoutedLink: Equatable, Sendable {
+        private let link: DeepLink
+        private let owner: UUID
+
+        public init(link: DeepLink, owner: UUID) {
+            self.link = link
+            self.owner = owner
+        }
+
+        public func link(for baby: UUID?) -> DeepLink? {
+            guard baby == owner else { return nil }
+            return link
+        }
+    }
+
     /// `stored` is the UUID string in preferences. Names are not accepted.
     /// Unknown targets are refused. The current baby with no open work selects again and writes nothing new.
     public static func decide(stored: String?, target: UUID, known: Set<UUID>, work: Work?) -> Decision? {

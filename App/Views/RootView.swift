@@ -2,6 +2,17 @@ import SwiftUI
 import CoreData
 import BabyLogKit
 
+private struct RequestBabySwitchKey: EnvironmentKey {
+    static let defaultValue: @MainActor (UUID) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    var requestBabySwitch: @MainActor (UUID) -> Void {
+        get { self[RequestBabySwitchKey.self] }
+        set { self[RequestBabySwitchKey.self] = newValue }
+    }
+}
+
 struct RootView: View {
     @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
@@ -9,7 +20,8 @@ struct RootView: View {
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID: String = ""
     /// A `littlebabylog://` link waiting for Today to act on it. Lives here, not in a tab, because
     /// switching babies rebuilds `MainTabView`.
-    @State private var pendingLink: DeepLink?
+    @State private var pendingLink: BabySwitch.RoutedLink?
+    @State private var showBlockedNavigation = false
     @State private var showMissingBaby = false
     @State private var onboardingError: String?
     @StateObject private var desk = AIDesk()
@@ -34,7 +46,8 @@ struct RootView: View {
                     Text(error.localizedDescription)
                 }
             } else if let baby = selectedBaby {
-                MainTabView(baby: baby, link: $pendingLink)
+                MainTabView(baby: baby, link: linkBinding(for: baby.uuid))
+                    .environment(\.requestBabySwitch, requestBabySwitch)
                     .environmentObject(desk)
                     .environmentObject(voice)
                     .environmentObject(activity)
@@ -52,6 +65,14 @@ struct RootView: View {
         }
         .alert(Copy.missingBaby(language), isPresented: $showMissingBaby) {
             Button(language == .zh ? "知道了" : "OK", role: .cancel) {}
+        }
+        .alert(language == .zh ? "先完成当前操作" : "Finish the current action first",
+               isPresented: $showBlockedNavigation) {
+            Button(language == .zh ? "好" : "OK", role: .cancel) {}
+        } message: {
+            Text(language == .zh
+                 ? "先保存或取消当前记录、语音或 AI 操作，再切换宝宝或打开新页面。"
+                 : "Save or cancel the open record, recording, or AI action before switching babies or opening a new page.")
         }
         .background(alignment: .topLeading) { AppearanceSchemeProbe() }
         .task { await CloudKitDevelopmentSchema.initializeIfRequested(persistence) }
@@ -80,19 +101,48 @@ struct RootView: View {
         }
     }
 
+    private func requestBabySwitch(_ id: UUID) {
+        guard selectedBaby?.uuid != id, babies.contains(where: { $0.uuid == id }),
+              allowsNavigation(to: id, replacesScreen: false) else { return }
+        pendingLink = nil
+        selectedBabyID = id.uuidString
+    }
+
+    private func allowsNavigation(to id: UUID, replacesScreen: Bool) -> Bool {
+        let allowed = BabySwitch.allowsNavigation(current: selectedBaby?.uuid, target: id,
+                                                  replacesScreen: replacesScreen,
+                                                  voicePresented: voice.isPresented, work: activity.work())
+        if !allowed { showBlockedNavigation = true }
+        return allowed
+    }
+
+    private func linkBinding(for baby: UUID?) -> Binding<DeepLink?> {
+        Binding(
+            get: { pendingLink?.link(for: baby) },
+            set: { newLink in
+                // The outgoing Today view must neither open nor clear the incoming baby's link.
+                if newLink == nil, pendingLink?.link(for: baby) != nil {
+                    pendingLink = nil
+                }
+            }
+        )
+    }
+
     private func open(_ link: DeepLink) {
         let known = Set(babies.compactMap(\.uuid))
         guard !known.isEmpty else { return }
         guard StartRouting.knownBaby(link, knownBabyIDs: known) else {
-            pendingLink = nil
             showMissingBaby = true
             return
         }
-        if let id = link.babyID {
-            selectedBabyID = id.uuidString
-        }
+        guard let id = link.babyID ?? selectedBaby?.uuid else { return }
+        let replacesScreen: Bool
+        if case .today = link { replacesScreen = false } else { replacesScreen = true }
+        guard allowsNavigation(to: id, replacesScreen: replacesScreen) else { return }
+
         showMissingBaby = false
-        pendingLink = link
+        pendingLink = BabySwitch.RoutedLink(link: link, owner: id)
+        if id != selectedBaby?.uuid { selectedBabyID = id.uuidString }
     }
 }
 

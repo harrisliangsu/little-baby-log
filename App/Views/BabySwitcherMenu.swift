@@ -6,6 +6,7 @@ import BabyLogKit
 struct BabySwitcherMenu: View {
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID: String = ""
+    @Environment(\.requestBabySwitch) private var requestBabySwitch
 
     private var selected: Baby? {
         babies.first(where: { $0.uuid?.uuidString == selectedBabyID }) ?? babies.first
@@ -16,7 +17,7 @@ struct BabySwitcherMenu: View {
             Menu {
                 ForEach(babies, id: \.objectID) { baby in
                     Button {
-                        selectedBabyID = baby.uuid?.uuidString ?? ""
+                        if let id = baby.uuid { requestBabySwitch(id) }
                     } label: {
                         if baby.objectID == selected?.objectID {
                             Label(baby.displayName, systemImage: "checkmark")

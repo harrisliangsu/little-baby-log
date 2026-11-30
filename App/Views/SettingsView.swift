@@ -34,11 +34,15 @@ private struct BabyEditPage: View {
 struct BabyFormSheet: View {
     let sheet: BabySheet
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID = ""
+    @EnvironmentObject private var voice: VoiceSession
+    @EnvironmentObject private var activity: BabyActivity
 
     var body: some View {
         switch sheet {
         case .add:
             BabyFormView(baby: nil) { saved in
+                // Save the new baby, but do not take an unfinished draft along to it.
+                guard !voice.isPresented, activity.work()?.hasWork != true else { return }
                 selectedBabyID = saved.uuid?.uuidString ?? selectedBabyID
             }
         case .edit(let baby):
@@ -61,6 +65,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.keepScreenOnWhileNursing) private var keepScreenOnWhileNursing = false
     @Environment(\.appTheme) private var theme
     @EnvironmentObject private var activity: BabyActivity
+    @EnvironmentObject private var voice: VoiceSession
 
     @State private var babySheet: BabySheet?
     @State private var editingBabyID: UUID?
@@ -176,6 +181,7 @@ struct SettingsView: View {
         ) {
             Button(language == .zh ? "放弃并切换" : "Discard and switch", role: .destructive) {
                 AITasks.shared.cancelAll()
+                voice.discard()
                 activity.clear()
                 if let id = pendingSwitch { selectedBabyID = id.uuidString }
                 pendingSwitch = nil
@@ -474,7 +480,14 @@ struct SettingsView: View {
     private func switchBaby(_ baby: Baby) {
         guard let id = baby.uuid else { return }
         let known = Set(babies.compactMap(\.uuid))
-        switch BabySwitch.decide(stored: selectedBabyID, target: id, known: known, work: activity.work()) {
+        let current = UUID(uuidString: selectedBabyID).flatMap { known.contains($0) ? $0 : nil }
+            ?? babies.first?.uuid
+        guard id != current else { return }
+        if voice.isPresented {
+            pendingSwitch = id
+            return
+        }
+        switch BabySwitch.decide(stored: current?.uuidString, target: id, known: known, work: activity.work()) {
         case .select(let chosen):
             selectedBabyID = chosen.uuidString
         case .confirmDiscard(_, let to):
@@ -986,4 +999,5 @@ private struct AppearanceModeButton: UIViewRepresentable {
         SettingsView()
     }
     .previewEnvironment()
+    .environmentObject(VoiceSession())
 }
