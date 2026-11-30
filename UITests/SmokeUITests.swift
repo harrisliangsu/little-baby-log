@@ -1010,7 +1010,7 @@ final class SmokeUITests: XCTestCase {
         app.buttons["add-formula"].tap()
         let amount = app.textFields["bottle-amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["oz"].exists)
+        XCTAssertTrue(app.buttons["bottle-unit"].label.contains("oz"))
         amount.tap()
         replaceAmount(amount, with: "2")
         let save = tapSave("formula-ounces")
