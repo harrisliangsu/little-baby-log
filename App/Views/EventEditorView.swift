@@ -288,7 +288,8 @@ struct EventEditorView: View {
                 shortcuts: isManualNew && draft.bottleContent == .formula
                     ? RecordDefaults.formulaAmountShortcuts(startingAt: formulaStartML) : [],
                 amountLabel: draft.bottleContent == .formula
-                    ? (language == .zh ? "成品奶量" : "Prepared formula drunk") : nil
+                    ? (language == .zh ? "成品奶量" : "Prepared formula drunk")
+                    : (language == .zh ? "母乳量" : "Expressed milk amount")
             ) {
                 editedBottleAmount = true
             }
@@ -474,8 +475,8 @@ struct EventEditorView: View {
             recentNames = Array(events.filter { $0.kind == draft.kind }
                 .sorted { ($0.startDate ?? .distantPast) > ($1.startDate ?? .distantPast) }
                 .compactMap { event -> String? in
-                    let name = (draft.kind == .medicine ? event.medicineName : event.foodName)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let rawName = draft.kind == .medicine ? event.medicineName : event.foodName
+                    let name = rawName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     guard !name.isEmpty, seen.insert(name.lowercased()).inserted else { return nil }
                     return name
                 }
