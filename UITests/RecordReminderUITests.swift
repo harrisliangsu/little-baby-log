@@ -31,6 +31,10 @@ final class RecordReminderUITests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 5))
         XCTAssertEqual(text.value as? String, "奶粉提醒")
         XCTAssertTrue(app.descendants(matching: .any)["record-reminder-fire-time"].exists)
+        let reminderShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        reminderShot.name = "audit-record-reminder-sheet"
+        reminderShot.lifetime = .keepAlways
+        add(reminderShot)
 
         app.buttons["record-reminder-cancel"].tap()
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
