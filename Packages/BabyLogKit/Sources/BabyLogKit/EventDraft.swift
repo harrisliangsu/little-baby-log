@@ -136,6 +136,9 @@ public struct EventDraft: Equatable {
         if startDate > Date.now.addingTimeInterval(60) {
             return "The start time can't be in the future."
         }
+        if (kind == .bottle || kind == .solids), let endDate, endDate < startDate {
+            return "The end time must be after the start time."
+        }
         switch kind {
         case .sleep:
             if let endDate {
@@ -196,11 +199,11 @@ public struct EventDraft: Equatable {
             event.activeSideStartedAt = nil
             event.endDate = startDate.addingTimeInterval(leftSeconds + rightSeconds)
         case .bottle:
-            event.endDate = nil
+            event.endDate = endDate
             event.amountML = amountML
             event.bottleContent = bottleContent
         case .solids:
-            event.endDate = nil
+            event.endDate = endDate
             event.solidsDetail = solids.json
             let summary = solids.namesSummary
             event.foodName = summary.isEmpty ? Self.trimmedOrNil(foodName) : summary
