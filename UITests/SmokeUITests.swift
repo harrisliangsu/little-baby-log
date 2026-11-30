@@ -776,6 +776,12 @@ final class SmokeUITests: XCTestCase {
         }
     }
 
+    /// The bottle editor now starts with a real value, not a placeholder.
+    private func replaceAmount(_ field: XCUIElement, with value: String) {
+        let previous = field.value as? String ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + value)
+    }
+
     private func logFormula(millilitres: String) {
         app.buttons["add-formula"].tap()
         XCTAssertFalse(app.staticTexts["备注"].exists)
@@ -792,9 +798,10 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(wheel.waitForExistence(timeout: 6))
         XCTAssertGreaterThanOrEqual(wheel.frame.height, 120, "time control is still the compact picker")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "time-heading").count, 1)
+        revealFormControl(amount)
         XCTAssertTrue(app.staticTexts["成品奶量"].exists)
         amount.tap()
-        amount.typeText(millilitres)
+        replaceAmount(amount, with: millilitres)
         let save = tapSave("formula")
         XCTAssertTrue(save.waitForNonExistence(timeout: 4), "formula form stayed open")
         let card = element("summary-formula")
@@ -968,6 +975,33 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(formula.waitForExistence(timeout: 4), "today did not appear after the dock tap")
     }
 
+    func testFormulaShortcutsAndStepFollowTheLastSavedAmount() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
+        app.launch()
+        createBabyNamed("Quick Amount")
+        app.buttons["add-formula"].tap()
+        let amount = app.textFields["bottle-amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertEqual(amount.value as? String, "60")
+        for preset in [60, 90, 120, 150] {
+            XCTAssertTrue(app.buttons["bottle-preset-\(preset)"].exists)
+        }
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "历史不足")).firstMatch.exists)
+        app.buttons["bottle-preset-120"].tap()
+        XCTAssertEqual(amount.value as? String, "120")
+        app.buttons["bottle-amount-up"].tap()
+        XCTAssertEqual(amount.value as? String, "130")
+        app.buttons["bottle-amount-down"].tap()
+        XCTAssertEqual(amount.value as? String, "120")
+        app.buttons["bottle-amount-up"].tap()
+        let save = tapSave("formula shortcuts")
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        app.buttons["add-formula"].tap()
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertEqual(amount.value as? String, "120")
+        XCTAssertTrue(app.buttons["bottle-preset-210"].exists)
+    }
+
     func testFormulaOuncesArePersistedAsMilliliters() throws {
         app.launchArguments += ["-lbl-ui-reset", "-volumeUnit", "ounces"]
         app.launch()
@@ -977,7 +1011,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["oz"].exists)
         amount.tap()
-        amount.typeText("2")
+        replaceAmount(amount, with: "2")
         let save = tapSave("formula-ounces")
         XCTAssertTrue(save.waitForNonExistence(timeout: 4))
 
