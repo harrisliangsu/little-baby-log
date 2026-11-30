@@ -150,8 +150,13 @@ final class AIDesk: ObservableObject {
             result = nil
         } catch is CancellationError {
             result = nil
-        } catch AIClientError.http(401), AIClientError.http(403) {
-            result = .rejected
+        } catch let error as AIClientError {
+            switch error {
+            case .http(let status) where status == 401 || status == 403:
+                result = .rejected
+            default:
+                result = .unavailable
+            }
         } catch let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost {
             result = .offline
         } catch {
