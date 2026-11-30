@@ -5,6 +5,7 @@ import BabyLogKit
 
 enum EditorTarget: Identifiable {
     case new(EventKind)
+    case breastBottle
     case edit(LogEvent)
     /// A widget tap. The draft is empty until Save. Home-card history uses a different screen.
     case card(HomeCard)
@@ -15,6 +16,8 @@ enum EditorTarget: Identifiable {
         switch self {
         case .new(let kind):
             return "new-" + kind.rawValue
+        case .breastBottle:
+            return "new-expressed-milk"
         case .edit(let event):
             return "edit-" + event.objectID.uriRepresentation().absoluteString
         case .card(let card):
@@ -47,6 +50,7 @@ struct EventEditorView: View {
     @State private var draft: EventDraft
     @State private var confirmDelete = false
     @State private var showRecordReminder = false
+    @State private var showNotes = false
     @State private var attemptedSave = false
     @State private var storageFailed = false
     @State private var seededFormula = false
@@ -66,6 +70,10 @@ struct EventEditorView: View {
         switch target {
         case .new(let kind):
             _draft = State(initialValue: EventDraft(kind: kind))
+        case .breastBottle:
+            var bottle = EventDraft(kind: .bottle)
+            bottle.bottleContent = .breastMilk
+            _draft = State(initialValue: bottle)
         case .edit(let event):
             _draft = State(initialValue: EventDraft(event: event))
         case .card(let card):
@@ -82,7 +90,8 @@ struct EventEditorView: View {
 
     private var screenTitle: String {
         let name = target.homeCard.map { Copy.card($0, language) }
-            ?? UICopy.kind(draft.kind, language)
+            ?? (draft.kind == .bottle && draft.bottleContent == .breastMilk
+                ? (language == .zh ? "母乳瓶喂" : "Expressed milk") : UICopy.kind(draft.kind, language))
         return isEditing ? "\(UICopy.t(.editPrefix, language))\(name)" : "\(UICopy.t(.newPrefix, language))\(language == .zh ? "" : " ")\(name)"
     }
 
@@ -91,6 +100,18 @@ struct EventEditorView: View {
             VStack(spacing: 0) {
             Form {
                 kindFields
+                if !hasAdditionalFields {
+                    Section {
+                        DisclosureGroup(isExpanded: $showNotes) {
+                            TextField(language == .zh ? "备注" : "Notes", text: $draft.notes, axis: .vertical)
+                                .lineLimit(2...5)
+                                .accessibilityIdentifier("record-notes")
+                        } label: {
+                            Label(language == .zh ? "添加备注" : "Add note", systemImage: "text.bubble")
+                        }
+                    }
+                    .themedSection()
+                }
                 if isEditing {
                     Section {
                         Button(role: .destructive) {
@@ -118,6 +139,7 @@ struct EventEditorView: View {
             }
             .onAppear {
                 seedNewRecordIfNeeded()
+                if !draft.notes.isEmpty { showNotes = true }
                 activity.beginForm(baby.uuid)
                 SaveTrace.shared.record("appear form=\(SaveTrace.babyID(formID)) baby=\(SaveTrace.babyID(baby.uuid)) ctx=\(SaveTrace.contextID(context))")
             }
@@ -168,7 +190,8 @@ struct EventEditorView: View {
                 .adoptedAppearance()
             }
             Button { save() } label: {
-                Text(UICopy.t(.save, language))
+                Text(isNewActivityTimer
+                     ? (language == .zh ? "开始计时" : "Start timer") : UICopy.t(.save, language))
                     .font(.title3.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 56)
             }
@@ -186,6 +209,17 @@ struct EventEditorView: View {
     private var kindFields: some View {
         kindSection
             .themedSection()
+    }
+
+    private var hasAdditionalFields: Bool {
+        switch draft.kind {
+        case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom: return true
+        default: return false
+        }
+    }
+
+    private var isNewActivityTimer: Bool {
+        isManualNew && (draft.kind == .bath || draft.kind == .outing) && draft.isRunning
     }
 
     @ViewBuilder
@@ -207,6 +241,11 @@ struct EventEditorView: View {
             growthFields
         case .medicine:
             medicineFields
+        case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
+            Section {
+                AdditionalRecordFields(draft: $draft, baby: baby)
+                saveError
+            }
         }
     }
 
@@ -252,7 +291,8 @@ struct EventEditorView: View {
                 editedBottleAmount = true
             }
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
-            if target.homeCard != .formula {
+            optionalEndRow
+            if target.homeCard != .formula, target.id != "new-expressed-milk" {
                 Picker(UICopy.t(.contents, language), selection: $draft.bottleContent) {
                     ForEach(BottleContent.allCases) { content in
                         Text(UICopy.bottle(content, language)).tag(content)
@@ -276,6 +316,7 @@ struct EventEditorView: View {
     private var solidsFields: some View {
         Section {
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
+            optionalEndRow
             if draft.solids.items.isEmpty {
                 TextField(UICopy.t(.food, language), text: $draft.foodName,
                           prompt: Text(UICopy.t(.food, language)).foregroundColor(.secondary))
@@ -298,6 +339,24 @@ struct EventEditorView: View {
             TextField(language == .zh ? "水 ml" : "Water ml", value: $draft.solids.waterML, format: .number)
                 .accessibilityIdentifier("solids-water")
             saveError
+        }
+    }
+
+    @ViewBuilder
+    private var optionalEndRow: some View {
+        if draft.endDate != nil {
+            TimeValueRow(title: UICopy.t(.end, language), date: endDateBinding)
+            Button(language == .zh ? "移除结束时间" : "Remove end time") { draft.endDate = nil }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("remove-record-end")
+        } else {
+            Button {
+                draft.endDate = max(draft.startDate, Date.now)
+            } label: {
+                Label(language == .zh ? "添加结束时间" : "Add end time", systemImage: "clock")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("add-record-end")
         }
     }
 
@@ -388,7 +447,7 @@ struct EventEditorView: View {
 
     private var isManualNew: Bool {
         switch target {
-        case .new, .card: return true
+        case .new, .card, .breastBottle: return true
         case .edit, .seeded: return false
         }
     }
@@ -401,6 +460,8 @@ struct EventEditorView: View {
         switch target {
         case .edit, .seeded:
             return
+        case .breastBottle:
+            draft = RecordDefaults.newDraft(kind: .bottle, bottle: .breastMilk, events: events, now: .now, formulaBaby: baby)
         case .new(let kind):
             draft = RecordDefaults.newDraft(kind: kind, events: events, now: .now, formulaBaby: baby)
             if kind == .bottle { formulaStartML = draft.amountML }
@@ -627,7 +688,7 @@ private struct InlineTimeWheel: UIViewRepresentable {
 }
 
 /// Time shortcuts and the wheel sit on the form. Nothing opens a second sheet.
-private struct TimeValueRow: View {
+struct TimeValueRow: View {
     let title: String
     @Binding var date: Date
     @Environment(\.uiLanguage) private var language
