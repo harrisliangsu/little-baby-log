@@ -61,7 +61,7 @@ public enum ReminderUrgency: Equatable, Sendable {
     case timeSensitive
 }
 
-public enum ReminderTrigger: Equatable, Sendable {
+public enum ReminderTrigger: Codable, Equatable, Sendable {
     /// Once, at this moment (an absolute time, so a daylight-saving change or a time-zone trip can't shift it).
     case date(Date)
     /// Every day at this wall-clock time (the system follows daylight saving and time zones).
@@ -78,6 +78,8 @@ public struct ReminderRequest: Equatable, Sendable {
     public var urgency: ReminderUrgency
     public var trigger: ReminderTrigger
     public var userInfo: [String: String]
+    /// Only explicit Settings care-rule opt-ins use this; legacy requests and snoozes remain notifications.
+    public var prefersSystemAlarm: Bool
 
     public init(
         identifier: String,
@@ -87,7 +89,8 @@ public struct ReminderRequest: Equatable, Sendable {
         categoryIdentifier: String? = nil,
         urgency: ReminderUrgency,
         trigger: ReminderTrigger,
-        userInfo: [String: String] = [:]
+        userInfo: [String: String] = [:],
+        prefersSystemAlarm: Bool = false
     ) {
         self.identifier = identifier
         self.babyID = babyID
@@ -97,6 +100,13 @@ public struct ReminderRequest: Equatable, Sendable {
         self.urgency = urgency
         self.trigger = trigger
         self.userInfo = userInfo
+        self.prefersSystemAlarm = prefersSystemAlarm
+    }
+
+    /// The main care-rule reminder and any notification snooze must not coexist with its native alarm.
+    public var correspondingRuleIdentifier: String? {
+        guard let ruleID = userInfo[ReminderUserInfoKey.ruleID].flatMap(UUID.init(uuidString:)) else { return nil }
+        return ReminderIdentifier.rule(babyID: babyID, ruleID: ruleID)
     }
 
     /// For a one-off request, when it fires.

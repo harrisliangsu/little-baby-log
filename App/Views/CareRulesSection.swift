@@ -15,6 +15,7 @@ struct CareRulesBabySection: View {
     @State private var settings: BabyReminderSettings
     @State private var editing: CareRule?
     @State private var draft: CareRule?
+    @ObservedObject private var scheduler = ReminderScheduler.shared
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
     @State private var showAIDraft = false
 
@@ -47,10 +48,27 @@ struct CareRulesBabySection: View {
         .onChange(of: settings) { old, new in
             store.save(new, for: babyID)
             Task {
-                if new.hasAnythingEnabled, !old.hasAnythingEnabled || permission == .notDetermined {
-                    permission = await ReminderScheduler.shared.requestPermissionIfNeeded()
+                let previousAlarmIDs = Set(old.rules.filter { $0.isEnabled && $0.wantsSystemAlarm }.map(\.id))
+                let enabledAlarms = new.rules.filter { $0.isEnabled && $0.wantsSystemAlarm }
+                if enabledAlarms.contains(where: { !previousAlarmIDs.contains($0.id) }) {
+                    await CareRuleAlarmScheduler.requestPermissionIfNeeded()
                 }
-                await ReminderScheduler.shared.refresh()
+                await scheduler.refresh()
+                // Request push/banner permission only for paths actually using local notifications,
+                // not just because an AlarmKit-only rule was created.
+                let needsNotification = new.feedEvery.isEnabled || new.napWindow.isEnabled
+                    || new.daily.contains(where: \.isEnabled)
+                    || new.rules.contains { rule in
+                        guard rule.isEnabled else { return false }
+                        if !rule.wantsSystemAlarm || CareRuleAlarmScheduler.permission != .granted { return true }
+                        guard case .fires = outlook(rule, settings: new) else { return false }
+                        let id = ReminderIdentifier.rule(babyID: babyID, ruleID: rule.id)
+                        return !scheduler.activeAlarmRuleIDs.contains(id) && !scheduler.unresolvedAlarmRuleIDs.contains(id)
+                    }
+                if needsNotification, permission == .notDetermined {
+                    permission = await scheduler.requestPermissionIfNeeded()
+                    await scheduler.refresh()
+                }
             }
         }
         .sheet(item: $editing) { rule in
@@ -176,14 +194,23 @@ struct CareRulesBabySection: View {
     }
 
     private func preview(_ rule: CareRule) -> String {
-        let loaded = ReminderInputs.load(in: context, settings: store).first { $0.id == babyID }
-        var person = loaded ?? ReminderBaby(id: babyID, name: babyName, settings: settings, lastFeed: nil)
-        person.settings = settings
-        switch CareRulePlanner.outlook(rule: rule, baby: person, now: .now, calendar: .current) {
+        switch outlook(rule, settings: settings) {
         case .disabled:
             return Copy.off(language)
         case .fires(let date, _):
-            return (language == .zh ? "下次 " : "Next ") + date.formatted(date: .omitted, time: .shortened)
+            let next = (language == .zh ? "下次 " : "Next ") + date.formatted(date: .omitted, time: .shortened)
+            guard rule.wantsSystemAlarm else { return next }
+            let id = ReminderIdentifier.rule(babyID: babyID, ruleID: rule.id)
+            if scheduler.activeAlarmRuleIDs.contains(id) {
+                return next + (language == .zh ? " · 系统闹钟" : " · System alarm")
+            }
+            if scheduler.unresolvedAlarmRuleIDs.contains(id) {
+                return next + (language == .zh ? " · 正在核对系统闹钟" : " · Checking system alarm")
+            }
+            if permission == .granted {
+                return next + (language == .zh ? " · 改用通知" : " · Using notifications instead")
+            }
+            return next + (language == .zh ? " · 闹钟未启用，通知未授权" : " · Alarm unavailable; notifications not enabled")
         case .noBaseline:
             return Copy.noBaseline(language)
         case .waitingForEnd:
@@ -193,6 +220,13 @@ struct CareRulesBabySection: View {
         case .overdue:
             return Copy.overdue(language)
         }
+    }
+
+    private func outlook(_ rule: CareRule, settings: BabyReminderSettings) -> CareRuleOutlook {
+        let loaded = ReminderInputs.load(in: context, settings: store).first { $0.id == babyID }
+        var person = loaded ?? ReminderBaby(id: babyID, name: babyName, settings: settings, lastFeed: nil)
+        person.settings = settings
+        return CareRulePlanner.outlook(rule: rule, baby: person, now: .now, calendar: .current)
     }
 }
 
@@ -235,6 +269,17 @@ private struct CareRuleEditor: View {
                     }
                 }
                 Toggle(language == .zh ? "静默时段" : "Quiet hours", isOn: quietOn)
+                if OneShotRecordReminder.supportsSystemAlarm {
+                    Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $rule.wantsSystemAlarm)
+                        .accessibilityIdentifier("care-rule-system-alarm")
+                    if rule.wantsSystemAlarm {
+                        Text(language == .zh
+                             ? "闹钟可在静音或专注模式下响铃。若系统闹钟不可用，改用通知。"
+                             : "An alarm can sound in Silent mode or Focus. If unavailable, reminders use notifications.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .navigationTitle(language == .zh ? "编辑提醒" : "Edit reminder")
             .navigationBarTitleDisplayMode(.inline)
