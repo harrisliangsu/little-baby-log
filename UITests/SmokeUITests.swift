@@ -1152,7 +1152,11 @@ final class SmokeUITests: XCTestCase {
         app.descendants(matching: .any)["settings-module-baby"].tap()
         XCTAssertTrue(app.navigationBars["宝宝"].waitForExistence(timeout: 4))
         assertAddBabyIsItsOwnCard()
-        app.buttons["caregiver-relation"].tap()
+        app.buttons["settings-baby"].tap()
+        let relation = app.buttons["caregiver-relation"]
+        for _ in 0..<4 where !relation.isHittable { app.swipeUp() }
+        XCTAssertTrue(relation.isHittable)
+        relation.tap()
         XCTAssertTrue(app.buttons["caregiver-relation-cancel"].waitForExistence(timeout: 4))
         assertRendered("dark", name: "cycle-dark-sheet")
         app.buttons["caregiver-relation-cancel"].tap()
@@ -1190,12 +1194,16 @@ final class SmokeUITests: XCTestCase {
         assertRendered("light", name: "cycle-system-light")
         popNavigation()
         app.descendants(matching: .any)["settings-module-baby"].tap()
-        app.buttons["caregiver-relation"].tap()
+        app.buttons["settings-baby"].tap()
+        for _ in 0..<4 where !relation.isHittable { app.swipeUp() }
+        XCTAssertTrue(relation.isHittable)
+        relation.tap()
         app.buttons["caregiver-relation-father"].tap()
         app.buttons["caregiver-relation-save"].tap()
         let value = app.descendants(matching: .any)["caregiver-relation-value"]
         let named = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "爸爸"), object: value)
         XCTAssertEqual(XCTWaiter().wait(for: [named], timeout: 4), .completed, "relation stayed \(value.label)")
+        popNavigation(hub: "宝宝")
         popNavigation()
         app.descendants(matching: .any)["settings-module-records"].tap()
         XCTAssertTrue(app.navigationBars["记录"].waitForExistence(timeout: 4))
@@ -1254,6 +1262,8 @@ final class SmokeUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["home-card-order"].label, saved)
         tab("设置").tap()
         app.descendants(matching: .any)["settings-module-baby"].tap()
+        app.buttons["settings-baby"].tap()
+        for _ in 0..<4 where !relation.isHittable { app.swipeUp() }
         XCTAssertEqual(app.descendants(matching: .any)["caregiver-relation-value"].label, "爸爸")
     }
 
@@ -1606,19 +1616,17 @@ final class SmokeUITests: XCTestCase {
         XCTAssertFalse(row.label.contains("设置"), "\(identifier) label \(row.label)")
     }
 
-    /// Each baby is one grouped card. The add button is the next card, so the gap is wider than two rows in the baby card.
+    /// Editing is a compact trailing action. Family relation belongs inside that editor.
     private func assertAddBabyIsItsOwnCard() {
         let edit = app.buttons["settings-baby"]
-        let relation = app.buttons["caregiver-relation"]
         let add = app.buttons["add-baby"]
         XCTAssertTrue(edit.waitForExistence(timeout: 4))
-        XCTAssertTrue(relation.waitForExistence(timeout: 4))
         XCTAssertTrue(add.waitForExistence(timeout: 4))
-        XCTAssertGreaterThan(edit.frame.height, 20, "edit row was not laid out")
-        XCTAssertGreaterThan(add.frame.height, 20, "add button was not laid out")
-        let inside = relation.frame.minY - edit.frame.maxY
-        let split = add.frame.minY - relation.frame.maxY
-        XCTAssertGreaterThan(split, max(inside, 0) + 8, "add button stayed on the baby card inside=\(inside) split=\(split)")
+        XCTAssertFalse(app.buttons["caregiver-relation"].exists)
+        XCTAssertGreaterThanOrEqual(edit.frame.height, 44)
+        XCTAssertLessThan(edit.frame.width, add.frame.width)
+        XCTAssertGreaterThan(add.frame.minY, edit.frame.maxY)
+        shot("audit-baby-profile-card")
     }
 
     private enum SwipeDirection {
