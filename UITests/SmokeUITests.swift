@@ -1030,28 +1030,12 @@ final class SmokeUITests: XCTestCase {
         createBabyNamed("Beibei")
         XCTAssertTrue(app.buttons["add-formula"].waitForExistence(timeout: 8))
 
-        for _ in 0..<4 { app.swipeUp() }
-        let solids = app.buttons["add-solids"]
-        XCTAssertTrue(solids.waitForExistence(timeout: 6))
-        XCTAssertGreaterThanOrEqual(solids.frame.height, 44)
-        XCTAssertFalse(solids.label.contains("还没有"))
-        solids.tap()
-        let save = app.buttons["save-entry"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
-        app.navigationBars.buttons["取消"].tap()
-        XCTAssertTrue(solids.waitForExistence(timeout: 4))
-
-        app.swipeDown()
-        XCTAssertTrue(app.buttons["add-formula"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["add-solids"].exists, "secondary entries should not be scattered on Today")
+        openForm("add-solids", shotName: "audit-catalog-solids", check: nil)
         tab("历史").tap()
         XCTAssertTrue(app.navigationBars["历史"].waitForExistence(timeout: 4))
         tab("今天").tap()
-        for _ in 0..<4 { app.swipeUp() }
-        let growth = app.buttons["add-growth"]
-        XCTAssertTrue(growth.waitForExistence(timeout: 6))
-        growth.tap()
-        XCTAssertTrue(app.buttons["save-entry"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["取消"].tap()
+        openForm("add-growth", shotName: "audit-catalog-growth", check: nil)
 
         let voice = app.buttons["voice-log"]
         XCTAssertTrue(voice.waitForExistence(timeout: 4))
@@ -1341,17 +1325,17 @@ final class SmokeUITests: XCTestCase {
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.buttons["summary-sleep"].exists)
-        XCTAssertTrue(reveal("add-solids", swiping: .up))
-        let firstRow = ["add-breast", "add-sleep", "add-solids"].map { app.buttons[$0] }
-        for tile in firstRow {
-            XCTAssertTrue(tile.exists)
-            XCTAssertGreaterThanOrEqual(tile.frame.height, 44)
-            XCTAssertEqual(tile.frame.minY, firstRow[0].frame.minY, accuracy: 1)
-        }
-        XCTAssertFalse(app.buttons["history-solids"].exists)
-        XCTAssertFalse(app.buttons["history-growth"].exists)
-        shot("review-02c-other-records")
-
+        XCTAssertTrue(reveal("open-record-catalog", swiping: .up))
+        XCTAssertFalse(app.buttons["add-solids"].exists)
+        shot("review-02c-other-records-entry")
+        app.buttons["open-record-catalog"].tap()
+        XCTAssertTrue(app.buttons["record-catalog-close"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["catalog-breast"].exists)
+        XCTAssertTrue(app.buttons["add-solids"].exists)
+        shot("review-02d-other-records-sheet")
+        XCTAssertTrue(reveal("catalog-sleep", swiping: .up))
+        app.buttons["record-catalog-close"].tap()
+        XCTAssertTrue(app.buttons["record-catalog-close"].waitForNonExistence(timeout: 4))
         XCTAssertTrue(reveal("home-cards-config", swiping: .down))
         app.buttons["home-cards-config"].tap()
         XCTAssertTrue(sleep.waitForExistence(timeout: 4))
@@ -1380,6 +1364,15 @@ final class SmokeUITests: XCTestCase {
             ("add-pump", "review-10-pump"),
             ("add-growth", "review-11-growth"),
             ("add-medicine", "review-12-medicine"),
+            ("catalog-breast-bottle", "review-breast-bottle"),
+            ("add-temperature", "review-temperature"),
+            ("add-water", "review-water"),
+            ("add-supplement", "review-supplement"),
+            ("add-vaccine", "review-vaccine"),
+            ("add-memo", "review-memo"),
+            ("add-bath", "review-bath"),
+            ("add-outing", "review-outing"),
+            ("add-custom", "review-custom"),
         ] {
             openForm(pair.0, shotName: pair.1, check: nil)
         }
@@ -1529,7 +1522,21 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func openForm(_ identifier: String, shotName: String, check: (() -> Void)?) {
-        tap(identifier)
+        let primary = ["add-breast": "catalog-breast", "add-formula": "catalog-formula",
+                       "add-sleep": "catalog-sleep", "add-wet": "catalog-wet",
+                       "add-dirty": "catalog-dirty", "add-diaper-change": "catalog-diaperChange"]
+        if primary[identifier] != nil, reveal(identifier, swiping: .down) {
+            app.buttons[identifier].tap()
+        } else {
+            XCTAssertTrue(reveal("open-record-catalog", swiping: .up), identifier)
+            app.buttons["open-record-catalog"].tap()
+            let close = app.buttons["record-catalog-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 6), identifier)
+            let item = primary[identifier] ?? identifier
+            XCTAssertTrue(reveal(item, swiping: .up), item)
+            app.buttons[item].tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 6), item)
+        }
         let save = app.buttons["save-entry"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), identifier)
         XCTAssertGreaterThanOrEqual(save.frame.height, 44, identifier)
