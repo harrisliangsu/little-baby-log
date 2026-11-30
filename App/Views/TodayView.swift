@@ -177,9 +177,20 @@ struct TodayView: View {
         .background(alignment: .topLeading) {
             SaveTraceProbe(babyID: SaveTrace.babyID(baby.uuid), contextID: SaveTrace.contextID(context))
         }
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .systemBarChrome()
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 8) {
+                    SavedBabyAvatar(id: baby.uuid, size: 32)
+                    Text(baby.displayName)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("today-baby-title")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 BabySwitcherMenu()
             }

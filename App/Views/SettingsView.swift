@@ -232,26 +232,44 @@ struct SettingsView: View {
     private var babiesSection: some View {
         ForEach(babies, id: \.objectID) { baby in
             Section {
-                Button {
-                    switchBaby(baby)
-                } label: {
-                    HStack {
-                        BabyRow(baby: baby)
-                        if baby.uuid?.uuidString == selectedBabyID {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(theme.accent)
+                let isSelected = baby.uuid?.uuidString == selectedBabyID
+                HStack(spacing: 12) {
+                    Button {
+                        switchBaby(baby)
+                    } label: {
+                        HStack(spacing: 8) {
+                            BabyRow(baby: baby, language: language)
+                            Spacer(minLength: 0)
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.footnote)
+                                    .foregroundStyle(theme.accent)
+                                    .accessibilityHidden(true)
+                            }
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .accessibilityElement(children: .combine)
                     }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings-baby-switch")
-                Button(language == .zh ? "编辑" : "Edit") {
-                    editingBabyID = baby.uuid
-                }
-                .disabled(baby.uuid == nil)
-                .accessibilityIdentifier("settings-baby")
-                if let id = baby.uuid {
-                    BabyRelationLink(babyID: id, babyName: baby.displayName)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("settings-baby-switch")
+                    Button {
+                        editingBabyID = baby.uuid
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(theme.accent)
+                            .frame(width: 44, height: 44)
+                            .background {
+                                Circle().fill(theme.accent.opacity(0.12)).padding(6)
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(baby.uuid == nil)
+                    .accessibilityLabel(language == .zh ? "编辑\(baby.displayName)" : "Edit \(baby.displayName)")
+                    .accessibilityIdentifier("settings-baby")
                 }
             }
             .themedSection()
@@ -531,23 +549,39 @@ struct SettingsView: View {
 /// A baby's name and age. Observes the baby so renames show up immediately.
 private struct BabyRow: View {
     @ObservedObject var baby: Baby
+    let language: ResolvedLanguage
     @Environment(\.appTheme) private var theme
 
+    private var details: String {
+        var parts: [String] = []
+        if let birthDate = baby.birthDate {
+            let locale = Locale(identifier: language == .zh ? "zh-Hans" : "en")
+            parts.append(birthDate.formatted(.dateTime.year().month(.abbreviated).locale(locale)))
+            parts.append(BabyProfileAge.description(birthDate: birthDate, language: language))
+        }
+        switch baby.genderRaw {
+        case "female": parts.append(language == .zh ? "女" : "Female")
+        case "male": parts.append(language == .zh ? "男" : "Male")
+        default: break
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 10) {
+            SavedBabyAvatar(id: baby.uuid, size: 44)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(baby.displayName)
                     .font(.headline)
                     .foregroundStyle(theme.primary)
-                if let birthDate = baby.birthDate {
-                    Text(BabyAge.description(birthDate: birthDate))
+                if !details.isEmpty {
+                    Text(details)
                         .font(.subheadline)
                         .foregroundStyle(theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer()
         }
-        .contentShape(Rectangle())
     }
 }
 
@@ -768,7 +802,7 @@ private struct SyncProblemView: View {
 }
 
 /// Reads the saved relation for one baby and refreshes as soon as the sheet writes it.
-private struct BabyRelationLink: View {
+struct BabyRelationLink: View {
     let babyID: UUID
     let babyName: String
 
