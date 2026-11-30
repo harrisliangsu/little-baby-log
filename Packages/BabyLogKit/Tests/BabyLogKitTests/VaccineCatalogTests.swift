@@ -16,7 +16,8 @@ final class VaccineCatalogTests: XCTestCase {
     func testStableDoseIDsAndExplicitLinkageAcrossCities() throws {
         let birthday = civil(2026, 4, 20)
         let full = VaccineCatalog().plannedDoses(birthDate: birthday, calendar: civilCalendar)
-        XCTAssertEqual(full.count, 19)
+        XCTAssertEqual(full.filter { !$0.isStartingAgeOnly }.count, 19)
+        XCTAssertEqual(full.filter(\.isStartingAgeOnly).count, 2)
         XCTAssertEqual(Set(full.map(\.id)).count, full.count)
         for city in VaccineCity.allCases {
             let linked: Set<String> = ["nip.hepb.1", "nip.polio.2", "乙肝疫苗", "bcg"]
@@ -33,8 +34,23 @@ final class VaccineCatalogTests: XCTestCase {
         XCTAssertEqual(doses.filter { $0.entry.id == "dtap" }.map(\.referenceAgeMonths), [2, 4, 6, 18, 72])
         XCTAssertEqual(doses.filter { $0.id.hasPrefix("nip.polio.") }.map(\.entry.id), ["ipv", "ipv", "bopv", "bopv"])
         XCTAssertEqual(doses.filter { $0.entry.id == "mmr" }.map(\.referenceAgeMonths), [8, 18])
-        XCTAssertFalse(doses.contains { ["hepa", "je", "hpv2"].contains($0.entry.id) })
+        XCTAssertFalse(doses.contains { $0.entry.id == "hpv2" })
         XCTAssertTrue(doses.allSatisfy { $0.entry.funding == .nationalProgram })
+    }
+
+    func testProductDependentMilestonesAreInformationOnly() throws {
+        let catalog = VaccineCatalog()
+        let doses = catalog.plannedDoses(birthDate: civil(2026, 4, 20), excluding: ["start.je", "nip.je.1"],
+                                        calendar: civilCalendar)
+        let je = try XCTUnwrap(doses.first { $0.entry.id == "je" })
+        let hepa = try XCTUnwrap(doses.first { $0.entry.id == "hepa" })
+        XCTAssertTrue(je.isStartingAgeOnly)
+        XCTAssertEqual(je.referenceAgeMonths, 8)
+        XCTAssertEqual(je.referenceDate, civil(2026, 12, 20))
+        XCTAssertTrue(hepa.isStartingAgeOnly)
+        XCTAssertEqual(hepa.referenceAgeMonths, 18)
+        XCTAssertEqual(hepa.referenceDate, civil(2027, 10, 20))
+        XCTAssertTrue(catalog.entries.contains { $0.id == "hpv2" })
     }
 
     func testReferenceDateUsesGregorianMonthEndAndCivilTimeZone() throws {
