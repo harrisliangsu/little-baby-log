@@ -62,18 +62,23 @@ public final class LogEvent: NSManagedObject {
         }
     }
 
+    public var vaccineDoseID: String? {
+        guard kind == .vaccine else { return nil }
+        return recordDetail?.vaccineDoseID
+    }
+
     private var recordDetail: RecordDetail? {
         guard let solidsDetail,
               solidsDetail.hasPrefix(RecordDetail.prefix) else { return nil }
         return try? JSONDecoder().decode(RecordDetail.self, from: Data(solidsDetail.dropFirst(RecordDetail.prefix.count).utf8))
     }
 
-    func setRecordDetail(temperatureC: Double? = nil, name: String? = nil) {
-        guard temperatureC != nil || name != nil else {
+    func setRecordDetail(temperatureC: Double? = nil, name: String? = nil, vaccineDoseID: String? = nil) {
+        guard temperatureC != nil || name != nil || vaccineDoseID != nil else {
             if solidsDetail?.hasPrefix(RecordDetail.prefix) == true { solidsDetail = nil }
             return
         }
-        let detail = RecordDetail(temperatureC: temperatureC, name: name)
+        let detail = RecordDetail(temperatureC: temperatureC, name: name, vaccineDoseID: vaccineDoseID)
         solidsDetail = (try? JSONEncoder().encode(detail)).map {
             RecordDetail.prefix + String(decoding: $0, as: UTF8.self)
         }
@@ -83,6 +88,7 @@ public final class LogEvent: NSManagedObject {
         static let prefix = "babylog.record.v1:"
         var temperatureC: Double?
         var name: String?
+        var vaccineDoseID: String?
     }
 
     public var stoolDetail: StoolDetail {
