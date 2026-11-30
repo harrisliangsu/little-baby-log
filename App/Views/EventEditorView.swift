@@ -277,11 +277,13 @@ struct EventEditorView: View {
         Section {
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
             if draft.solids.items.isEmpty {
-                TextField(UICopy.t(.food, language), text: $draft.foodName)
+                TextField(UICopy.t(.food, language), text: $draft.foodName,
+                          prompt: Text(UICopy.t(.food, language)).foregroundColor(.secondary))
                     .accessibilityIdentifier("solids-name")
             }
             ForEach(draft.solids.items.indices, id: \.self) { index in
-                TextField(language == .zh ? "食物" : "Food", text: $draft.solids.items[index].name)
+                TextField(language == .zh ? "食物" : "Food", text: $draft.solids.items[index].name,
+                          prompt: Text(language == .zh ? "食物" : "Food").foregroundColor(.secondary))
                     .accessibilityIdentifier("solids-name-\(index)")
                 TextField(language == .zh ? "勺" : "Spoons", value: spoonBinding(index), format: .number)
                     .accessibilityIdentifier("solids-spoons-\(index)")
@@ -359,10 +361,12 @@ struct EventEditorView: View {
     private var medicineFields: some View {
         Section {
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
-            TextField(UICopy.t(.medicine, language), text: $draft.medicineName)
+            TextField(UICopy.t(.medicine, language), text: $draft.medicineName,
+                      prompt: Text(UICopy.t(.medicine, language)).foregroundColor(.secondary))
                 .textInputAutocapitalization(.words)
                 .frame(minHeight: 56)
-            TextField(UICopy.t(.dose, language), text: $draft.dose)
+            TextField(UICopy.t(.dose, language), text: $draft.dose,
+                      prompt: Text(UICopy.t(.dose, language)).foregroundColor(.secondary))
                 .frame(minHeight: 56)
             saveError
         }
@@ -786,7 +790,11 @@ private struct InlineAmountEditor: View {
                     milliliters = 0
                     return
                 }
-                guard let parsed = NumberField.parse(newText), parsed.isFinite, parsed >= 0 else { return }
+                guard let parsed = NumberField.parse(newText), parsed.isFinite, parsed >= 0 else {
+                    onInput()
+                    milliliters = 0
+                    return
+                }
                 let converted = unit.milliliters(from: parsed)
                 if converted.isFinite {
                     onInput()
