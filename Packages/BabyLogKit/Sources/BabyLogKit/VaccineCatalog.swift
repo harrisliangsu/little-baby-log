@@ -87,6 +87,8 @@ public struct VaccinePlannedDose: Identifiable, Equatable, Sendable {
     public let doseNumber: Int
     public let referenceDate: Date
     public let referenceAgeMonths: Int
+    /// Informational milestone shared by multiple products; not a linkable dose.
+    public let isStartingAgeOnly: Bool
 }
 
 public struct VaccineCatalog: Sendable {
@@ -117,7 +119,8 @@ public struct VaccineCatalog: Sendable {
 
     /// A general reference chart, not a booking date, catch-up plan, or automatic record reconciliation.
     /// Leave past, unlinked reference rows unconfirmed; they need not represent missed doses.
-    /// Product-dependent series stay in the information catalog until confirmed with a clinic.
+    /// Product-dependent series show only a shared starting age, where available.
+    /// Eligibility-dependent programs remain in the information catalog.
     public func plannedDoses(birthDate: Date, excluding completedDoseIDs: Set<String> = [],
                              calendar: Calendar = .current) -> [VaccinePlannedDose] {
         // The clinical chart uses civil Gregorian months. Retain the caller's timezone for date-only handling.
@@ -125,12 +128,20 @@ public struct VaccineCatalog: Sendable {
         civil.timeZone = calendar.timeZone
         let birthday = civil.startOfDay(for: birthDate)
         let byID = Dictionary(uniqueKeysWithValues: Self.programEntries.map { ($0.id, $0) })
-        return Self.referenceDoses.compactMap { product, component, number, months -> VaccinePlannedDose? in
+        let doses = Self.referenceDoses.compactMap { product, component, number, months -> VaccinePlannedDose? in
             let id = "nip.\(component).\(number)"
             guard !completedDoseIDs.contains(id), let entry = byID[product],
                   let date = civil.date(byAdding: .month, value: months, to: birthday) else { return nil }
-            return VaccinePlannedDose(id: id, entry: entry, doseNumber: number, referenceDate: date, referenceAgeMonths: months)
-        }.sorted { ($0.referenceDate, $0.id) < ($1.referenceDate, $1.id) }
+            return VaccinePlannedDose(id: id, entry: entry, doseNumber: number, referenceDate: date,
+                                      referenceAgeMonths: months, isStartingAgeOnly: false)
+        }
+        let milestones = Self.referenceStarts.compactMap { product, months -> VaccinePlannedDose? in
+            guard let entry = byID[product],
+                  let date = civil.date(byAdding: .month, value: months, to: birthday) else { return nil }
+            return VaccinePlannedDose(id: "start.\(product)", entry: entry, doseNumber: 1, referenceDate: date,
+                                      referenceAgeMonths: months, isStartingAgeOnly: true)
+        }
+        return (doses + milestones).sorted { ($0.referenceDate, $0.id) < ($1.referenceDate, $1.id) }
     }
 
     private static let nationalSchedule = VaccineSource(
@@ -195,6 +206,10 @@ public struct VaccineCatalog: Sendable {
               "预防产品覆盖菌群所致的脑膜炎球菌疾病，不同产品覆盖的菌群可能不同。",
               "Protects against meningococcal disease caused by the groups included in the product.",
               .usuallySelfPay, guangdongGuide, note: meningNote, noteSource: nationalSchedule),
+    ]
+
+    private static let referenceStarts: [(String, Int)] = [
+        ("je", 8), ("hepa", 18),
     ]
 
     private static let referenceDoses: [(String, String, Int, Int)] = [
