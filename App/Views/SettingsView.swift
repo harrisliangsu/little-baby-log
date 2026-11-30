@@ -723,7 +723,7 @@ private struct ICloudSyncRow: View {
                     .foregroundStyle(theme.secondary)
                 Spacer()
                 if case .error = status.state {
-                    Button(Copy.retry(language)) { status.refreshAccount() }
+                    Button(language == .zh ? "检查 iCloud 账户" : "Check iCloud account") { status.refreshAccount() }
                         .buttonStyle(.borderless)
                 }
             }
@@ -742,7 +742,7 @@ private struct ICloudSyncRow: View {
         case .notSignedIn: return language == .zh ? "未登录 iCloud" : "Not signed in"
         case .unavailable: return language == .zh ? "暂不可用" : "Unavailable"
         case .syncing: return language == .zh ? "同步中" : "Syncing"
-        case .upToDate: return language == .zh ? "已同步" : "Up to date"
+        case .upToDate: return language == .zh ? "本机上次同步成功" : "Last sync on this device succeeded"
         case .error: return language == .zh ? "出错" : "Error"
         }
     }
