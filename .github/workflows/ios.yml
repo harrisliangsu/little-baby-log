@@ -21,9 +21,13 @@ permissions:
 
 jobs:
   simulator:
-    name: iOS Simulator tests
+    name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
     runs-on: macos-26-intel
     timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [regression, screenshots]
     steps:
       - uses: actions/checkout@v4
 
@@ -68,6 +72,7 @@ jobs:
           echo "Using $NAME $UDID"
 
       - name: Release compile for iOS Simulator
+        if: matrix.suite == 'regression'
         run: |
           set -o pipefail
           xcodebuild build \
@@ -117,6 +122,11 @@ jobs:
               CODE_SIGNING_REQUIRED=NO \
               AD_HOC_CODE_SIGNING_ALLOWED=YES
           }
+          if [ "${{ matrix.suite }}" = screenshots ]; then
+            xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
+              -resultBundlePath "$RUNNER_TEMP/TestResults-screenshots.xcresult"
+            exit $?
+          fi
           fail=0
           if ! xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -resultBundlePath "$RUNNER_TEMP/TestResults-appearance.xcresult"; then
@@ -131,6 +141,7 @@ jobs:
           xcode_test \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testSavedSystemModeOpensDark \
+            -skip-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || fail=1
           exit "$fail"
 
@@ -182,7 +193,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-simulator-results
+          name: ios-simulator-results-${{ matrix.suite }}
           path: artifacts
           if-no-files-found: warn
           retention-days: 14
