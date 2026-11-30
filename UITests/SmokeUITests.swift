@@ -1227,6 +1227,13 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(order.waitForExistence(timeout: 4))
         XCTAssertNotEqual(order.label, before, "order stayed \(order.label)")
         let saved = order.label
+        XCTAssertTrue(reveal("summary-formula", swiping: .down))
+        app.buttons["summary-formula"].press(forDuration: 0.8)
+        XCTAssertEqual(order.label, saved, "stationary long press changed the order")
+        XCTAssertFalse(app.navigationBars["奶粉"].exists, "long press opened the record")
+        app.buttons["summary-formula"].tap()
+        XCTAssertTrue(app.navigationBars["奶粉"].waitForExistence(timeout: 6))
+        popNavigation(hub: "Beibei")
         relaunchFromHomeScreen()
         XCTAssertEqual(app.descendants(matching: .any)["appearance-scheme"].label, "light")
         XCTAssertEqual(app.descendants(matching: .any)["home-card-order"].label, saved)
