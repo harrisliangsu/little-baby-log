@@ -27,7 +27,8 @@ struct TodayView: View {
     @State private var openedLinkAt: (key: String, date: Date)?
     @State private var feedback = 0
     @State private var timelineCard: HomeCard?
-    @State private var kindHistory: EventKind?
+    @State private var showingCatalog = false
+    @State private var catalogSelection: RecordCatalogSheet.Selection?
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
     @State private var showAIDraft = false
     @State private var showHomeCards = false
@@ -70,7 +71,7 @@ struct TodayView: View {
 
     private var allowsReorder: Bool {
         isTabActive && editor == nil && nursing == nil && !feedChoice
-            && timelineCard == nil && kindHistory == nil && !showAIDraft && !showHomeCards && reminderCard == nil
+            && timelineCard == nil && !showingCatalog && !showAIDraft && !showHomeCards && reminderCard == nil
     }
 
     var body: some View {
@@ -142,22 +143,30 @@ struct TodayView: View {
                 }
                 .themedSection()
 
-                if !layout.otherCards.isEmpty || !OtherLogKinds.kinds.isEmpty {
-                    Section {
-                        OtherLogStrip(cards: layout.otherCards, kinds: OtherLogKinds.kinds) { card in
-                            add(card)
-                        } onKind: { kind in
-                            editor = .new(kind)
-                        } onHistory: { kind in
-                            kindHistory = kind
+                Section {
+                    Button {
+                        showingCatalog = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "square.grid.2x2.fill")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
+                            Text(UICopy.t(.otherLog, language))
+                                .font(.body.weight(.semibold))
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
-                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-                        .listRowBackground(Color.clear)
-                    } header: {
-                        Text(UICopy.t(.otherLog, language)).textCase(nil)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .themedSection()
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("open-record-catalog")
                 }
+                .themedSection()
 
                 UpNextView(baby: baby, now: now)
             }
@@ -179,14 +188,32 @@ struct TodayView: View {
                     Button {
                         guard AIRuntime.access().maySend else { return }
                         showAIDraft = true
-                    } label: { Image(systemName: "sparkles") }
-                        .accessibilityIdentifier("ai-record-draft")
+                    } label: {
+                        Image(systemName: "bubble.left.fill")
+                            .font(.system(size: 19, weight: .medium))
+                            .overlay(alignment: .topTrailing) {
+                                Image(systemName: "sparkle")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .offset(x: 4, y: -4)
+                            }
+                            .foregroundStyle(Color.accentColor)
+                            .padding(4)
+                    }
+                    .accessibilityLabel(language == .zh ? "AI 对话" : "AI chat")
+                    .accessibilityIdentifier("ai-record-draft")
                 }
             }
         }
         .sheet(isPresented: $showAIDraft) {
             AIChatView(baby: baby)
                 .adoptedAppearance()
+        }
+        .sheet(isPresented: $showingCatalog, onDismiss: openCatalogSelection) {
+            RecordCatalogSheet(hiddenCards: layout.otherCards) { selection in
+                catalogSelection = selection
+                showingCatalog = false
+            }
+            .adoptedAppearance()
         }
         .sheet(item: $reminderCard) { card in
             RecordReminderSheet(recordName: Copy.card(card, language), language: language, babyID: baby.uuid, card: card)
@@ -251,13 +278,7 @@ struct TodayView: View {
         .navigationDestination(item: $timelineCard) { card in
             CategoryTimelineView(baby: baby, card: card)
         }
-        .navigationDestination(item: $kindHistory) { kind in
-            if kind == .growth {
-                GrowthCurveView(baby: baby)
-            } else {
-                KindHistoryView(baby: baby, kind: kind)
-            }
-        }
+
     }
 
     // MARK: Actions
@@ -321,17 +342,53 @@ struct TodayView: View {
         layoutJSON = String(decoding: data, as: UTF8.self)
     }
 
+    private func openCatalogSelection() {
+        guard let selection = catalogSelection else { return }
+        catalogSelection = nil
+        switch selection {
+        case .card(let card): add(card)
+        case .kind(let kind): editor = .new(kind)
+        case .nursingTimer: startNursing()
+        case .breastBottle: editor = .breastBottle
+        }
+    }
+
     private func add(_ card: HomeCard) {
         editor = .card(card)
     }
 
     private func wake(_ event: LogEvent) {
+        if event.kind == .bath || event.kind == .outing {
+            finishActivity(event)
+            return
+        }
         guard let babyID = baby.uuid, let eventID = event.uuid else { return }
         do {
             let completed = try context.performIsolatedWrite { writer in
                 WidgetActions.finishSleep(babyID: babyID, expectedEventID: eventID, in: writer)
             }
             if completed {
+                savedRecords += 1
+                feedback += 1
+            }
+        } catch {
+            timerWriteError = error.localizedDescription
+        }
+    }
+
+    private func finishActivity(_ event: LogEvent) {
+        let eventID = event.objectID
+        let ownerID = baby.objectID
+        do {
+            let stopped = try context.performIsolatedWrite { writer in
+                let active = try writer.savedRecord(eventID, as: LogEvent.self)
+                guard active.baby?.objectID == ownerID, active.isRunning,
+                      active.kind == .bath || active.kind == .outing,
+                      let start = active.startDate else { return false }
+                active.endDate = max(Date.now, start)
+                return true
+            }
+            if stopped {
                 savedRecords += 1
                 feedback += 1
             }
