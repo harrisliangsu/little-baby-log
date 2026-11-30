@@ -35,6 +35,9 @@ struct AdditionalRecordFields: View {
         Group {
             if draft.kind == .bath || draft.kind == .outing {
                 activityTiming
+            } else if draft.kind == .custom {
+                TimeValueRow(title: UICopy.t(.start, language), date: $draft.startDate)
+                optionalEndTime(isIncluded: includesCustomEnd)
             } else {
                 TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
             }
@@ -48,6 +51,8 @@ struct AdditionalRecordFields: View {
                 namedFields
             case .custom:
                 nameField(copy("名称", "Name"))
+            case .bath, .outing:
+                nameField(copy("名称（选填）", "Name (optional)"))
             default:
                 EmptyView()
             }
@@ -139,15 +144,31 @@ struct AdditionalRecordFields: View {
 
         TimeValueRow(title: UICopy.t(.start, language), date: activityStart)
         if !draft.isRunning {
-            Toggle(copy("添加结束时间", "Add end time"), isOn: includesActivityEnd)
-                .accessibilityIdentifier("extra-add-end")
-            if includesActivityEnd.wrappedValue {
-                TimeValueRow(
-                    title: UICopy.t(.end, language),
-                    date: Binding(get: { draft.endDate ?? draft.startDate }, set: { draft.endDate = $0 })
-                )
-            }
+            optionalEndTime(isIncluded: includesActivityEnd)
         }
+    }
+
+    @ViewBuilder
+    private func optionalEndTime(isIncluded: Binding<Bool>) -> some View {
+        Toggle(copy("添加结束时间", "Add end time"), isOn: isIncluded)
+            .accessibilityIdentifier("extra-add-end")
+        if isIncluded.wrappedValue {
+            TimeValueRow(
+                title: UICopy.t(.end, language),
+                date: Binding(get: { draft.endDate ?? draft.startDate }, set: { draft.endDate = $0 })
+            )
+        }
+    }
+
+    private var includesCustomEnd: Binding<Bool> {
+        Binding(
+            get: { draft.endDate != nil },
+            set: { include in draft.endDate = include ? defaultEnd : nil }
+        )
+    }
+
+    private var defaultEnd: Date {
+        max(Date.now, draft.startDate.addingTimeInterval(1))
     }
 
     private var activityMode: Binding<ActivityMode> {
@@ -179,7 +200,7 @@ struct AdditionalRecordFields: View {
     private var includesActivityEnd: Binding<Bool> {
         Binding(
             get: { draft.endDate.map { $0 != draft.startDate } ?? false },
-            set: { include in draft.endDate = include ? max(Date.now, draft.startDate.addingTimeInterval(1)) : draft.startDate }
+            set: { include in draft.endDate = include ? defaultEnd : draft.startDate }
         )
     }
 
