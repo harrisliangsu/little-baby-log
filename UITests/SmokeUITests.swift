@@ -798,7 +798,8 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(wheel.waitForExistence(timeout: 6))
         XCTAssertGreaterThanOrEqual(wheel.frame.height, 120, "time control is still the compact picker")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "time-heading").count, 1)
-        revealFormControl(amount)
+        for _ in 0..<4 where !amount.isHittable { app.swipeDown() }
+        XCTAssertTrue(amount.isHittable)
         XCTAssertTrue(app.staticTexts["成品奶量"].exists)
         amount.tap()
         replaceAmount(amount, with: millilitres)
@@ -1294,6 +1295,7 @@ final class SmokeUITests: XCTestCase {
         let day = app.buttons.matching(identifier: "daily-summary-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 6))
         XCTAssertTrue(element("daily-summary-metric-bottle").label.contains("120"))
+        shot("audit-history-daily-summary")
         day.tap()
 
         let close = app.buttons["daily-summary-close"]
@@ -1301,8 +1303,10 @@ final class SmokeUITests: XCTestCase {
         let event = app.buttons.matching(identifier: "recap-entry").firstMatch
         for _ in 0..<4 where !event.isHittable { app.swipeUp() }
         XCTAssertTrue(event.isHittable)
+        shot("audit-history-day-detail")
         event.tap()
         XCTAssertTrue(app.textFields["bottle-amount"].waitForExistence(timeout: 5))
+        shot("audit-history-record-editor")
     }
 
     func testReviewSurfacesLeaveScreenshots() throws {
@@ -1422,18 +1426,28 @@ final class SmokeUITests: XCTestCase {
 
         openLabeled("settings-module-records")
         openLabeled("settings-home-cards")
+        waitForStablePosition(app.switches["home-card-sleep"])
         shot("review-21-home-cards")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         openLabeled("settings-reminders")
+        let reminders = app.navigationBars["提醒"]
+        let notifications = app.navigationBars["通知"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in reminders.exists || notifications.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        waitForStablePosition(reminders.exists ? reminders : notifications)
         shot("review-20-reminders")
         popNavigation()
         openLabeled("settings-assistant")
         XCTAssertTrue(app.navigationBars["AI 助手"].waitForExistence(timeout: 4))
+        waitForStablePosition(app.buttons["add-provider"])
+        shot("review-22-ai-settings")
         app.buttons["add-provider"].tap()
         app.buttons["provider-deepseek"].tap()
-        XCTAssertTrue(app.secureTextFields["ai-key-field"].waitForExistence(timeout: 4))
-        shot("review-22-ai-settings")
+        let keyField = app.secureTextFields["ai-key-field"]
+        XCTAssertTrue(keyField.waitForExistence(timeout: 4))
+        waitForStablePosition(keyField)
+        shot("audit-ai-provider-editor")
         if app.navigationBars.buttons["取消"].exists {
             app.navigationBars.buttons["取消"].tap()
         }
@@ -1631,6 +1645,19 @@ final class SmokeUITests: XCTestCase {
             let back = app.navigationBars.buttons["AI 助手"]
             if back.exists { back.tap() }
         }
+    }
+
+    private func waitForStablePosition(_ anchor: XCUIElement) {
+        XCTAssertTrue(anchor.waitForExistence(timeout: 6))
+        var previous = CGRect.null
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            let frame = anchor.frame
+            if anchor.isHittable, frame == previous, !frame.isEmpty { return }
+            previous = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        XCTFail("Screenshot anchor never settled: \(anchor)")
     }
 
     private func shot(_ name: String) {
