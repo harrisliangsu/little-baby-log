@@ -1286,15 +1286,32 @@ final class SmokeUITests: XCTestCase {
         shot("review-02-today")
         app.buttons["home-cards-config"].tap()
         let sleep = app.switches["home-card-sleep"]
+        let breast = app.switches["home-card-breast"]
         XCTAssertTrue(sleep.waitForExistence(timeout: 4))
+        XCTAssertTrue(breast.exists)
+        let breastWasOn = breast.value as? String == "1"
         shot("review-02b-home-cards")
         setSwitch(sleep, on: false)
+        setSwitch(breast, on: false)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.buttons["summary-sleep"].exists)
+        XCTAssertTrue(reveal("add-solids", swiping: .up))
+        let firstRow = ["add-breast", "add-sleep", "add-solids"].map { app.buttons[$0] }
+        for tile in firstRow {
+            XCTAssertTrue(tile.exists)
+            XCTAssertGreaterThanOrEqual(tile.frame.height, 44)
+            XCTAssertEqual(tile.frame.minY, firstRow[0].frame.minY, accuracy: 1)
+        }
+        XCTAssertFalse(app.buttons["history-solids"].exists)
+        XCTAssertFalse(app.buttons["history-growth"].exists)
+        shot("review-02c-other-records")
+
+        XCTAssertTrue(reveal("home-cards-config", swiping: .down))
         app.buttons["home-cards-config"].tap()
         XCTAssertTrue(sleep.waitForExistence(timeout: 4))
         XCTAssertEqual(sleep.value as? String, "0")
+        setSwitch(breast, on: breastWasOn)
         setSwitch(sleep, on: true)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
