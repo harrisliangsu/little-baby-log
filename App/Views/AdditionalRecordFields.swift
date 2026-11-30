@@ -61,7 +61,6 @@ struct AdditionalRecordFields: View {
                 .lineLimit(draft.kind == .memo ? 4...10 : 2...6)
                 .accessibilityIdentifier("extra-notes")
         }
-        .task(id: draft.kind) { fetchRecentNames() }
     }
 
     @ViewBuilder
@@ -109,6 +108,7 @@ struct AdditionalRecordFields: View {
         nameField(draft.kind == .vaccine
             ? copy("疫苗名称（选填）", "Vaccine name (optional)")
             : copy("补充剂名称（选填）", "Supplement name (optional)"))
+            .task(id: draft.kind) { fetchRecentNames() }
 
         if !recentNames.isEmpty {
             Menu {
