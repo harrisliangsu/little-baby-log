@@ -83,7 +83,7 @@ public struct CareRule: Codable, Equatable, Identifiable, Sendable {
 
 public enum CareRuleOutlook: Equatable, Sendable {
     case disabled
-    /// Next fire. `repeatsDaily` is true when quiet hours are off, so the system can repeat at that clock time.
+    /// Next fire. Fixed-time reminders repeat at their effective wall-clock time.
     case fires(Date, repeatsDaily: Bool)
     /// Nothing to measure from yet.
     case noBaseline
@@ -112,11 +112,12 @@ public enum CareRulePlanner {
         guard rule.isEnabled else { return .disabled }
         switch rule.trigger {
         case .fixedTime(let minutes):
-            guard let fire = nextFixed(minutesOfDay: minutes, after: now, quiet: rule.quietHours, notBefore: rule.acknowledgedAt, calendar: calendar) else {
+            let effective = effectiveFixedMinutes(minutes, quiet: rule.quietHours)
+            let components = DateComponents(hour: effective / 60, minute: effective % 60, second: 0)
+            guard let fire = calendar.nextDate(after: now, matching: components, matchingPolicy: .nextTime) else {
                 return .noBaseline
             }
-            let repeats = rule.quietHours == nil && rule.acknowledgedAt == nil
-            return .fires(fire, repeatsDaily: repeats)
+            return .fires(fire, repeatsDaily: true)
         case .intervalSinceLast(let minutes, let anchor):
             switch baseline(rule: rule, baby: baby, anchor: anchor, delay: false) {
             case .missing: return .noBaseline
@@ -138,12 +139,12 @@ public enum CareRulePlanner {
         }
     }
 
-    public static func requests(for baby: ReminderBaby, now: Date, calendar: Calendar) -> [ReminderRequest] {
+    public static func requests(for baby: ReminderBaby, now: Date, calendar: Calendar, language: ResolvedLanguage = .en) -> [ReminderRequest] {
         var seen = Set<UUID>()
         var result: [ReminderRequest] = []
         for rule in baby.settings.rules where seen.insert(rule.id).inserted {
             guard case .fires(let date, let repeats) = outlook(rule: rule, baby: baby, now: now, calendar: calendar) else { continue }
-            result.append(request(rule: rule, baby: baby, fire: date, repeatsDaily: repeats))
+            result.append(request(rule: rule, baby: baby, fire: date, repeatsDaily: repeats, language: language))
         }
         return result
     }
@@ -259,33 +260,20 @@ public enum CareRulePlanner {
         min(max(minutes, CareRule.minMinutes), CareRule.maxMinutes)
     }
 
-    private static func nextFixed(
-        minutesOfDay: Int,
-        after now: Date,
-        quiet: QuietHours?,
-        notBefore: Date?,
-        calendar: Calendar
-    ) -> Date? {
-        let clamped = min(max(minutesOfDay, 0), 1439)
-        let hour = clamped / 60
-        let minute = clamped % 60
-        var day = calendar.startOfDay(for: now)
-        for _ in 0..<8 {
-            if let raw = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) {
-                let fire = quiet?.firstAllowedMoment(atOrAfter: raw, calendar: calendar) ?? raw
-                if fire > now, notBefore == nil || fire > notBefore! {
-                    return fire
-                }
-            }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { return nil }
-            day = next
-        }
-        return nil
+    /// The same wall-clock time recurs each day, including when a late-night rule is held until morning.
+    /// Planning from this time rather than today's nominal slot preserves yesterday's held occurrence.
+    private static func effectiveFixedMinutes(_ minutes: Int, quiet: QuietHours?) -> Int {
+        let nominal = min(max(minutes, 0), 1439)
+        guard let window = quiet?.schedule, !window.isEmpty else { return nominal }
+        let held = window.wrapsMidnight
+            ? nominal >= window.startMinutes || nominal < window.endMinutes
+            : nominal >= window.startMinutes && nominal < window.endMinutes
+        return held ? window.endMinutes : nominal
     }
 
-    private static func request(rule: CareRule, baby: ReminderBaby, fire: Date, repeatsDaily: Bool) -> ReminderRequest {
+    private static func request(rule: CareRule, baby: ReminderBaby, fire: Date, repeatsDaily: Bool, language: ResolvedLanguage) -> ReminderRequest {
         let text = rule.reminderText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = text.isEmpty ? "Reminder" : text
+        let title = text.isEmpty ? (language == .zh ? "提醒" : "Reminder") : text
         var info = [
             ReminderUserInfoKey.babyID: baby.id.uuidString,
             ReminderUserInfoKey.ruleID: rule.id.uuidString,
@@ -300,8 +288,8 @@ public enum CareRulePlanner {
         let body = name.isEmpty ? title : "\(name) · \(title)"
         let trigger: ReminderTrigger
         if repeatsDaily, case .fixedTime(let minutes) = rule.trigger {
-            let clamped = min(max(minutes, 0), 1439)
-            trigger = .daily(hour: clamped / 60, minute: clamped % 60)
+            let effective = effectiveFixedMinutes(minutes, quiet: rule.quietHours)
+            trigger = .daily(hour: effective / 60, minute: effective % 60)
         } else {
             trigger = .date(fire)
         }

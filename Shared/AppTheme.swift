@@ -72,13 +72,6 @@ struct AppTheme: Equatable {
     /// Destructive actions: a dim red in place of the system red.
     var destructive: Color { isNight ? Color(red: 0.74, green: 0.30, blue: 0.26) : .red }
 
-    /// The three diaper series in Trends.
-    var diaperColors: [Color] {
-        isNight
-            ? [color(for: .diaper), Color(red: 0.45, green: 0.31, blue: 0.20), color(for: .bottle)]
-            : [.teal, .brown, .orange]
-    }
-
     /// Chart axis grid lines and rules.
     var gridLine: Color { isNight ? Self.nightSeparator : Color(.separator) }
 }

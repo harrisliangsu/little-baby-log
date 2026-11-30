@@ -28,7 +28,10 @@ struct MainTabView: View {
         VStack(spacing: 0) {
             ZStack {
                 NavigationStack {
-                    TodayView(baby: baby, day: day, link: $link)
+                    TodayView(
+                        baby: baby, day: day, link: $link,
+                        isTabActive: tab == .today && !voice.isPresented && !showChat && !showVoiceNotice
+                    )
                         .id(day)
                 }
                 .modifier(DockPage(active: tab == .today))

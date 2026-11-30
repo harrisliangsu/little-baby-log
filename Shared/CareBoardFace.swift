@@ -84,30 +84,18 @@ struct CareBoardFace: View {
                         Text(item.lastValue).font(.title3).lineLimit(2).minimumScaleFactor(0.85)
                     }
                 } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        compactRow(item, showsLast: true, showsToday: showsToday)
+                        if showsToday {
+                            compactRow(item, showsLast: true, showsToday: false)
+                        }
+                        compactRow(item, showsLast: false, showsToday: false)
+                        // At unusually large text sizes the full values are still available
+                        // to VoiceOver; keep the name readable instead of cutting a number.
                         Text(item.title)
                             .font(rowFont.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(item.sinceValue)
-                            .font(rowFont.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                            .layoutPriority(1)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                        Text(item.lastValue)
-                            .font(rowFont)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                            .layoutPriority(1)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                        if showsToday {
-                            Text(item.todayValue)
-                                .font(rowFont)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
                     }
                 }
             }
@@ -116,6 +104,28 @@ struct CareBoardFace: View {
             .accessibilityLabel(item.accessibilityText)
             .accessibilityIdentifier("widget-item-\(item.card.rawValue)")
         }
+    }
+
+    private func compactRow(_ item: WidgetFaceItem, showsLast: Bool, showsToday: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            compactColumn(item.title, font: rowFont.weight(.semibold), alignment: .leading)
+            compactColumn(item.sinceValue, font: rowFont.weight(.bold), alignment: showsLast ? .center : .trailing)
+            if showsLast {
+                compactColumn(item.lastValue, font: rowFont, alignment: .trailing)
+            }
+            if showsToday {
+                compactColumn(item.todayValue, font: rowFont, alignment: .trailing)
+            }
+        }
+    }
+
+    // Give ViewThatFits a genuine ideal width rather than telling it that truncation fits.
+    private func compactColumn(_ value: String, font: Font, alignment: Alignment) -> some View {
+        Text(value)
+            .font(font)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, alignment: alignment)
     }
 
     /// Fewer picks use a larger line. Six picks stay at subheadline, above the old caption2 that scaled to about half.

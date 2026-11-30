@@ -11,15 +11,17 @@ struct DayRecapView: View {
     let baby: Baby
     /// Inside the History tab, which supplies the title. Pushed on its own (from Today), the view titles itself.
     var embedded = false
+    let showsDateNavigation: Bool
 
     @State private var day: Date
     @State private var pickingDate = false
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
 
-    init(baby: Baby, day: Date = .now, embedded: Bool = false) {
+    init(baby: Baby, day: Date = .now, embedded: Bool = false, showsDateNavigation: Bool = true) {
         self.baby = baby
         self.embedded = embedded
+        self.showsDateNavigation = showsDateNavigation
         _day = State(initialValue: Calendar.current.startOfDay(for: day))
     }
 
@@ -27,7 +29,7 @@ struct DayRecapView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if showsDateNavigation { header }
             DayRecapDay(baby: baby, day: day)
                 .id(day)
         }
@@ -534,6 +536,7 @@ private struct HourRow: View {
                         RecapEntryRow(entry: entry, now: now, unit: unit, system: system)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("recap-entry")
                 }
                 if hour.entries.isEmpty {
                     Color.clear.frame(height: 30)

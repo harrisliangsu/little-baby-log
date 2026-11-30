@@ -24,7 +24,6 @@ struct OnboardingView: View {
     private func begin() {
         let typed = trimmedName
         guard !typed.isEmpty else { return }
-        Haptics.success()
         onCreate(typed, birthDate)
     }
 

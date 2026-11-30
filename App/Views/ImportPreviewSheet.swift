@@ -30,6 +30,9 @@ struct ImportPreviewSheet: View {
     @State private var errorText: String?
     @State private var showMappingChat = false
     @State private var mappingText = ""
+    @State private var includeCandidates: Set<Int> = []
+    @State private var plan: [PlannedImport] = []
+    @State private var eventSnapshot: [KnownEvent] = []
 
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
@@ -42,26 +45,42 @@ struct ImportPreviewSheet: View {
         }
     }
 
-    private var knownEvents: [KnownEvent] {
+    private func loadKnownEvents() throws -> [KnownEvent] {
         let request = LogEvent.fetchRequest()
-        let events = (try? context.fetch(request)) ?? []
+        let events = try context.fetch(request)
         return events.compactMap { event in
             guard let babyID = event.baby?.uuid, let start = event.startDate else { return nil }
             return KnownEvent(
                 babyID: babyID, externalID: event.externalID, kind: event.kind, start: start,
                 amountML: event.amountML, bottleContent: event.bottleContent, diaper: event.diaperKind,
-                food: event.foodName ?? "", medicine: event.medicineName ?? "", dose: event.dose ?? ""
+                food: event.foodName ?? "", medicine: event.medicineName ?? "", dose: event.dose ?? "",
+                end: event.endDate, leftSeconds: event.leftSeconds, rightSeconds: event.rightSeconds,
+                pumpedLeftML: event.leftML, pumpedRightML: event.rightML, weightKg: event.weightKg,
+                lengthCm: event.lengthCm, headCm: event.headCm, notes: event.notes ?? ""
             )
         }
     }
 
-    private var plan: [PlannedImport] {
-        StandardImporter.plan(file: file, babies: knownBabies, events: knownEvents, assign: assign)
+    private func rebuildPlan() {
+        plan = StandardImporter.plan(file: file, babies: knownBabies, events: eventSnapshot,
+                                     assign: assign, includeCandidates: includeCandidates)
+    }
+
+    private func refreshSnapshot() {
+        do {
+            eventSnapshot = try loadKnownEvents()
+            errorText = nil
+            rebuildPlan()
+        } catch {
+            plan = []
+            errorText = error.localizedDescription
+        }
     }
 
     var body: some View {
         NavigationStack {
             List {
+                let counts = Dictionary(grouping: plan, by: \.action).mapValues(\.count)
                 if !file.fileProblems.isEmpty {
                     Section {
                         ForEach(file.fileProblems.indices, id: \.self) { index in
@@ -72,25 +91,55 @@ struct ImportPreviewSheet: View {
                     }
                 }
                 Section {
-                    LabeledContent(language == .zh ? "将新增" : "Will add", value: "\(plan.filter { $0.action == .insert }.count)")
-                    LabeledContent(language == .zh ? "已导入过" : "Already imported", value: "\(plan.filter { $0.action == .skipIdempotent }.count)")
-                    LabeledContent(language == .zh ? "可能重复" : "Possible duplicates", value: "\(plan.filter { $0.action == .skipCandidate }.count)")
-                    LabeledContent(language == .zh ? "有问题" : "Problems", value: "\(plan.filter { $0.action == .blocked }.count)")
-                    LabeledContent(language == .zh ? "不写入" : "Not imported", value: "\(plan.filter { $0.action == .hold }.count)")
+                    LabeledContent(language == .zh ? "将新增" : "Will add", value: "\(counts[.insert, default: 0])")
+                    LabeledContent(language == .zh ? "已导入过" : "Already imported", value: "\(counts[.skipIdempotent, default: 0])")
+                    LabeledContent(language == .zh ? "可能重复" : "Possible duplicates", value: "\(counts[.skipCandidate, default: 0])")
+                    LabeledContent(language == .zh ? "有问题" : "Problems", value: "\(counts[.blocked, default: 0])")
+                    LabeledContent(language == .zh ? "不写入" : "Not imported", value: "\(counts[.hold, default: 0])")
                 }
                 let missing = Set(plan.filter { $0.action == .unmappedBaby }.map(\.line))
-                if !missing.isEmpty {
+                if !missing.isEmpty || !assign.isEmpty {
                     Section {
-                        ForEach(file.rows.filter { missing.contains($0.line) }, id: \.line) { row in
-                            Picker(row.field.babyName, selection: assignment(row.field.babyName)) {
+                        let names = Array(Set(file.rows.filter { missing.contains($0.line) || assign[$0.field.babyName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] != nil }.map { $0.field.babyName })).sorted()
+                        ForEach(names, id: \.self) { name in
+                            Picker(name.isEmpty ? (language == .zh ? "未命名" : "Unnamed") : name, selection: assignment(name)) {
                                 Text(language == .zh ? "先不导入" : "Skip for now").tag(Optional<UUID>.none)
-                                ForEach(knownBabies, id: \.id) { baby in
-                                    Text(baby.name).tag(Optional(baby.id))
+                                ForEach(babies, id: \.objectID) { baby in
+                                    if let id = baby.uuid {
+                                        let birthday = baby.birthDate?.formatted(date: .abbreviated, time: .omitted)
+                                        let title = birthday.map { "\(baby.displayName) · \($0)" } ?? baby.displayName
+                                        Text(title).tag(Optional(id))
+                                    }
                                 }
                             }
                         }
                     } header: {
                         Text(language == .zh ? "对应宝宝" : "Baby")
+                    }
+                }
+                let candidates = Set(plan.filter { $0.action == .skipCandidate }.map(\.line)).union(includeCandidates)
+                if !candidates.isEmpty {
+                    Section {
+                        ForEach(file.rows.filter { candidates.contains($0.line) }) { row in
+                            Toggle(isOn: Binding(
+                                get: { includeCandidates.contains(row.line) },
+                                set: { include in
+                                    if include { includeCandidates.insert(row.line) }
+                                    else { includeCandidates.remove(row.line) }
+                                }
+                            )) {
+                                VStack(alignment: .leading) {
+                                    Text(language == .zh ? "仍导入第 \(row.line) 行" : "Import line \(row.line) anyway")
+                                    Text([row.field.babyName, row.field.kind?.title ?? "",
+                                          row.field.start?.formatted(date: .abbreviated, time: .shortened) ?? ""]
+                                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text(language == .zh ? "复核可能重复的记录" : "Review possible duplicates")
                     }
                 }
                 Section {
@@ -100,10 +149,10 @@ struct ImportPreviewSheet: View {
                     }
                 }
                 Section {
-                    ForEach(file.rows.filter { !$0.problems.isEmpty }) { row in
-                        Text(language == .zh ? "第 \(row.line) 行" : "Line \(row.line)")
-                        ForEach(row.problems.indices, id: \.self) { index in
-                            Text(label(row.problems[index]))
+                    ForEach(plan.filter { $0.action == .blocked }, id: \.line) { item in
+                        Text(language == .zh ? "第 \(item.line) 行" : "Line \(item.line)")
+                        ForEach(item.problems.indices, id: \.self) { index in
+                            Text(label(item.problems[index]))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -123,6 +172,13 @@ struct ImportPreviewSheet: View {
                 if let errorText {
                     Text(errorText).foregroundStyle(.red)
                 }
+            }
+            .onAppear { refreshSnapshot() }
+            .onChange(of: assign) { _, _ in rebuildPlan() }
+            .onChange(of: includeCandidates) { _, _ in rebuildPlan() }
+            .onChange(of: file) { _, _ in
+                includeCandidates = []
+                refreshSnapshot()
             }
             .navigationTitle(language == .zh ? "检查导入" : "Check import")
             .navigationBarTitleDisplayMode(.inline)
@@ -174,6 +230,12 @@ struct ImportPreviewSheet: View {
             if let id = baby.uuid { map[id] = baby }
         }
         do {
+            eventSnapshot = try loadKnownEvents()
+            rebuildPlan()
+            guard plan.contains(where: { $0.action == .insert }) else {
+                errorText = language == .zh ? "没有可新增的记录。" : "No new records to import."
+                return
+            }
             let result = try ImportCommit.apply(file: file, plan: plan, babies: map, in: context)
             onCommitted(result.batchID)
             dismiss()
@@ -193,6 +255,7 @@ struct ImportPreviewSheet: View {
         case .unknownKind(let value): return language == .zh ? "不认识的类型 \(value)" : "Unknown type \(value)"
         case .unknownUnit(let value): return language == .zh ? "不认识的单位 \(value)" : "Unknown unit \(value)"
         case .unknownValue(let value): return language == .zh ? "不认识的取值 \(value)" : "Unknown value \(value)"
+        case .missingDiaper: return language == .zh ? "没有尿布类型" : "Missing diaper type"
         case .missingAmount: return language == .zh ? "没有奶量" : "Missing amount"
         case .amountNeedsReview: return language == .zh ? "奶量需要再看一眼" : "Amount needs a look"
         case .unmappedBaby: return language == .zh ? "还没有对应宝宝" : "No matching baby"

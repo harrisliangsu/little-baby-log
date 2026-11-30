@@ -2,30 +2,33 @@ import SwiftUI
 import CoreData
 import BabyLogKit
 
-/// How the History tab shows the log: the hour-by-hour recap of a day, or the full list.
+/// Daily overview first, with the hour-by-hour recap and complete list on demand.
 enum HistoryMode: String, CaseIterable, Identifiable {
-    case recap, list
+    case dailySummary, recap, list
 
     var id: String { rawValue }
 
     func title(_ language: ResolvedLanguage) -> String {
         switch self {
-        case .recap: return UICopy.t(.recap, language)
-        case .list: return UICopy.t(.list, language)
+        case .dailySummary: return language == .zh ? "每日汇总" : "Daily summary"
+        case .recap: return language == .zh ? "时间线" : "Timeline"
+        case .list: return language == .zh ? "全部记录" : "All records"
         }
     }
 }
 
-/// The History tab: a "Recap | List" switch (remembered) over the daily recap or the list of every entry.
+/// History modes are remembered, with daily summary as the default.
 struct HistoryView: View {
     let baby: Baby
 
-    @AppStorage(Prefs.historyMode) private var mode: HistoryMode = .recap
+    @AppStorage(Prefs.historyMode) private var mode: HistoryMode = .dailySummary
     @Environment(\.uiLanguage) private var language
 
     var body: some View {
         Group {
             switch mode {
+            case .dailySummary:
+                DailySummaryView(baby: baby)
             case .recap:
                 DayRecapView(baby: baby, embedded: true)
             case .list:
@@ -59,6 +62,7 @@ private struct HistoryListView: View {
     @State private var filter: EventKind?
     @State private var editor: EditorTarget?
     @State private var nursing: NursingSheetItem?
+    @State private var deleteFailed = false
 
     init(baby: Baby) {
         self.baby = baby
@@ -69,7 +73,7 @@ private struct HistoryListView: View {
         let day: Date
         /// Events shown under this day (after the kind filter).
         let rows: [LogEvent]
-        /// Unfiltered events of this day and the day before, for the summary line.
+        /// Unfiltered events of this day plus earlier sleeps crossing into the day.
         let summaryEvents: [LogEvent]
         var id: Date { day }
     }
@@ -79,16 +83,26 @@ private struct HistoryListView: View {
         let byDay = Dictionary(grouping: Array(events)) { (event: LogEvent) -> Date in
             calendar.startOfDay(for: event.startDate ?? .distantPast)
         }
+        let sleeps = events.compactMap { event -> (Date, LogEvent)? in
+            guard event.kind == .sleep, let start = event.startDate else { return nil }
+            return (start, event)
+        }.sorted { $0.0 < $1.0 }
+        let now = Date()
+        var sleepIndex = 0
+        var earlierSleeps: [LogEvent] = []
         var groups: [DayGroup] = []
-        for day in byDay.keys.sorted(by: >) {
+        for day in byDay.keys.sorted() {
+            while sleepIndex < sleeps.count, sleeps[sleepIndex].0 < day {
+                earlierSleeps.append(sleeps[sleepIndex].1)
+                sleepIndex += 1
+            }
+            earlierSleeps.removeAll { ($0.endDate ?? now) <= day }
             let all = byDay[day] ?? []
             let rows = filter == nil ? all : all.filter { $0.kind == filter }
             if rows.isEmpty { continue }
-            let previousDay = calendar.date(byAdding: .day, value: -1, to: day) ?? day
-            let summaryEvents = all + (byDay[previousDay] ?? [])
-            groups.append(DayGroup(day: day, rows: rows, summaryEvents: summaryEvents))
+            groups.append(DayGroup(day: day, rows: rows, summaryEvents: all + earlierSleeps))
         }
-        return groups
+        return Array(groups.reversed())
     }
 
     var body: some View {
@@ -143,6 +157,9 @@ private struct HistoryListView: View {
         .sheet(item: $nursing) { item in
             BreastTimerView(event: item.event, suggestedSide: item.suggestedSide)
                 .adoptedAppearance()
+        }
+        .alert(language == .zh ? "未能删除记录" : "Couldn’t delete the record", isPresented: $deleteFailed) {
+            Button(UICopy.t(.done, language), role: .cancel) {}
         }
     }
 
@@ -199,8 +216,11 @@ private struct HistoryListView: View {
     }
 
     private func delete(_ event: LogEvent) {
-        context.delete(event)
-        context.saveIfNeeded()
+        do {
+            try WetDiaperLink.deleteRecords([event.objectID], in: context)
+        } catch {
+            deleteFailed = true
+        }
     }
 }
 

@@ -113,6 +113,7 @@ struct WidgetSnapshotTests {
         summary = try #require(make([baby], ctx).babies.first)
         #expect(sleeping.isRunning)
         #expect(summary.runningSleepStartedAt == minutesAgo(30))
+        #expect(summary.runningSleepEventID == sleeping.uuid)
         #expect(summary.lastSleepEndedAt == minutesAgo(100), "a running sleep isn't a finished one")
         #expect(summary.today.sleep == 80 * 60, "running sleep counts up to now")
     }
@@ -126,6 +127,7 @@ struct WidgetSnapshotTests {
 
         let summary = try #require(make([baby], ctx).babies.first)
         let nursing = try #require(summary.runningNursing)
+        #expect(nursing.eventID == event.uuid)
         #expect(nursing.startedAt == minutesAgo(10))
         #expect(nursing.leftSeconds == 240)
         #expect(nursing.rightSeconds == 0)

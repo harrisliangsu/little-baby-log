@@ -8,6 +8,7 @@ struct TodayView: View {
     @ObservedObject var baby: Baby
     let day: Date
     @Binding var link: DeepLink?
+    private let isTabActive: Bool
 
     @Environment(\.managedObjectContext) private var context
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
@@ -30,6 +31,8 @@ struct TodayView: View {
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
     @State private var showAIDraft = false
     @State private var showHomeCards = false
+    @State private var reorderOwner = UUID()
+    @State private var timerWriteError: String?
     /// Relative labels refresh on a timer. The list itself is not a TimelineView:
     /// wrapping it rebuilt the whole scroll view, and the bottom section only appeared
     /// once that rebuild was already under way.
@@ -39,9 +42,10 @@ struct TodayView: View {
     /// Rollup taken from that re-read. The list was still showing the snapshot from before the sheet closed.
     @State private var displayedCare: CareRollup?
 
-    init(baby: Baby, day: Date, link: Binding<DeepLink?> = .constant(nil)) {
+    init(baby: Baby, day: Date, link: Binding<DeepLink?> = .constant(nil), isTabActive: Bool = true) {
         _baby = ObservedObject(wrappedValue: baby)
         self.day = day
+        self.isTabActive = isTabActive
         _link = link
         _running = FetchRequest(fetchRequest: LogEvent.requestRunning(baby: baby))
         _allEvents = FetchRequest(fetchRequest: LogEvent.requestAll(baby: baby))
@@ -61,6 +65,11 @@ struct TodayView: View {
     private var loggedEvents: [LogEvent] {
         _ = savedRecords
         return (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? Array(allEvents)
+    }
+
+    private var allowsReorder: Bool {
+        isTabActive && editor == nil && nursing == nil && !feedChoice
+            && timelineCard == nil && kindHistory == nil && !showAIDraft && !showHomeCards
     }
 
     var body: some View {
@@ -178,7 +187,18 @@ struct TodayView: View {
             }
             .adoptedAppearance()
         }
+        .onAppear { WindowReorder.shared.setActive(allowsReorder, owner: reorderOwner) }
+        .onChange(of: allowsReorder) { _, active in
+            WindowReorder.shared.setActive(active, owner: reorderOwner)
+        }
+        .onDisappear { WindowReorder.shared.setActive(false, owner: reorderOwner) }
         .sensoryFeedback(.success, trigger: feedback)
+        .alert(language == .zh ? "无法更新计时" : "Couldn't update the timer",
+               isPresented: Binding(get: { timerWriteError != nil }, set: { if !$0 { timerWriteError = nil } })) {
+            Button(language == .zh ? "好" : "OK", role: .cancel) {}
+        } message: {
+            Text(timerWriteError ?? "")
+        }
         .onChange(of: link, initial: true) { _, newLink in
             guard let newLink else { return }
             link = nil
@@ -215,7 +235,11 @@ struct TodayView: View {
             CategoryTimelineView(baby: baby, card: card)
         }
         .navigationDestination(item: $kindHistory) { kind in
-            KindHistoryView(baby: baby, kind: kind)
+            if kind == .growth {
+                GrowthCurveView(baby: baby)
+            } else {
+                KindHistoryView(baby: baby, kind: kind)
+            }
         }
     }
 
@@ -285,11 +309,18 @@ struct TodayView: View {
     }
 
     private func wake(_ event: LogEvent) {
-        var draft = EventDraft(event: event)
-        draft.endDate = .now
-        draft.apply(to: event)
-        context.saveIfNeeded()
-        feedback += 1
+        guard let babyID = baby.uuid, let eventID = event.uuid else { return }
+        do {
+            let completed = try context.performIsolatedWrite { writer in
+                WidgetActions.finishSleep(babyID: babyID, expectedEventID: eventID, in: writer)
+            }
+            if completed {
+                savedRecords += 1
+                feedback += 1
+            }
+        } catch {
+            timerWriteError = error.localizedDescription
+        }
     }
 
     private func nextSide() -> BreastSide? {
@@ -304,9 +335,23 @@ struct TodayView: View {
             return
         }
         let suggestion = nextSide()
-        let event = LogEvent.create(kind: .breastfeed, for: baby, in: context)
-        context.saveIfNeeded()
-        nursing = NursingSheetItem(event: event, suggestedSide: suggestion)
+        let babyID = baby.objectID
+        do {
+            let eventID = try context.performIsolatedWrite { writer in
+                let target = try writer.savedRecord(babyID, as: Baby.self)
+                if let existing = try writer.fetch(LogEvent.requestRunning(baby: target)).first(where: { $0.kind == .breastfeed }) {
+                    return existing.objectID
+                }
+                let event = LogEvent.create(kind: .breastfeed, for: target, in: writer)
+                try writer.obtainPermanentIDs(for: [event])
+                return event.objectID
+            }
+            let event = try context.savedRecord(eventID, as: LogEvent.self)
+            savedRecords += 1
+            nursing = NursingSheetItem(event: event, suggestedSide: suggestion)
+        } catch {
+            timerWriteError = error.localizedDescription
+        }
     }
 
     private func openNursing(_ event: LogEvent) {
@@ -352,11 +397,26 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
     var move: (HomeCard, HomeCard) -> Void = { _, _ in }
     var frames: [HomeCard: CGRect] = [:]
     private var installed: Set<ObjectIdentifier> = []
+    private var activeOwner: UUID?
     private var source: HomeCard?
     private var start = CGPoint.zero
     private var last = CGPoint.zero
     private var scroll: UIScrollView?
     private var scrollWasEnabled = true
+
+    func setActive(_ active: Bool, owner: UUID) {
+        if active {
+            if activeOwner != owner {
+                source = nil
+                releaseScroll()
+            }
+            activeOwner = owner
+        } else if activeOwner == owner {
+            activeOwner = nil
+            source = nil
+            releaseScroll()
+        }
+    }
 
     func install(on window: UIWindow) {
         let key = ObjectIdentifier(window)
@@ -378,25 +438,32 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
 
     /// Other buttons must not see this recognizer. A window-wide press made XCTest wait out the job.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let window = gestureRecognizer.view as? UIWindow else { return false }
+        guard activeOwner != nil, let window = gestureRecognizer.view as? UIWindow else { return false }
         return card(at: touch.location(in: window), in: window) != nil
     }
 
     @objc private func handle(_ gesture: UILongPressGestureRecognizer) {
-        let point = gesture.location(in: nil)
+        guard activeOwner != nil else {
+            source = nil
+            releaseScroll()
+            return
+        }
+        guard let window = gesture.view as? UIWindow else { return }
+        let point = gesture.location(in: window)
         if point != .zero { last = point }
-        let window = gesture.view as? UIWindow
         switch gesture.state {
         case .began:
-            start = point == .zero ? last : point
+            start = point
+            last = point
             source = card(at: start, in: window)
-            holdScroll(at: start, in: window)
-        case .ended, .cancelled:
+            if source != nil { holdScroll(at: start, in: window) }
+        case .ended:
             let drop = point == .zero ? last : point
             commit(drop: drop, in: window)
             releaseScroll()
-        case .failed:
+        case .cancelled, .failed:
             source = nil
+            releaseScroll()
         default:
             break
         }
@@ -529,7 +596,7 @@ private final class ReorderInstallView: UIView {
             host = nil
         }
         if let host, host.bounds.width > 8 {
-            WindowReorder.shared.frames[card] = host.convert(host.bounds, to: nil)
+            WindowReorder.shared.frames[card] = host.convert(host.bounds, to: window)
         }
         guard let window else { return }
         WindowReorder.shared.install(on: window)

@@ -10,6 +10,7 @@ struct CategoryTimelineView: View {
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
+    @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
     @FetchRequest private var events: FetchedResults<LogEvent>
 
     @State private var range: TimelineChoice = .today
@@ -18,6 +19,7 @@ struct CategoryTimelineView: View {
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
     @State private var showSummary = false
     @State private var summaryOpenID: String?
+    @State private var deleteFailed = false
 
     init(baby: Baby, card: HomeCard) {
         self.baby = baby
@@ -110,7 +112,7 @@ struct CategoryTimelineView: View {
                 .adoptedAppearance()
         }
         .sheet(isPresented: $showSummary) {
-            AIChatView(baby: baby, summaryTotal: totalLine, summaryFacts: facts, onOpenFact: { id in
+            RangeSummarySheet(total: totalLine, facts: facts, names: [baby.displayName], onOpen: { id in
                 summaryOpenID = id
                 showSummary = false
             })
@@ -122,6 +124,9 @@ struct CategoryTimelineView: View {
             if let event = rows.first(where: { $0.uuid?.uuidString == id }) {
                 editor = .edit(event)
             }
+        }
+        .alert(language == .zh ? "未能删除记录" : "Couldn’t delete the record", isPresented: $deleteFailed) {
+            Button(UICopy.t(.done, language), role: .cancel) {}
         }
     }
 
@@ -137,7 +142,7 @@ struct CategoryTimelineView: View {
         switch card {
         case .formula:
             let ml = rows.reduce(0) { $0 + $1.amountML }
-            return "\(Copy.count(count, language)) · \(Copy.ml(ml, language))"
+            return "\(Copy.count(count, language)) · \(volume(ml))"
         case .breast:
             let seconds = rows.reduce(0) { $0 + $1.totalBreastSeconds(at: $1.endDate ?? .now) }
             return "\(Copy.count(count, language)) · \(Copy.duration(seconds, language))"
@@ -158,22 +163,30 @@ struct CategoryTimelineView: View {
     private func detail(_ event: LogEvent) -> String {
         switch card {
         case .formula:
-            return Copy.ml(event.amountML, language)
+            return volume(event.amountML)
         case .breast:
             return Copy.duration(event.totalBreastSeconds(at: event.endDate ?? .now), language)
         case .wet, .dirty, .diaperChange:
-            return event.diaperKind.map { Zh.diaper($0) } ?? ""
+            guard let kind = event.diaperKind else { return "" }
+            let label = UICopy.diaper(kind, language)
+            return [label, event.stoolDetail.localizedSummary(language)].compactMap { $0 }.joined(separator: " · ")
         case .sleep:
             guard let start = event.startDate, let end = event.endDate else { return Copy.sleeping(language) }
             return Copy.duration(end.timeIntervalSince(start), language)
         }
     }
 
+    private func volume(_ milliliters: Double) -> String {
+        volumeUnit.format(milliliters: milliliters, locale: Locale(identifier: language == .zh ? "zh_CN" : "en_US"))
+    }
+
     private func delete(_ offsets: IndexSet) {
-        for index in offsets {
-            context.delete(rows[index])
+        let visible = rows
+        do {
+            try WetDiaperLink.deleteRecords(offsets.map { visible[$0].objectID }, in: context)
+        } catch {
+            deleteFailed = true
         }
-        context.saveIfNeeded()
     }
 }
 

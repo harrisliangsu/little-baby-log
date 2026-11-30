@@ -23,7 +23,9 @@ public final class LogEvent: NSManagedObject {
 
     // Solids
     @NSManaged public var foodName: String?
-    /// JSON for several foods, spoon counts, and one shared water amount. Nil on older records.
+    /// Kind-specific payload. The historic Core Data column name remains so
+    /// existing stores and CloudKit schemas can read it without migration.
+    /// Solids use their original JSON; dirty diapers use the StoolDetail envelope.
     @NSManaged public var solidsDetail: String?
 
     // Diaper
@@ -47,6 +49,21 @@ public final class LogEvent: NSManagedObject {
     @NSManaged public var externalID: String?
 
     @NSManaged public var baby: Baby?
+
+    public var stoolDetail: StoolDetail {
+        get {
+            guard kind == .diaper, diaperKind?.isDirty == true else { return .empty }
+            return StoolDetail.reading(solidsDetail)
+        }
+        set {
+            guard kind == .diaper else { return }
+            if diaperKind?.isDirty == true, !newValue.isEmpty {
+                solidsDetail = newValue.storedPayload
+            } else if StoolDetail.containsEnvelope(solidsDetail) {
+                solidsDetail = nil
+            }
+        }
+    }
 }
 
 extension LogEvent {

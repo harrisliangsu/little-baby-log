@@ -29,6 +29,20 @@ struct RemindersPlannerTests {
 
     // MARK: Feed every N hours
 
+    @Test func chineseFeedNotificationAndSnoozeUseChineseCopy() throws {
+        let now = t(10, 8, 30)
+        let person = baby(name: "月月", lastFeed: feed(t(10, 8)))
+        let request = try #require(ReminderPlanner.plan(babies: [person], now: now, calendar: utc, language: .zh).first)
+        #expect(request.title == "该给月月喂奶了")
+        #expect(request.body.contains("距上次喂奶已过"))
+        let snoozed = try #require(ReminderPlanner.snooze(
+            title: request.title, body: request.body, categoryIdentifier: request.categoryIdentifier,
+            urgency: request.urgency, userInfo: request.userInfo, now: t(10, 11), language: .zh
+        ))
+        #expect(snoozed.title == request.title)
+        #expect(snoozed.body.contains("距上次喂奶已过"))
+    }
+
     @Test func intervalFromStartOfLastFeed() throws {
         let b = baby(every: FeedIntervalReminder(isEnabled: true, intervalMinutes: 180, anchor: .start),
                      lastFeed: feed(t(10, 8, 0), end: t(10, 8, 25)))

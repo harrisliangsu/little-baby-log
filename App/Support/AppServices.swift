@@ -70,6 +70,20 @@ enum AppServices {
             .sink { _ in WidgetSnapshotWriter.shared.refresh() }
             .store(in: &cancellables)
 
+        center.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in L10n.resolved }
+            .prepend(L10n.resolved)
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { language in
+                Task { @MainActor in
+                    ReminderScheduler.shared.registerCategories(language: language)
+                    await ReminderScheduler.shared.refresh()
+                }
+            }
+            .store(in: &cancellables)
+
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { _ in Task { await syncNow() } }
             .store(in: &cancellables)
@@ -98,6 +112,7 @@ enum AppServices {
     static func sceneDidBecomeActive() async {
         await LiveActivityManager.shared.reconcile(.foreground)
         // Notification permission or the clock may have changed while away.
+        ReminderScheduler.shared.registerCategories()
         await ReminderScheduler.shared.refresh()
         CloudSyncStatus.shared.refreshAccount()
     }

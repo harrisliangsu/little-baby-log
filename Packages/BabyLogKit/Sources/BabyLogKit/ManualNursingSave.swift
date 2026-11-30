@@ -22,6 +22,8 @@ public enum ManualNursingSave {
         case saved
         /// Validation failed. Nothing was inserted and the form must stay open.
         case rejected(String)
+        /// The data store rejected the write. Keep the draft available for retry.
+        case failed
     }
 
     /// Leading number in a minute box. Blank is 0. "1分钟" is 1. Text with no number is nil.
@@ -82,10 +84,17 @@ public enum ManualNursingSave {
         if let message = draft.validationMessage {
             return .rejected(message)
         }
-        let event = LogEvent.create(kind: .breastfeed, for: baby, start: draft.startDate, in: context)
-        draft.apply(to: event, now: now)
-        WetDiaperLink.sync(event: event, isNew: true, in: context, now: now)
-        context.saveIfNeeded()
-        return .saved
+        let babyID = baby.objectID
+        let record = draft
+        do {
+            try context.performIsolatedWrite { writer in
+                let owner = try writer.savedRecord(babyID, as: Baby.self)
+                let event = LogEvent.create(kind: .breastfeed, for: owner, start: record.startDate, in: writer)
+                record.apply(to: event, now: now)
+            }
+            return .saved
+        } catch {
+            return .failed
+        }
     }
 }

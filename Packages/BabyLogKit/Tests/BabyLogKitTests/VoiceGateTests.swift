@@ -173,7 +173,7 @@ struct VoiceGateTests {
 
     @Test func summaryUsesOnlyTheFactsThatWerePassed() {
         let text = HistorySummaryText.userText(total: "2次", facts: [SummaryFact(id: "abc", line: "08:00 120ml")])
-        #expect(text.contains("abc"))
+        #expect(!text.contains("abc"))
         #expect(text.contains("08:00 120ml"))
         #expect(text.contains("2次"))
         #expect(text.contains("不要写百分位"))

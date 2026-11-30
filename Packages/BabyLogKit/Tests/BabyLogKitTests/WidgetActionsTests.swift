@@ -100,32 +100,49 @@ struct WidgetActionsTests {
 
     // MARK: sleep
 
-    @Test func toggleSleepStartsAndEnds() throws {
+    @Test func startAndWakeAreIdempotentAndOnlyWakeTheExpectedTimer() throws {
         let (ctx, baby, id) = try setUp()
-        #expect(WidgetActions.toggleSleep(babyID: id, in: ctx, now: t0))
+        #expect(WidgetActions.startSleep(babyID: id, in: ctx, now: t0))
         let sleep = try #require(try running(.sleep, baby, ctx).first)
+        let sleepID = try #require(sleep.uuid)
         #expect(sleep.startDate == t0)
         #expect(sleep.endDate == nil)
+        #expect(!WidgetActions.startSleep(babyID: id, in: ctx, now: t0.addingTimeInterval(1)))
 
-        #expect(WidgetActions.toggleSleep(babyID: id, in: ctx, now: t0.addingTimeInterval(5400)))
+        #expect(WidgetActions.finishSleep(babyID: id, expectedEventID: sleepID, in: ctx, now: t0.addingTimeInterval(5400)))
         #expect(try running(.sleep, baby, ctx).isEmpty)
         #expect(sleep.endDate == t0.addingTimeInterval(5400))
         #expect(sleep.duration() == 5400)
+        #expect(!WidgetActions.finishSleep(babyID: id, expectedEventID: sleepID, in: ctx, now: t0.addingTimeInterval(5401)))
 
-        // And again → a new, separate sleep.
-        WidgetActions.toggleSleep(babyID: id, in: ctx, now: t0.addingTimeInterval(9000))
+        // A stale widget for the first sleep cannot finish the second.
+        #expect(WidgetActions.startSleep(babyID: id, in: ctx, now: t0.addingTimeInterval(9000)))
+        #expect(!WidgetActions.finishSleep(babyID: id, expectedEventID: sleepID, in: ctx, now: t0.addingTimeInterval(9100)))
+        #expect(try running(.sleep, baby, ctx).count == 1)
         #expect(try ctx.fetch(LogEvent.requestAll(baby: baby, kinds: [.sleep])).count == 2)
+    }
+
+    @Test func staleNursingFinishKeepsTheNewSessionRunning() throws {
+        let (ctx, baby, id) = try setUp()
+        WidgetActions.nursing(babyID: id, side: .left, in: ctx, now: t0)
+        let first = try #require(try running(.breastfeed, baby, ctx).first)
+        let firstID = try #require(first.uuid)
+        #expect(WidgetActions.finishNursing(babyID: id, expectedEventID: firstID, in: ctx, now: t0.addingTimeInterval(60)))
+        WidgetActions.nursing(babyID: id, side: .right, in: ctx, now: t0.addingTimeInterval(120))
+        #expect(!WidgetActions.finishNursing(babyID: id, expectedEventID: firstID, in: ctx, now: t0.addingTimeInterval(180)))
+        #expect(try running(.breastfeed, baby, ctx).first?.activeSide == .right)
     }
 
     // MARK: diapers
 
-    @Test func logDiaperCreatesInstantEvent() throws {
+    @Test func logDiaperCreatesInstantEventsAndMatchesTheInAppWetPair() throws {
         let (ctx, baby, id) = try setUp()
         for kind in [DiaperKind.wet, .dirty, .mixed] {
             #expect(WidgetActions.logDiaper(babyID: id, kind: kind, in: ctx, now: t0))
         }
         let events = try ctx.fetch(LogEvent.requestAll(baby: baby, kinds: [.diaper]))
-        #expect(Set(events.compactMap(\.diaperKind)) == [.wet, .dirty, .mixed])
+        #expect(Set(events.compactMap(\.diaperKind)) == [.wet, .dirty, .mixed, .dry])
+        #expect(events.filter(WetDiaperLink.isAutomatic).count == 1)
         #expect(events.allSatisfy { $0.startDate == t0 && $0.endDate == nil && !$0.isRunning })
     }
 
@@ -136,7 +153,7 @@ struct WidgetActionsTests {
         let other = UUID()
         #expect(!WidgetActions.nursing(babyID: other, side: .left, in: ctx, now: t0))
         #expect(!WidgetActions.finishNursing(babyID: other, in: ctx, now: t0))
-        #expect(!WidgetActions.toggleSleep(babyID: other, in: ctx, now: t0))
+        #expect(!WidgetActions.startSleep(babyID: other, in: ctx, now: t0))
         #expect(!WidgetActions.logDiaper(babyID: other, kind: .wet, in: ctx, now: t0))
         #expect(try ctx.fetch(LogEvent.requestAll(baby: baby)).isEmpty)
     }
@@ -146,7 +163,7 @@ struct WidgetActionsTests {
         let bo = Baby.create(name: "Bo", birthDate: t0, in: ctx)
         let boID = try #require(bo.uuid)
         WidgetActions.nursing(babyID: adaID, side: .left, in: ctx, now: t0)
-        WidgetActions.toggleSleep(babyID: boID, in: ctx, now: t0)
+        WidgetActions.startSleep(babyID: boID, in: ctx, now: t0)
         #expect(try running(.breastfeed, ada, ctx).count == 1)
         #expect(try running(.sleep, ada, ctx).isEmpty)
         #expect(try running(.breastfeed, bo, ctx).isEmpty)

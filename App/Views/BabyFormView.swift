@@ -26,6 +26,7 @@ struct BabyFormView: View {
     @State private var pendingImage: UIImage?
     @State private var removePhoto = false
     @State private var confirmDelete = false
+    @State private var persistenceError: String?
 
     init(baby: Baby?, embedsNavigation: Bool = true, onSave: @escaping (Baby) -> Void) {
         self.baby = baby
@@ -44,11 +45,17 @@ struct BabyFormView: View {
         guard let text else { return nil }
         let parts = text.split(separator: ":").compactMap { Int($0) }
         guard parts.count == 2 else { return nil }
-        return Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: .now)
+        return civilCalendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: .now)
+    }
+
+    private static var civilCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
     }
 
     private var latestBirthDate: Date {
-        Calendar.current.date(byAdding: .year, value: 1, to: .now) ?? .now
+        Self.civilCalendar.date(byAdding: .year, value: 1, to: .now) ?? .now
     }
 
     private var trimmedName: String {
@@ -80,6 +87,7 @@ struct BabyFormView: View {
                         in: ...latestBirthDate,
                         displayedComponents: .date
                     )
+                    .environment(\.calendar, Self.civilCalendar)
                     Picker(language == .zh ? "性别" : "Sex", selection: $gender) {
                         Text(language == .zh ? "未设置" : "Not set").tag("")
                         Text(language == .zh ? "女" : "Female").tag("female")
@@ -88,6 +96,7 @@ struct BabyFormView: View {
                     Toggle(language == .zh ? "填写出生时刻" : "Add a birth time", isOn: $hasClock)
                     if hasClock {
                         DatePicker(language == .zh ? "时刻" : "Time", selection: $birthClock, displayedComponents: .hourAndMinute)
+                            .environment(\.calendar, Self.civilCalendar)
                         Picker(language == .zh ? "时区" : "Time zone", selection: $timeZoneID) {
                             Text("Asia/Shanghai").tag("Asia/Shanghai")
                             Text("Asia/Hong_Kong").tag("Asia/Hong_Kong")
@@ -100,14 +109,19 @@ struct BabyFormView: View {
                     }
                     .onChange(of: photo) { _, item in
                         Task {
-                            if let data = try? await item?.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                            if let item, let data = try? await item.loadTransferable(type: Data.self),
+                               photo == item, let image = UIImage(data: data) {
                                 pendingImage = image
                                 removePhoto = false
                             }
                         }
                     }
-                    if pendingImage != nil || (baby?.uuid).flatMap(BabyAvatarStore.image(for:)) != nil {
-                        Button(language == .zh ? "去掉头像" : "Remove photo") { pendingImage = nil; removePhoto = true }
+                    if !removePhoto, pendingImage != nil || (baby?.uuid).flatMap(BabyAvatarStore.image(for:)) != nil {
+                        Button(language == .zh ? "去掉头像" : "Remove photo") {
+                            photo = nil
+                            pendingImage = nil
+                            removePhoto = true
+                        }
                     }
                     cultureSection
                 }
@@ -130,9 +144,11 @@ struct BabyFormView: View {
                 : (language == .zh ? "编辑宝宝" : "Edit baby"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(UICopy.t(.cancel, language)) { dismiss() }
-                        .accessibilityIdentifier("baby-form-cancel")
+                if embedsNavigation {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(UICopy.t(.cancel, language)) { dismiss() }
+                            .accessibilityIdentifier("baby-form-cancel")
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(UICopy.t(.save, language)) { save() }
@@ -153,48 +169,63 @@ struct BabyFormView: View {
             } message: {
                 Text(UICopy.t(.deleteBabyBody, language))
             }
+            .alert(language == .zh ? "无法保存更改" : "Couldn't save changes",
+                   isPresented: Binding(get: { persistenceError != nil }, set: { if !$0 { persistenceError = nil } })) {
+                Button(language == .zh ? "好" : "OK", role: .cancel) {}
+            } message: {
+                Text(persistenceError ?? "")
+            }
     }
 
     private func save() {
         let trimmed = trimmedName
         guard !trimmed.isEmpty else { return }
-        let saved: Baby
-        if let baby {
-            baby.name = trimmed
-            baby.birthDate = birthDate
-            saved = baby
-        } else {
-            saved = Baby.create(name: trimmed, birthDate: birthDate, in: context)
+        let existingID = baby?.objectID
+        let birthday = birthDate
+        let savedGender = gender.isEmpty ? nil : gender
+        let savedZone = timeZoneID
+        let parts = Self.civilCalendar.dateComponents([.hour, .minute], from: birthClock)
+        let savedClock = hasClock ? String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0) : nil
+        do {
+            let savedID = try context.performIsolatedWrite { writer in
+                let saved: Baby
+                if let existingID {
+                    saved = try writer.savedRecord(existingID, as: Baby.self)
+                    saved.name = trimmed
+                    saved.birthDate = birthday
+                } else {
+                    saved = Baby.create(name: trimmed, birthDate: birthday, in: writer)
+                    try writer.obtainPermanentIDs(for: [saved])
+                }
+                saved.genderRaw = savedGender
+                saved.birthTimeZoneID = savedZone
+                saved.birthClock = savedClock
+                return saved.objectID
+            }
+            let saved = try context.savedRecord(savedID, as: Baby.self)
+            if let uuid = saved.uuid {
+                if removePhoto { BabyAvatarStore.remove(id: uuid) }
+                if let pendingImage { BabyAvatarStore.save(pendingImage, for: uuid) }
+            }
+            Haptics.success()
+            onSave(saved)
+            dismiss()
+        } catch {
+            persistenceError = error.localizedDescription
         }
-        saved.genderRaw = gender.isEmpty ? nil : gender
-        saved.birthTimeZoneID = timeZoneID
-        if hasClock {
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: birthClock)
-            saved.birthClock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-        } else {
-            saved.birthClock = nil
-        }
-        if let uuid = saved.uuid {
-            if removePhoto { BabyAvatarStore.remove(id: uuid) }
-            if let pendingImage { BabyAvatarStore.save(pendingImage, for: uuid) }
-        }
-        context.saveIfNeeded()
-        Haptics.success()
-        onSave(saved)
-        dismiss()
     }
 
     private var cultureSection: some View {
-        let zone = TimeZone(identifier: timeZoneID) ?? TimeZone(identifier: "Asia/Shanghai")!
-        let parts = BabyCulture.civil(date: birthDate, timeZoneID: zone.identifier)
-        let clock = hasClock ? BabyCulture.civil(date: birthClock, timeZoneID: zone.identifier) : nil
+        // Both pickers represent what was written on the birth record, not a moment to convert to a different time zone.
+        let parts = Self.civilCalendar.dateComponents([.year, .month, .day], from: birthDate)
+        let clock = Self.civilCalendar.dateComponents([.hour, .minute], from: birthClock)
         let profile = BabyCulture.profile(
-            year: parts.year,
-            month: parts.month,
-            day: parts.day,
-            hour: hasClock ? clock?.hour : nil,
-            minute: hasClock ? clock?.minute : nil,
-            timeZoneID: zone.identifier
+            year: parts.year ?? 1,
+            month: parts.month ?? 1,
+            day: parts.day ?? 1,
+            hour: hasClock ? clock.hour : nil,
+            minute: hasClock ? clock.minute : nil,
+            timeZoneID: timeZoneID
         )
         return Group {
             Text(profile.lunar)
@@ -210,11 +241,18 @@ struct BabyFormView: View {
     }
 
     private func deleteBaby() {
-        if let baby {
-            context.delete(baby)
-            context.saveIfNeeded()
+        guard let baby, canDelete else { return }
+        let id = baby.objectID
+        let uuid = baby.uuid
+        do {
+            try context.performIsolatedWrite { writer in
+                writer.delete(try writer.savedRecord(id, as: Baby.self))
+            }
+            if let uuid { BabyAvatarStore.remove(id: uuid) }
+            dismiss()
+        } catch {
+            persistenceError = error.localizedDescription
         }
-        dismiss()
     }
 }
 

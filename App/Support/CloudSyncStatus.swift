@@ -35,13 +35,15 @@ final class CloudSyncStatus {
     @ObservationIgnored private var inFlight = Set<UUID>()
     @ObservationIgnored private var errors: [Int: CloudSyncProblem] = [:]
     @ObservationIgnored private var lastSync: Date?
-    @ObservationIgnored private var sawEvent = false
+    @ObservationIgnored private var accountCheckID = UUID()
+    @ObservationIgnored private var observationID = UUID()
 
     /// Call once at launch. Safe to call again.
     func start(persistence: PersistenceController) {
         guard !started else { return }
         started = true
         self.persistence = persistence
+        let session = observationID
         guard let cloud = persistence.cloudKitContainer else {
             state = .off
             return
@@ -58,10 +60,17 @@ final class CloudSyncStatus {
                 id: event.identifier, type: event.type.rawValue, ended: event.endDate,
                 succeeded: event.succeeded, error: event.error
             )
-            MainActor.assumeIsolated { self?.handle(info) }
+            MainActor.assumeIsolated {
+                guard let self, self.observationID == session else { return }
+                self.handle(info)
+            }
         })
         observers.append(NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshAccount() }
+            MainActor.assumeIsolated {
+                guard let self, self.observationID == session else { return }
+                self.resetSyncEvidence()
+                self.refreshAccount()
+            }
         })
         refreshAccount()
     }
@@ -73,9 +82,16 @@ final class CloudSyncStatus {
         }
         observers.removeAll()
         started = false
+        persistence = nil
+        observationID = UUID()
+        resetSyncEvidence()
+    }
+
+    private func resetSyncEvidence() {
+        accountCheckID = UUID()
         inFlight.removeAll()
         errors.removeAll()
-        sawEvent = false
+        lastSync = nil
         accountStatus = nil
         state = .checking
     }
@@ -83,8 +99,11 @@ final class CloudSyncStatus {
     /// Reads the iCloud account status (a cheap, cached call) and recomputes the state.
     func refreshAccount() {
         guard let identifier = persistence?.cloudKitContainerIdentifier else { return }
+        let request = UUID()
+        accountCheckID = request
         Task {
             let status = try? await CKContainer(identifier: identifier).accountStatus()
+            guard accountCheckID == request else { return }
             accountStatus = status
             recompute()
         }
@@ -101,12 +120,13 @@ final class CloudSyncStatus {
     }
 
     private func handle(_ event: EventInfo) {
-        sawEvent = true
+        let exchangedData = event.type == NSPersistentCloudKitContainer.EventType.import.rawValue
+            || event.type == NSPersistentCloudKitContainer.EventType.export.rawValue
         if let ended = event.ended {
             inFlight.remove(event.id)
             if event.succeeded {
                 errors[event.type] = nil
-                lastSync = ended
+                if exchangedData, ended > (lastSync ?? .distantPast) { lastSync = ended }
             } else if let error = event.error {
                 errors[event.type] = CloudSyncProblem.classify(error)
             }
@@ -131,7 +151,7 @@ final class CloudSyncStatus {
                 state = .syncing
             } else if let problem = errors.values.min(by: { $0.technicalDetails < $1.technicalDetails }) {
                 state = .error(problem)
-            } else if sawEvent || lastSync != nil {
+            } else if let lastSync {
                 state = .upToDate(lastSync: lastSync)
             } else {
                 state = .checking

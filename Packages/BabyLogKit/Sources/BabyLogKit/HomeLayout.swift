@@ -144,6 +144,20 @@ public struct BabyHomeLayout: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Feeding preference can change without discarding an explicitly customized home layout.
+    public func settingPreference(_ value: FeedPreference) -> BabyHomeLayout {
+        var copy = self
+        copy.preference = value
+        return copy
+    }
+
+    /// Applied only by an explicit reset in Settings.
+    public func applyingSuggestedCards() -> BabyHomeLayout {
+        var copy = self
+        copy.cards = preference.suggestedCards
+        return copy
+    }
+
     public func setting(_ card: HomeCard, visible: Bool) -> BabyHomeLayout {
         var copy = self
         if visible {

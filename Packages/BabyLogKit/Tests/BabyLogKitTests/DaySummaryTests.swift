@@ -51,6 +51,22 @@ struct DaySummaryTests {
         #expect(s.diapers[.dry] == 1)
     }
 
+    @Test func automaticChangeDoesNotDoubleCountOneWetDiaper() {
+        let (_, ctx) = TestSupport.makeContext()
+        let baby = Baby.create(name: "Ada", birthDate: day1.start, in: ctx)
+        let wet = LogEvent.create(kind: .diaper, for: baby, start: day2.start, in: ctx)
+        wet.diaperKind = .wet
+        WetDiaperLink.sync(event: wet, isNew: true, in: ctx, now: day2.start)
+        let independentChange = LogEvent.create(kind: .diaper, for: baby, start: day2.start, in: ctx)
+        independentChange.diaperKind = .dry
+        let records = baby.events?.allObjects.compactMap { $0 as? LogEvent } ?? []
+        #expect(records.count == 3)
+        let summary = DaySummary(events: records, interval: day2)
+        #expect(summary.diaperCount == 2)
+        #expect(summary.wetCount == 1)
+        #expect(summary.diapers[.dry] == 1)
+    }
+
     @Test func feedsAndOthers() {
         let (_, ctx) = TestSupport.makeContext()
         let baby = Baby.create(name: "Ada", birthDate: day1.start, in: ctx)

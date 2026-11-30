@@ -49,4 +49,54 @@ public enum WetDiaperLink {
         guard event.kind == .diaper, event.diaperKind == .wet, let id = event.uuid, let linked = linked(to: id, in: context) else { return }
         context.delete(linked)
     }
+
+    /// Reuses the legacy link key so previously recorded wet/change pairs still work.
+    static func ensureChange(for event: LogEvent, in context: NSManagedObjectContext) throws {
+        guard let id = event.uuid, let baby = event.baby, let start = event.startDate else {
+            throw IsolatedWriteError.recordUnavailable
+        }
+        guard try changes(for: id, baby: baby, in: context).isEmpty else { return }
+        let change = LogEvent.create(kind: .diaper, for: baby, start: start, in: context)
+        change.diaperKind = .dry
+        change.externalID = key(for: id)
+    }
+
+    /// Edits keep an existing generated change in sync but never create a new one.
+    /// Explicitly editing a generated change makes it independent of the source.
+    public static func updateExistingChange(for event: LogEvent, in context: NSManagedObjectContext) throws {
+        guard event.kind == .diaper, let id = event.uuid, let baby = event.baby else { return }
+        if isAutomatic(event) { event.externalID = nil }
+        for change in try changes(for: id, baby: baby, in: context) {
+            if event.diaperKind == .dry {
+                context.delete(change)
+            } else {
+                change.startDate = event.startDate
+                change.modifiedAt = event.modifiedAt
+            }
+        }
+    }
+
+    private static func changes(for id: UUID, baby: Baby, in context: NSManagedObjectContext) throws -> [LogEvent] {
+        let request = LogEvent.fetchRequest()
+        request.predicate = NSPredicate(
+            format: "baby == %@ AND kindRaw == %@ AND diaperKindRaw == %@ AND externalID == %@",
+            baby, EventKind.diaper.rawValue, DiaperKind.dry.rawValue, key(for: id)
+        )
+        return try context.fetch(request)
+    }
+
+    /// Shared deletion path for all record surfaces. A primary entry and its generated
+    /// change are committed together; manually logged dry diapers are not touched.
+    public static func deleteRecords(_ ids: [NSManagedObjectID], in context: NSManagedObjectContext) throws {
+        guard !ids.isEmpty else { return }
+        try context.performIsolatedWrite { writer in
+            let events = try ids.map { try writer.savedRecord($0, as: LogEvent.self) }
+            for event in events where !event.isDeleted {
+                if event.kind == .diaper, let id = event.uuid, let baby = event.baby {
+                    for linked in try changes(for: id, baby: baby, in: writer) { writer.delete(linked) }
+                }
+                writer.delete(event)
+            }
+        }
+    }
 }

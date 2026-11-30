@@ -46,8 +46,13 @@ struct EventEditorView: View {
 
     @State private var draft: EventDraft
     @State private var confirmDelete = false
+    @State private var showRecordReminder = false
     @State private var attemptedSave = false
+    @State private var storageFailed = false
     @State private var seededFormula = false
+    @State private var formulaHistoryDefault: Double?
+    @State private var editedBottleAmount = false
+    @State private var diaperCompanions = DiaperCompanions()
     /// Characters in the minute boxes. Save reads these even when the second binding is still 0.
     @State private var leftMinuteText = ""
     @State private var rightMinuteText = ""
@@ -128,14 +133,20 @@ struct EventEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(UICopy.t(.cancel, language)) {
-                        onFinish?(false)
                         closeSheet("cancel")
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showRecordReminder = true } label: {
+                        Image(systemName: "bell")
+                    }
+                    .accessibilityLabel(language == .zh ? "添加提醒" : "Add reminder")
+                    .accessibilityIdentifier("record-reminder-button")
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button(UICopy.t(.done, language)) {
-                        SaveTrace.shared.record("keyboard-done form=\(SaveTrace.babyID(formID)) left=\(Int(draft.leftSeconds)) amt=\(Int(draft.amountML))")
+                        SaveTrace.shared.record("keyboard-done form=\(SaveTrace.babyID(formID))")
                         if draft.kind == .breastfeed {
                             ManualNursingSave.commit(fields: minuteFieldsAtSave(), into: &draft)
                         }
@@ -146,6 +157,15 @@ struct EventEditorView: View {
             .confirmationDialog(UICopy.t(.deleteConfirm, language), isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(UICopy.t(.delete, language), role: .destructive) { deleteEntry() }
                 Button(UICopy.t(.cancel, language), role: .cancel) {}
+            }
+            .sheet(isPresented: $showRecordReminder) {
+                RecordReminderSheet(
+                    recordName: target.homeCard.map { Copy.card($0, language) } ?? UICopy.kind(draft.kind, language),
+                    language: language,
+                    babyID: baby.uuid,
+                    card: target.homeCard
+                )
+                .adoptedAppearance()
             }
             Button { save() } label: {
                 Text(UICopy.t(.save, language))
@@ -221,17 +241,25 @@ struct EventEditorView: View {
 
     private var bottleFields: some View {
         Section {
-            if draft.bottleContent == .formula || target.homeCard == .formula {
-                FormulaAmountShortcuts(
-                    milliliters: $draft.amountML,
-                    language: language,
-                    last: lastFormulaAmount,
-                    pinned: pinnedFormulaAmount,
-                    onPin: { pinFormulaAmount($0) },
-                    onClearPin: { pinFormulaAmount(nil) }
-                )
-            } else {
-                InlineAmountEditor(milliliters: $draft.amountML, unit: volumeUnit, language: language)
+            InlineAmountEditor(milliliters: $draft.amountML, unit: volumeUnit) {
+                editedBottleAmount = true
+            }
+            if draft.bottleContent == .formula {
+                Text(language == .zh ? "成品奶量" : "Prepared formula drunk")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("formula-amount-label")
+                Text(language == .zh ? "记实际喝下的量，不是冲调前的水量。按奶粉包装说明冲调。" : "Log the amount actually drunk, not mixing water. Follow the formula label for preparation.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.secondary)
+                if isManualNew {
+                    if formulaHistoryDefault != nil {
+                        Text(language == .zh ? "默认值来自近期记录，平均后向上取整到 10 mL。请按本次实际喝量修改。" : "The default uses recent logs, rounded up to 10 mL. Adjust it to what was actually drunk.")
+                            .font(.footnote)
+                            .foregroundStyle(theme.secondary)
+                    } else {
+                        FormulaFallbackHint(baby: baby, language: language)
+                    }
+                }
             }
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
             if target.homeCard != .formula {
@@ -241,6 +269,15 @@ struct EventEditorView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .onChange(of: draft.bottleContent) { previous, next in
+                    guard isManualNew, !editedBottleAmount else { return }
+                    if previous == .formula {
+                        draft.amountML = 0
+                    }
+                    if next == .formula, draft.amountML == 0, let formulaHistoryDefault {
+                        draft.amountML = formulaHistoryDefault
+                    }
+                }
             }
             saveError
         }
@@ -290,6 +327,12 @@ struct EventEditorView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            if draft.diaperKind == .dirty || draft.diaperKind == .mixed {
+                StoolDetailsFields(detail: $draft.stoolDetail, language: language)
+            }
+            if isManualNew {
+                DiaperCompanionFields(kind: draft.diaperKind, choices: $diaperCompanions, language: language)
+            }
             saveError
         }
     }
@@ -316,7 +359,7 @@ struct EventEditorView: View {
                 NumberField(UICopy.t(.weight, language), value: poundsBinding, unit: "lb", digits: 0)
                 NumberField(UICopy.t(.ounces, language), value: ouncesBinding, unit: "oz", digits: 1)
             }
-            NumberField(UICopy.t(.length, language), value: lengthBinding(\.lengthCm), unit: unitSystem.lengthSymbol)
+            NumberField(UICopy.t(.length, language), value: lengthBinding(\.lengthCm), unit: unitSystem.lengthSymbol, identifier: "growth-length")
             NumberField(UICopy.t(.head, language), value: lengthBinding(\.headCm), unit: unitSystem.lengthSymbol)
                 .frame(minHeight: 56)
             saveError
@@ -337,50 +380,43 @@ struct EventEditorView: View {
 
     @ViewBuilder
     private var saveError: some View {
-        if attemptedSave, let message = draft.validationMessage {
+        if storageFailed {
+            Text(language == .zh ? "记录没有写入。请重试，你填写的内容还在。" : "The record was not saved. Try again; your draft is still here.")
+                .font(.footnote)
+                .foregroundStyle(theme.destructive)
+                .accessibilityIdentifier("record-storage-error")
+        } else if attemptedSave, let message = draft.validationMessage {
             Text(UICopy.validation(message, language))
                 .font(.footnote)
                 .foregroundStyle(theme.destructive)
         }
     }
 
-    private var formulaPinKey: String { "lbl-formula-pin-\(baby.uuid?.uuidString ?? "")" }
-
-    private var lastFormulaAmount: Double? {
-        let request = LogEvent.requestAll(baby: baby, kinds: [.bottle], ascending: false)
-        let events = (try? context.fetch(request)) ?? []
-        return FormulaAmountSeed.milliliters(newestFirst: events)
-    }
-
-    private var pinnedFormulaAmount: Double? {
-        let stored = UserDefaults.standard.object(forKey: formulaPinKey) as? Double
-        guard let stored, stored > 0 else { return nil }
-        return stored
-    }
-
-    private func pinFormulaAmount(_ amount: Double?) {
-        if let amount, amount > 0 {
-            UserDefaults.standard.set(amount, forKey: formulaPinKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: formulaPinKey)
+    private var isManualNew: Bool {
+        switch target {
+        case .new, .card: return true
+        case .edit, .seeded: return false
         }
     }
 
     private func seedNewRecordIfNeeded() {
         guard !seededFormula else { return }
         seededFormula = true
+        guard isManualNew else { return }
         let events = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? []
         switch target {
         case .edit, .seeded:
             return
         case .new(let kind):
-            draft = RecordDefaults.newDraft(kind: kind, events: events, now: .now, formulaPin: pinnedFormulaAmount)
+            draft = RecordDefaults.newDraft(kind: kind, events: events, now: .now, formulaBaby: baby)
+            if kind == .bottle { formulaHistoryDefault = draft.amountML > 0 ? draft.amountML : nil }
         case .card(let card):
             switch card {
             case .breast:
                 draft = RecordDefaults.newDraft(kind: .breastfeed, events: events, now: .now)
             case .formula:
-                draft = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: events, now: .now, formulaPin: pinnedFormulaAmount)
+                draft = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: events, now: .now, formulaBaby: baby)
+                formulaHistoryDefault = draft.amountML > 0 ? draft.amountML : nil
             case .wet:
                 draft = RecordDefaults.newDraft(kind: .diaper, diaper: .wet, events: events, now: .now)
             case .dirty:
@@ -469,94 +505,66 @@ struct EventEditorView: View {
 
     private func save() {
         SaveTrace.shared.reset()
-        SaveTrace.shared.record("action form=\(SaveTrace.babyID(formID)) baby=\(SaveTrace.babyID(baby.uuid)) ctx=\(SaveTrace.contextID(context)) kind=\(draft.kind.rawValue) left=\(Int(draft.leftSeconds)) amt=\(Int(draft.amountML)) mirror=\(leftMinuteText)")
-        if draft.kind == .bottle {
+        storageFailed = false
+        SaveTrace.shared.record("action form=\(SaveTrace.babyID(formID)) kind=\(draft.kind.rawValue)")
+        if draft.kind == .bottle, draft.amountML == 0 {
             let live = LiveFieldText.text(identifier: "bottle-amount") ?? ""
-            if let milliliters = ManualNursingSave.minutes(fromDisplayed: live), milliliters > 0 {
-                draft.amountML = milliliters
+            if let amount = NumberField.parse(live), amount.isFinite, amount > 0 {
+                draft.amountML = volumeUnit.milliliters(from: amount)
             }
         }
         if draft.kind == .breastfeed {
-            saveNursing()
-            return
+            let fields = minuteFieldsAtSave()
+            if case .edit = target {
+                ManualNursingSave.commit(fields: fields, into: &draft)
+            } else {
+                switch ManualNursingSave.save(draft: &draft, fields: fields, baby: baby, in: context) {
+                case .saved: closeSheet("save")
+                case .rejected: attemptedSave = true
+                case .failed: storageFailed = true
+                }
+                return
+            }
         }
         if draft.validationMessage != nil {
             attemptedSave = true
             return
         }
-        switch target {
-        case .new, .card, .seeded:
-            let event = LogEvent.create(kind: draft.kind, for: baby, start: draft.startDate, in: context)
-            draft.apply(to: event)
-            WetDiaperLink.sync(event: event, isNew: true, in: context)
-            SaveTrace.shared.record("insert baby=\(SaveTrace.babyID(event.baby?.uuid)) left=\(Int(event.leftSeconds)) amt=\(Int(event.amountML))")
-        case .edit(let event):
-            draft.apply(to: event)
-            WetDiaperLink.sync(event: event, isNew: false, in: context)
-            SaveTrace.shared.record("edit baby=\(SaveTrace.babyID(event.baby?.uuid)) left=\(Int(event.leftSeconds)) amt=\(Int(event.amountML))")
-        }
-        let saved = context.saveIfNeeded()
-        context.processPendingChanges()
-        SaveTrace.shared.record(refetchNote(saved: saved))
-        if draft.kind == .bottle {
-            let stored = (try? context.fetch(LogEvent.requestAll(baby: baby, kinds: [.bottle]))) ?? []
-            guard stored.contains(where: { $0.amountML > 0 }) else {
-                attemptedSave = true
-                SaveTrace.shared.record("reject-no-amount")
-                return
+        let ownerID = baby.objectID
+        let existingID: NSManagedObjectID?
+        if case .edit(let event) = target { existingID = event.objectID } else { existingID = nil }
+        let record = draft
+        let allowsCompanions = isManualNew
+        let companions = diaperCompanions
+        do {
+            try context.performIsolatedWrite { writer in
+                let event: LogEvent
+                if let existingID {
+                    event = try writer.savedRecord(existingID, as: LogEvent.self)
+                    guard event.baby?.objectID == ownerID else { throw IsolatedWriteError.recordUnavailable }
+                } else {
+                    let owner = try writer.savedRecord(ownerID, as: Baby.self)
+                    event = LogEvent.create(kind: record.kind, for: owner, start: record.startDate, in: writer)
+                }
+                record.apply(to: event)
+                if existingID != nil {
+                    try WetDiaperLink.updateExistingChange(for: event, in: writer)
+                } else if allowsCompanions {
+                    try companions.create(for: event, in: writer)
+                }
             }
+            closeSheet("save")
+        } catch {
+            storageFailed = true
         }
-        closeSheet("save")
-    }
-
-    private func refetchNote(saved: Bool) -> String {
-        let rows = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? []
-        let care = CareRollup.make(events: rows, now: .now)
-        let breast = care.lastBreastSeconds.map { String(Int($0)) } ?? "nil"
-        let formula = care.lastFormulaML.map { String(Int($0)) } ?? "nil"
-        return "store=\(saved) rows=\(rows.count) rollupBreast=\(breast) rollupFormula=\(formula)"
     }
 
     private func closeSheet(_ reason: String) {
         SaveTrace.shared.markClosed(reason)
         SaveTrace.shared.record("close=\(reason) form=\(SaveTrace.babyID(formID))")
-        Haptics.success()
+        if reason != "cancel" { Haptics.success() }
         onFinish?(reason == "save")
         dismiss()
-    }
-
-    /// Reads the minute boxes, then either stores that duration on this baby or leaves the form open.
-    private func saveNursing() {
-        let fields = minuteFieldsAtSave()
-        if case .edit(let event) = target {
-            ManualNursingSave.commit(fields: fields, into: &draft)
-            if draft.validationMessage != nil {
-                attemptedSave = true
-                return
-            }
-            draft.apply(to: event)
-            WetDiaperLink.sync(event: event, isNew: false, in: context)
-            context.saveIfNeeded()
-            closeSheet("save")
-            return
-        }
-        switch ManualNursingSave.save(draft: &draft, fields: fields, baby: baby, in: context) {
-        case .saved:
-            context.processPendingChanges()
-            SaveTrace.shared.record(refetchNote(saved: true))
-            let stored = (try? context.fetch(LogEvent.requestAll(baby: baby, kinds: [.breastfeed]))) ?? []
-            let wroteDuration = stored.contains { $0.leftSeconds + $0.rightSeconds > 0 }
-            SaveTrace.shared.record("breastRows=\(stored.count) maxSide=\(Int(stored.map { $0.leftSeconds + $0.rightSeconds }.max() ?? 0))")
-            if wroteDuration {
-                closeSheet("save")
-            } else {
-                attemptedSave = true
-                SaveTrace.shared.record("reject-no-duration")
-            }
-        case .rejected(let message):
-            attemptedSave = true
-            SaveTrace.shared.record("reject \(message)")
-        }
     }
 
     /// Prefer the text actually drawn in the box. The SwiftUI binding can still be 0 while that text says 1.
@@ -574,12 +582,13 @@ struct EventEditorView: View {
     }
 
     private func deleteEntry() {
-        if case .edit(let event) = target {
-            WetDiaperLink.deleteLinked(to: event, in: context)
-            context.delete(event)
-            context.saveIfNeeded()
+        guard case .edit(let event) = target else { return }
+        do {
+            try WetDiaperLink.deleteRecords([event.objectID], in: context)
+            closeSheet("delete")
+        } catch {
+            storageFailed = true
         }
-        closeSheet("delete")
     }
 }
 
@@ -661,92 +670,11 @@ private struct TimeValueRow: View {
     }
 }
 
-/// Prepared totals from the tin. Water amounts are not offered. Off-table history stays editable.
-private struct FormulaAmountShortcuts: View {
-    @Binding var milliliters: Double
-    let language: ResolvedLanguage
-    let last: Double?
-    let pinned: Double?
-    let onPin: (Double) -> Void
-    let onClearPin: () -> Void
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            numberField
-            Text(language == .zh ? "成品奶量" : "Prepared amount")
-                .font(.subheadline.weight(.semibold))
-                .accessibilityIdentifier("formula-amount-label")
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8)], spacing: 8) {
-                ForEach(Array(FormulaPreparedTable.milliliters.enumerated()), id: \.offset) { index, amount in
-                    Button(label(amount, scoops: FormulaPreparedTable.scoops[index])) {
-                        apply(amount)
-                    }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityIdentifier("amount-prepared-\(Int(amount))")
-                }
-            }
-            if let last, last > 0, !FormulaPreparedTable.matches(last), pinned == nil {
-                HStack {
-                    Button(language == .zh ? "填入上次" : "Use last") { apply(last) }
-                        .frame(minHeight: 44)
-                    Button(language == .zh ? "以后沿用" : "Keep using it") { onPin(last) }
-                        .frame(minHeight: 44)
-                }
-            } else if pinned != nil {
-                Button(language == .zh ? "不再沿用" : "Stop using it") { onClearPin() }
-                    .frame(minHeight: 44)
-            }
-        }
-        .onAppear { text = milliliters > 0 ? NumberField.format(milliliters, digits: 1) : "" }
-    }
-
-    private var numberField: some View {
-        HStack(spacing: 4) {
-            TextField("0", text: amountText)
-                .keyboardType(.decimalPad)
-                .font(.system(size: 40, weight: .semibold))
-                .multilineTextAlignment(.trailing)
-                .focused($focused)
-                .frame(minWidth: 56, minHeight: 56)
-                .accessibilityIdentifier("bottle-amount")
-            Text("ml")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    /// Writes the draft as the characters change, including a UI test `typeText`, not only while FocusState says the field is focused.
-    private var amountText: Binding<String> {
-        Binding(
-            get: { text },
-            set: { newText in
-                text = newText
-                if let parsed = NumberField.parse(newText) {
-                    milliliters = parsed
-                }
-            }
-        )
-    }
-
-    private func label(_ amount: Double, scoops: Int) -> String {
-        language == .zh ? "\(Int(amount)) ml · \(scoops)勺" : "\(Int(amount)) ml · \(scoops)"
-    }
-
-    private func apply(_ amount: Double) {
-        milliliters = amount
-        text = NumberField.format(amount, digits: 1)
-        focused = false
-    }
-}
-
-/// Amount field for bottle contents other than formula. No invented nearby sizes.
+/// Logs the measured amount in the selected display unit; the draft always stores milliliters.
 private struct InlineAmountEditor: View {
     @Binding var milliliters: Double
     let unit: VolumeUnit
-    let language: ResolvedLanguage
+    let onInput: () -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -754,7 +682,7 @@ private struct InlineAmountEditor: View {
         let shown = unit.value(fromMilliliters: milliliters)
         VStack(spacing: 8) {
             HStack(spacing: 4) {
-                TextField("0", text: $text)
+                TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
                     .font(.system(size: 40, weight: .semibold))
                     .multilineTextAlignment(.trailing)
@@ -771,9 +699,25 @@ private struct InlineAmountEditor: View {
         .onAppear {
             text = milliliters > 0 ? NumberField.format(shown, digits: 1) : ""
         }
-        .onChange(of: text) { _, newText in
-            guard focused, let parsed = NumberField.parse(newText) else { return }
-            milliliters = unit.milliliters(from: parsed)
+        .onChange(of: milliliters) { _, newAmount in
+            if !focused {
+                text = newAmount > 0 ? NumberField.format(unit.value(fromMilliliters: newAmount), digits: 1) : ""
+            }
         }
+    }
+
+    private var amountText: Binding<String> {
+        Binding(
+            get: { text },
+            set: { newText in
+                text = newText
+                guard let parsed = NumberField.parse(newText) else { return }
+                let converted = unit.milliliters(from: parsed)
+                if converted.isFinite {
+                    onInput()
+                    milliliters = converted
+                }
+            }
+        )
     }
 }

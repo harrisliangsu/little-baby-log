@@ -123,6 +123,24 @@ struct CareRulePlannerTests {
         #expect(request?.trigger == .daily(hour: 9, minute: 0))
     }
 
+    @Test func fixedTimeAfterDoneStillRepeats() {
+        var rule = CareRuleTemplate.daily(minutesOfDay: 9 * 60, text: "吃药")
+        rule.acknowledgedAt = t(10, 9, 1)
+        let person = baby(settings: BabyReminderSettings(rules: [rule]))
+        #expect(CareRulePlanner.outlook(rule: rule, baby: person, now: t(10, 9, 2), calendar: utc) == .fires(t(11, 9), repeatsDaily: true))
+        #expect(CareRulePlanner.requests(for: person, now: t(10, 9, 2), calendar: utc).first?.trigger == .daily(hour: 9, minute: 0))
+    }
+
+    @Test func fixedTimeHeldUntilMorningSurvivesMidnightAndKeepsRepeating() {
+        var rule = CareRuleTemplate.daily(minutesOfDay: 22 * 60, text: "记录")
+        rule.quietHours = QuietHours(startMinutes: 21 * 60, endMinutes: 7 * 60)
+        let person = baby(settings: BabyReminderSettings(rules: [rule]))
+        #expect(CareRulePlanner.outlook(rule: rule, baby: person, now: t(10, 23), calendar: utc) == .fires(t(11, 7), repeatsDaily: true))
+        #expect(CareRulePlanner.outlook(rule: rule, baby: person, now: t(11, 0, 30), calendar: utc) == .fires(t(11, 7), repeatsDaily: true))
+        #expect(CareRulePlanner.outlook(rule: rule, baby: person, now: t(11, 7, 1), calendar: utc) == .fires(t(12, 7), repeatsDaily: true))
+        #expect(CareRulePlanner.requests(for: person, now: t(11, 0, 30), calendar: utc).first?.trigger == .daily(hour: 7, minute: 0))
+    }
+
     @Test func intervalIsElapsedTimeAcrossDaylightSaving() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!

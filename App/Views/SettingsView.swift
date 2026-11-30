@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import OSLog
 import CloudKit
 import CoreData
 import UniformTypeIdentifiers
@@ -53,7 +55,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID: String = ""
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
     @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
-    @ObservedObject private var chrome = ChromeBox.shared
     @AppStorage(Prefs.nightStartMinutes) private var nightStartMinutes = NightSchedule.defaultStartMinutes
     @AppStorage(Prefs.nightEndMinutes) private var nightEndMinutes = NightSchedule.defaultEndMinutes
     @AppStorage(Prefs.dimScreenAtNight) private var dimScreenAtNight = false
@@ -111,9 +112,7 @@ struct SettingsView: View {
                     .navigationTitle(language == .zh ? "记录" : "Records")
                 }
                 settingsLink(language == .zh ? "外观" : "Appearance", "circle.lefthalf.filled", "settings-module-appearance") {
-                    Form { appearanceSection }
-                        .themedList()
-                        .navigationTitle(language == .zh ? "外观" : "Appearance")
+                    AppearanceSettingsView()
                 }
                 settingsLink(language == .zh ? "AI 与语音" : "Assistant", "sparkles", "settings-assistant") {
                     AISettingsView()
@@ -346,58 +345,6 @@ struct SettingsView: View {
         .themedSection()
     }
 
-    private var appearanceSection: some View {
-        Group {
-            Section {
-                ForEach(AppearanceMode.allCases) { mode in
-                Button {
-                    chrome.setMode(mode)
-                } label: {
-                    HStack {
-                        Text(appearanceTitle(mode))
-                            .foregroundStyle(theme.primaryText)
-                        Spacer()
-                        if chrome.mode == mode {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(theme.accent)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("appearance-\(mode.rawValue)")
-                .accessibilityValue(chrome.mode == mode ? "selected" : "unselected")
-                }
-            } header: {
-                Text(UICopy.t(.appearance, language))
-            }
-            .themedSection()
-
-            Section {
-                ForEach(InterfaceStyle.allCases) { style in
-                Button {
-                    chrome.setStyle(style)
-                } label: {
-                    HStack {
-                        Text(style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"))
-                            .foregroundStyle(theme.primaryText)
-                        Spacer()
-                        if chrome.style == style {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(theme.accent)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("style-\(style.rawValue)")
-                .accessibilityValue(chrome.style == style ? "selected" : "unselected")
-                }
-            } header: {
-                Text(language == .zh ? "风格" : "Style")
-            }
-            .themedSection()
-        }
-    }
-
     private var nursingTimerSection: some View {
         Section {
             Toggle(language == .zh ? "计时中保持屏幕常亮" : "Keep screen on during nursing timer", isOn: $keepScreenOnWhileNursing)
@@ -501,14 +448,6 @@ struct SettingsView: View {
     }
 
     // MARK: Export
-
-    private func appearanceTitle(_ mode: AppearanceMode) -> String {
-        switch mode {
-        case .system: return language == .zh ? "跟随系统" : "System"
-        case .light: return language == .zh ? "浅色" : "Light"
-        case .dark: return language == .zh ? "深色" : "Dark"
-        }
-    }
 
     private func acceptImport(data: Data, filename: String) {
         if importDoorIsAssisted {
@@ -854,6 +793,190 @@ private struct BabyRelationLink: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: CaregiverRelationStore.didChange)) { _ in
             revision += 1
+        }
+    }
+}
+
+/// Observe the selection in the mounted destination, not in the parent NavigationLink.
+private struct AppearanceSettingsView: View {
+    @ObservedObject private var chrome = ChromeBox.shared
+    @Environment(\.appTheme) private var theme
+    @Environment(\.uiLanguage) private var language
+
+    @ScaledMetric(relativeTo: .body) private var appearanceButtonHeight = 48.0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                appearanceGroup(UICopy.t(.appearance, language)) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        if mode != AppearanceMode.allCases.first { Divider() }
+                        AppearanceModeButton(
+                            title: appearanceTitle(mode),
+                            identifier: "appearance-\(mode.rawValue)",
+                            selected: chrome.mode == mode,
+                            foreground: UIColor(theme.primaryText),
+                            accent: UIColor(theme.accent),
+                            action: { chrome.setMode(mode) }
+                        )
+                        .frame(maxWidth: .infinity, minHeight: appearanceButtonHeight)
+                    }
+                }
+
+                appearanceGroup(language == .zh ? "风格" : "Style") {
+                    ForEach(InterfaceStyle.allCases) { style in
+                        if style != InterfaceStyle.allCases.first { Divider() }
+                        appearanceRow(
+                            style == .classic ? (language == .zh ? "经典" : "Classic") : (language == .zh ? "液态玻璃" : "Liquid Glass"),
+                            identifier: "style-\(style.rawValue)", selected: chrome.style == style
+                        ) {
+                            chrome.setStyle(style)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(theme.background)
+        .navigationTitle(language == .zh ? "外观" : "Appearance")
+        .navigationBarTitleDisplayMode(.inline)
+        .systemBarChrome()
+    }
+
+    private func appearanceGroup<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(theme.primaryText)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0, content: rows)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    /// Keep each full-width tap target independent of any Form cell recycling
+    /// while a style or the window's interface appearance is changing.
+    private func appearanceRow(_ title: String, identifier: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .foregroundStyle(theme.primaryText)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityValue(selected ? "selected" : "unselected")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func appearanceTitle(_ mode: AppearanceMode) -> String {
+        switch mode {
+        case .system: return language == .zh ? "跟随系统" : "System"
+        case .light: return language == .zh ? "浅色" : "Light"
+        case .dark: return language == .zh ? "深色" : "Dark"
+        }
+    }
+}
+
+/// UIKit owns the entire row's hit area, including the space between title and checkmark.
+private struct AppearanceModeButton: UIViewRepresentable {
+    let title: String
+    let identifier: String
+    let selected: Bool
+    let foreground: UIColor
+    let accent: UIColor
+    let action: () -> Void
+
+    func makeUIView(context: Context) -> RowButton {
+        RowButton()
+    }
+
+    func updateUIView(_ button: RowButton, context: Context) {
+        button.rowTitle.text = title
+        button.rowTitle.textColor = foreground
+        button.checkmark.tintColor = accent
+        button.checkmark.alpha = selected ? 1 : 0
+        button.action = action
+        button.accessibilityLabel = title
+        button.accessibilityIdentifier = identifier
+        button.accessibilityValue = selected ? "selected" : "unselected"
+        button.accessibilityTraits = selected ? [.button, .selected] : .button
+    }
+
+    final class RowButton: UIButton {
+        let rowTitle = UILabel()
+        let checkmark = UIImageView(image: UIImage(systemName: "checkmark"))
+        var action: (() -> Void)?
+
+        init() {
+            super.init(frame: .zero)
+            addTarget(self, action: #selector(choose), for: .touchUpInside)
+            isAccessibilityElement = true
+            rowTitle.font = .preferredFont(forTextStyle: .body)
+            rowTitle.adjustsFontForContentSizeCategory = true
+            rowTitle.isAccessibilityElement = false
+            checkmark.isAccessibilityElement = false
+            checkmark.contentMode = .scaleAspectFit
+            checkmark.setContentHuggingPriority(.required, for: .horizontal)
+            let row = UIStackView(arrangedSubviews: [rowTitle, checkmark])
+            row.spacing = 10
+            row.alignment = .center
+            row.isUserInteractionEnabled = false
+            row.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(row)
+            NSLayoutConstraint.activate([
+                row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+                row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+                row.centerYAnchor.constraint(equalTo: centerYAnchor),
+                checkmark.widthAnchor.constraint(equalToConstant: 18),
+                checkmark.heightAnchor.constraint(equalToConstant: 18),
+            ])
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        #if DEBUG && targetEnvironment(simulator)
+        private let appearanceLog = Logger(subsystem: "com.harrisliangsu.littlebabylog.appearance", category: "hit-testing")
+        private var lastTrace: String?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            DispatchQueue.main.async { [weak self] in self?.traceCenter() }
+        }
+
+        private func traceCenter() {
+            guard let window else { return }
+            let center = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: window)
+            let hit = window.hitTest(center, with: nil)
+            let target = hit.map { String(describing: type(of: $0)) } ?? "nil"
+            let inside = hit?.isDescendant(of: self) == true
+            let trace = "\(accessibilityIdentifier ?? "?") frame=\(bounds) center=\(center) hit=\(target) id=\(hit?.accessibilityIdentifier ?? "-") inside=\(inside)"
+            if trace != lastTrace {
+                lastTrace = trace
+                appearanceLog.notice("\(trace, privacy: .public)")
+            }
+        }
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            appearanceLog.notice("touch down \(self.accessibilityIdentifier ?? "?", privacy: .public)")
+            return super.beginTracking(touch, with: event)
+        }
+        #endif
+
+        @objc private func choose() {
+            #if DEBUG && targetEnvironment(simulator)
+            appearanceLog.notice("activate \(self.accessibilityIdentifier ?? "?", privacy: .public)")
+            #endif
+            action?()
         }
     }
 }

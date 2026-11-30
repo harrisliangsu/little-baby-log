@@ -9,15 +9,25 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: "Also upload to internal TestFlight (leave off for simulator-only validation)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   simulator:
-    name: iOS Simulator tests
+    name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
     runs-on: macos-26-intel
-    timeout-minutes: 90
+    timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [regression, screenshots]
     steps:
       - uses: actions/checkout@v4
 
@@ -62,6 +72,7 @@ jobs:
           echo "Using $NAME $UDID"
 
       - name: Release compile for iOS Simulator
+        if: matrix.suite == 'regression'
         run: |
           set -o pipefail
           xcodebuild build \
@@ -111,6 +122,11 @@ jobs:
               CODE_SIGNING_REQUIRED=NO \
               AD_HOC_CODE_SIGNING_ALLOWED=YES
           }
+          if [ "${{ matrix.suite }}" = screenshots ]; then
+            xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
+              -resultBundlePath "$RUNNER_TEMP/TestResults-screenshots.xcresult"
+            exit $?
+          fi
           fail=0
           if ! xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -resultBundlePath "$RUNNER_TEMP/TestResults-appearance.xcresult"; then
@@ -125,6 +141,7 @@ jobs:
           xcode_test \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testSavedSystemModeOpensDark \
+            -skip-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || fail=1
           exit "$fail"
 
@@ -158,26 +175,42 @@ jobs:
         run: |
           set +e
           mkdir -p artifacts/screenshots
-          xcrun xcresulttool export attachments \
-            --path "$RUNNER_TEMP/TestResults.xcresult" \
-            --output-path artifacts/screenshots
+          for result in "$RUNNER_TEMP"/TestResults*.xcresult; do
+            test -f "$result/Info.plist" || continue
+            name=$(basename "$result" .xcresult)
+            xcrun xcresulttool export attachments --path "$result" --output-path "artifacts/screenshots/$name"
+            cp -R "$result" artifacts/
+          done
+          UDID="${{ steps.sim.outputs.udid }}"
+          if [ -n "$UDID" ]; then
+            xcrun simctl spawn "$UDID" log show --last 2h --style compact \
+              --predicate 'subsystem == "com.harrisliangsu.littlebabylog.appearance"' \
+              > artifacts/appearance-hit-testing.log 2>&1 || true
+            tail -120 artifacts/appearance-hit-testing.log
+          fi
           find artifacts -type f | head -100
-          cp -R "$RUNNER_TEMP/TestResults.xcresult" artifacts/TestResults.xcresult 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-simulator-results
+          name: ios-simulator-results-${{ matrix.suite }}
           path: artifacts
           if-no-files-found: warn
           retention-days: 14
 
   # Uploads a build to App Store Connect only. It does not submit for App Store
   # review, Beta App Review, or an external TestFlight group.
+  # PR #19 has a one-time release on its exact authorized merge from the 1.1.8 main head.
+  # Ordinary main pushes do not release a build.
   testflight-internal:
     name: Internal TestFlight upload
     needs: simulator
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       github.event.before == 'acb1681f7b7a13bdc13b8d3b59f6b99ca82dfa83' &&
+       startsWith(github.event.head_commit.message, '宝宝小记 1.1.9 (11): internal TestFlight (#19)'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:

@@ -66,7 +66,7 @@ struct NursingSideIntent: LiveActivityIntent {
 
     func perform() async throws -> some IntentResult {
         #if LBL_APP
-        await AppIntentActions.nursing(babyID: babyID, side: side?.side)
+        try await AppIntentActions.nursing(babyID: babyID, side: side?.side)
         #endif
         return .result()
     }
@@ -81,22 +81,26 @@ struct FinishNursingIntent: LiveActivityIntent {
     @Parameter(title: "Baby ID")
     var babyID: String
 
+    @Parameter(title: "Timer ID")
+    var eventID: String?
+
     init() {}
 
-    init(babyID: UUID) {
+    init(babyID: UUID, eventID: UUID?) {
         self.babyID = babyID.uuidString
+        self.eventID = eventID?.uuidString
     }
 
     func perform() async throws -> some IntentResult {
         #if LBL_APP
-        await AppIntentActions.finishNursing(babyID: babyID)
+        try await AppIntentActions.finishNursing(babyID: babyID, eventID: eventID)
         #endif
         return .result()
     }
 }
 
-/// Starts a sleep timer, or wakes the baby up when one is running.
-struct ToggleSleepIntent: LiveActivityIntent {
+/// Performs the action the tile advertised, never the inverse based on a newer state.
+struct SetSleepIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Sleep or Wake Up"
     static var description = IntentDescription("Starts or ends the sleep timer.")
     static var isDiscoverable = false
@@ -104,15 +108,25 @@ struct ToggleSleepIntent: LiveActivityIntent {
     @Parameter(title: "Baby ID")
     var babyID: String
 
-    init() {}
+    @Parameter(title: "Start Sleep")
+    var startsSleep: Bool
 
-    init(babyID: UUID) {
+    @Parameter(title: "Timer ID")
+    var eventID: String?
+
+    init() {
+        startsSleep = false
+    }
+
+    init(babyID: UUID, startsSleep: Bool, eventID: UUID?) {
         self.babyID = babyID.uuidString
+        self.startsSleep = startsSleep
+        self.eventID = eventID?.uuidString
     }
 
     func perform() async throws -> some IntentResult {
         #if LBL_APP
-        await AppIntentActions.toggleSleep(babyID: babyID)
+        try await AppIntentActions.setSleep(babyID: babyID, startsSleep: startsSleep, eventID: eventID)
         #endif
         return .result()
     }
@@ -141,7 +155,7 @@ struct LogDiaperIntent: LiveActivityIntent {
 
     func perform() async throws -> some IntentResult {
         #if LBL_APP
-        await AppIntentActions.logDiaper(babyID: babyID, kind: kind.kind)
+        try await AppIntentActions.logDiaper(babyID: babyID, kind: kind.kind)
         #endif
         return .result()
     }

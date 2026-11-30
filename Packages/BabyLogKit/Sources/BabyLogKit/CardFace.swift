@@ -29,7 +29,9 @@ public enum CardFaces {
         case .wet:
             return stamp(care.lastWetAt, todayCount: care.today.wetCount, detailed: detailed, language: language, now: now)
         case .dirty:
-            return stamp(care.lastDirtyAt, todayCount: care.today.dirtyCount, detailed: detailed, language: language, now: now)
+            let base = stamp(care.lastDirtyAt, todayCount: care.today.dirtyCount, detailed: detailed, language: language, now: now)
+            let supporting = [care.lastStoolDetail?.localizedSummary(language), base.detail].compactMap { $0 }
+            return CardFace(primary: base.primary, detail: supporting.isEmpty ? nil : supporting.joined(separator: " · "))
         case .diaperChange:
             return stamp(care.lastDiaperChangeAt, todayCount: care.today.diaperChangeCount, detailed: detailed, language: language, now: now)
         case .sleep:
@@ -193,25 +195,6 @@ public enum AmountShortcuts {
             if seen.insert(key).inserted { result.append(value) }
         }
         return result
-    }
-}
-
-/// The tin's prepared totals. Water amounts are a different column and are not shortcuts.
-public enum FormulaPreparedTable {
-    public static let milliliters: [Double] = [65, 100, 130, 170, 200]
-    public static let scoops: [Int] = [2, 3, 4, 5, 6]
-
-    public static func matches(_ amount: Double) -> Bool {
-        guard amount.isFinite else { return false }
-        return milliliters.contains { abs($0 - amount) < 0.5 }
-    }
-
-    /// The field starts at the last formula amount only when that amount is one of these totals,
-    /// or the person has explicitly pinned another number. An off-table amount such as 11 is not a default.
-    public static func prefill(last: Double?, pinned: Double?) -> Double? {
-        if let pinned, pinned.isFinite, pinned > 0 { return pinned }
-        if let last, last.isFinite, last > 0, matches(last) { return last }
-        return nil
     }
 }
 

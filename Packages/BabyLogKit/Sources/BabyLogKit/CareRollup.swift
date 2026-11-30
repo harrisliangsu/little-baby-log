@@ -50,6 +50,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
     public var lastBreastSeconds: TimeInterval?
     public var lastWetAt: Date?
     public var lastDirtyAt: Date?
+    public var lastStoolDetail: StoolDetail?
     public var lastDiaperChangeAt: Date?
     /// End of the latest sleep, or its start while the baby is still asleep.
     public var lastSleepAt: Date?
@@ -72,6 +73,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
         lastBreastSeconds: TimeInterval? = nil,
         lastWetAt: Date? = nil,
         lastDirtyAt: Date? = nil,
+        lastStoolDetail: StoolDetail? = nil,
         lastDiaperChangeAt: Date? = nil,
         lastSleepAt: Date? = nil,
         sleepRunning: Bool = false,
@@ -86,6 +88,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
         self.lastBreastSeconds = lastBreastSeconds
         self.lastWetAt = lastWetAt
         self.lastDirtyAt = lastDirtyAt
+        self.lastStoolDetail = lastStoolDetail
         self.lastDiaperChangeAt = lastDiaperChangeAt
         self.lastSleepAt = lastSleepAt
         self.sleepRunning = sleepRunning
@@ -152,7 +155,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
                     } rolling: {
                         last24.dirtyCount += 1
                     }
-                    consider(start, current: &rollup.lastDirtyAt)
+                    rollup.considerStool(event, start: start)
                 case .mixed:
                     addCount(start, inToday: todayInterval, inRolling: rollingInterval) {
                         today.wetCount += 1
@@ -162,7 +165,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
                         last24.dirtyCount += 1
                     }
                     consider(start, current: &rollup.lastWetAt)
-                    consider(start, current: &rollup.lastDirtyAt)
+                    rollup.considerStool(event, start: start)
                 case .dry:
                     addCount(start, inToday: todayInterval, inRolling: rollingInterval) {
                         today.diaperChangeCount += 1
@@ -192,6 +195,13 @@ public struct CareRollup: Codable, Equatable, Sendable {
     private static func consider(_ candidate: Date, current: inout Date?) {
         if let current, candidate <= current { return }
         current = candidate
+    }
+
+    private mutating func considerStool(_ event: LogEvent, start: Date) {
+        if let lastDirtyAt, start <= lastDirtyAt { return }
+        lastDirtyAt = start
+        let details = event.stoolDetail
+        lastStoolDetail = details.isEmpty ? nil : details
     }
 
     private static func addCount(

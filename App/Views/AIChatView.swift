@@ -23,6 +23,11 @@ struct AIChatView: View {
     @State private var composer = ""
     @State private var anchor = Date()
     @State private var editing: EditingDraft?
+    @State private var presentedForm: ScopedDraftQueue<EventDraft>.Item?
+    @State private var completedFormID: UUID?
+    @State private var consent: ChatSendConsent?
+    @State private var showVoiceNotice = false
+    @AppStorage(AIPreferences.voiceNoticeKey) private var voiceNoticeAck = false
 
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
@@ -78,19 +83,52 @@ struct AIChatView: View {
             .onAppear {
                 seed()
                 flushPending()
+                showPendingForm()
+            }
+            .onChange(of: desk.pendingForms.first(for: babyID)?.id) { _, _ in
+                showPendingForm()
             }
             .onChange(of: desk.pendingSend) { _, _ in flushPending() }
             .sheet(item: $editing) { item in
                 EventEditorView(baby: item.baby, target: .seeded(item.draft))
                     .adoptedAppearance()
             }
-            .sheet(item: $desk.pendingForm) { form in
-                EventEditorView(baby: baby, target: .seeded(form.draft), onFinish: { saved in
-                    desk.finishForm(saved: saved)
-                })
+            .sheet(item: $consent) { item in
+                AIConsentSheet(preview: item.preview) {
+                    startSend(item.preview, message: item.id, configuration: item.configuration)
+                }
                 .adoptedAppearance()
             }
+            .alert(language == .zh ? "语音转写" : "Speech recognition", isPresented: $showVoiceNotice) {
+                Button(language == .zh ? "知道了" : "OK") { voiceNoticeAck = true }
+                Button(language == .zh ? "取消" : "Cancel", role: .cancel) {}
+            } message: {
+                Text(language == .zh
+                     ? "语音可能会交给 Apple 转写。录音不保留。"
+                     : "Speech may go to Apple for transcription. Audio is not kept.")
+            }
+            .sheet(item: $presentedForm, onDismiss: {
+                if let id = completedFormID,
+                   let item = desk.pendingForms.first(for: babyID), item.id == id {
+                    desk.finishForm(item, saved: false)
+                }
+                completedFormID = nil
+                showPendingForm()
+            }) { form in
+                if form.babyID == baby.uuid {
+                    EventEditorView(baby: baby, target: .seeded(form.draft), onFinish: { saved in
+                        desk.finishForm(form, saved: saved)
+                    })
+                    .onAppear { completedFormID = form.id }
+                    .adoptedAppearance()
+                }
+            }
         }
+    }
+
+    private func showPendingForm() {
+        guard presentedForm == nil, completedFormID == nil, let id = baby.uuid else { return }
+        presentedForm = desk.pendingForms.first(for: id)
     }
 
     @ViewBuilder
@@ -194,10 +232,8 @@ struct AIChatView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            if voice.machine.phase == .idle, AIRuntime.access() == .ready {
-                                voice.pressDown()
-                            }
-                            voice.move(value.translation.height)
+                            if voice.machine.phase == .idle { startVoice() }
+                            if voiceNoticeAck { voice.move(value.translation.height) }
                         }
                         .onEnded { _ in
                             if voice.machine.phase == .holding || voice.machine.phase == .recording {
@@ -206,6 +242,17 @@ struct AIChatView: View {
                         }
                 )
                 .accessibilityIdentifier("ai-chat-mic")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(voiceIsRecording
+                    ? (language == .zh ? "停止录音" : "Stop recording")
+                    : (language == .zh ? "开始录音" : "Start recording"))
+                .accessibilityAction {
+                    if voiceIsRecording { voice.release() }
+                    else { startVoice() }
+                }
+                .accessibilityAction(named: Text(language == .zh ? "取消录音" : "Cancel recording")) {
+                    if voice.isPresented { voice.discard() }
+                }
             Button(action: sendComposer) {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 28))
@@ -224,6 +271,19 @@ struct AIChatView: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-bar")
+    }
+
+    private var voiceIsRecording: Bool {
+        voice.machine.phase == .holding || voice.machine.phase == .recording
+    }
+
+    private func startVoice() {
+        guard AIRuntime.access() == .ready else { return }
+        guard voiceNoticeAck else {
+            showVoiceNotice = true
+            return
+        }
+        voice.pressDown(language: language)
     }
 
     private func sendComposer() {
@@ -309,14 +369,24 @@ struct AIChatView: View {
             ) else { return }
             preview = outbound.preview
         }
-        AITasks.shared.run { await submit(preview, message: message.id) }
+        if mapping != nil || summaryTotal != nil {
+            consent = ChatSendConsent(id: message.id, preview: preview, configuration: active)
+        } else {
+            startSend(preview, message: message.id, configuration: active)
+        }
     }
 
-    private func submit(_ preview: AISendPreview, message id: UUID) async {
+    private func startSend(_ preview: AISendPreview, message id: UUID, configuration: AIProviderConfiguration) {
+        let delivery = desk.thread(for: babyID).messages.first { $0.id == id }?.delivery
+        guard delivery == .draft || delivery == .failed else { return }
         desk.setDelivery(baby: babyID, id: id, delivery: .sending)
+        AITasks.shared.run { await submit(preview, message: id, configuration: configuration) }
+    }
+
+    private func submit(_ preview: AISendPreview, message id: UUID, configuration: AIProviderConfiguration) async {
         let ticket = AIFlight.shared.ticket()
         do {
-            let data = try await AIRuntime.send(preview: preview, ticket: ticket)
+            let data = try await AIRuntime.send(preview: preview, ticket: ticket, confirming: configuration)
             guard AIPreferences.isEnabled, AIFlight.shared.isCurrent(ticket) else {
                 desk.cancel(baby: babyID, id: id)
                 return
@@ -364,10 +434,12 @@ struct AIChatView: View {
                 let drafts = records.compactMap { $0.editableDraft(fallbackStart: anchor) }
                 if !drafts.isEmpty {
                     desk.appendReply(baby: babyID, text: language == .zh ? "请在表单里看过再保存。" : "Review the form, then save.")
-                    desk.offerForms(drafts)
+                    if let originalBaby = baby.uuid { desk.offerForms(drafts, baby: originalBaby, request: id) }
                 }
             }
-        } catch AIClientError.cancelled, is CancellationError {
+        } catch AIClientError.cancelled {
+            desk.cancel(baby: babyID, id: id)
+        } catch is CancellationError {
             desk.cancel(baby: babyID, id: id)
         } catch {
             desk.setDelivery(baby: babyID, id: id, delivery: .failed, failure: AIChatFailure.from(error))
@@ -402,4 +474,10 @@ private struct EditingDraft: Identifiable {
     var id: UUID
     var baby: Baby
     var draft: EventDraft
+}
+
+private struct ChatSendConsent: Identifiable {
+    let id: UUID
+    let preview: AISendPreview
+    let configuration: AIProviderConfiguration
 }
