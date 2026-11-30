@@ -156,8 +156,8 @@ public struct VaccineCatalog: Sendable {
         "dongguan-clinics", "东莞市卫生健康局：预防接种单位一览",
         "https://dghb.dg.gov.cn/zwfw/wsjsjg/content/post_4520109.html", "2026 年 11 月")
     private static let guangdongGuide = VaccineSource(
-        "guangdong-optional", "广东省非免疫规划疫苗接种方案（盐田区政府转载）",
-        "https://www.yantian.gov.cn/cn/service/yljk/jbyf/ymjzymygh/content/post_11087138.html", "2024 年版；现行产品和门诊供应以当地核实为准")
+        "guangdong-optional", "广东省疾控：非免疫规划疫苗接种方案（2026 年版）",
+        "https://cdcp.gd.gov.cn/zwgk/tzgg/content/post_4921212.html", "2026 年版；具体产品与门诊供应需核实")
 
     private static let polioNote = "符合说明书并经门诊核对的含 IPV 成分疫苗，可计入相应脊灰剂次。按免疫程序接种满 4 剂含 IPV 的疫苗后，不再接种 bOPV。"
     private static let dtapNote = "适龄儿童按产品说明书接种含百日咳成分的非免疫规划疫苗后，门诊可核对并计入相应百白破剂次。"
