@@ -9,6 +9,8 @@ struct VaccinePanelView: View {
     @Environment(\.uiLanguage) private var language
     @AppStorage("vaccine.panel.city") private var selectedCity = ""
     @AppStorage("vaccine.panel.outsideChina") private var outsideChina = false
+    @AppStorage("vaccine.panel.hasCityPreference") private var hasCityPreference = false
+    @AppStorage("vaccine.panel.didTryAuthorizedLookup") private var didTryAuthorizedLookup = false
     @StateObject private var locator = VaccineCityLocator()
     @State private var tab: Tab = .upcoming
     @State private var editingCity = false
@@ -74,6 +76,13 @@ struct VaccinePanelView: View {
         events.filter { $0.vaccineDoseID == nil }
     }
 
+    private var cityDisplay: String {
+        if selectedCity.isEmpty {
+            return hasCityPreference ? cityName(.national) : t("未设置", "Not set")
+        }
+        return coverage == .national ? selectedCity : cityName(coverage)
+    }
+
     private var catalog: VaccineCatalog { VaccineCatalog(city: coverage) }
     private var title: String { t("疫苗面板", "Vaccines") }
 
@@ -87,7 +96,8 @@ struct VaccinePanelView: View {
             return t("未覆盖当前城市，不生成当地接种计划。", "This city is not covered. No local schedule is shown.")
         }
         if selectedCity.isEmpty {
-            return t("尚未设置城市，显示全国参考。", "No city selected. Showing the national reference.")
+            return hasCityPreference ? t("显示中国大陆全国参考。", "Showing the mainland China reference.") :
+                t("尚未设置城市，显示全国参考。", "No city selected. Showing the national reference.")
         }
         if coverage == .national {
             return t("暂无该城市的已核验资料，显示全国参考。", "No verified local data. Showing the national reference.")
@@ -103,8 +113,7 @@ struct VaccinePanelView: View {
                         Image(systemName: "location.circle").imageScale(.large)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(t("接种城市", "Vaccination city")).font(.caption)
-                            Text(selectedCity.isEmpty ? t("未设置", "Not set") :
-                                    coverage == .national ? selectedCity : cityName(coverage))
+                            Text(cityDisplay)
                                 .font(.headline)
                         }
                         Spacer(minLength: 8)
@@ -145,6 +154,8 @@ struct VaccinePanelView: View {
                 }
             } header: {
                 Text(t("官方资料", "Official sources"))
+            } footer: {
+                Text(t("资料核验：\(VaccineCatalog.verifiedOn)", "Sources checked: \(VaccineCatalog.verifiedOn)"))
             }
             .themedSection()
         }
@@ -169,10 +180,20 @@ struct VaccinePanelView: View {
                 .adoptedAppearance()
         }
         .onChange(of: locator.result) { _, result in
-            guard editingCity, let result else { return }
+            guard let result, editingCity || !hasCityPreference else { return }
             selectedCity = result.city
             outsideChina = result.outsideChina
+            hasCityPreference = true
             editingCity = false
+        }
+        .onAppear {
+            guard !hasCityPreference, selectedCity.isEmpty, !didTryAuthorizedLookup else { return }
+            if locator.locate(authorizedOnly: true) {
+                didTryAuthorizedLookup = true
+            }
+        }
+        .onDisappear {
+            if !editingCity { locator.cancel() }
         }
     }
 
@@ -183,9 +204,10 @@ struct VaccinePanelView: View {
                 Text(upcomingEmpty)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(doses) { dose in
+                ForEach(prioritizeUpcoming(doses)) { dose in
                     row(dose.entry.name(in: locale), subtitle: doseSubtitle(dose),
-                        badge: dose.entry.funding.displayName(in: locale)) { detail = .dose(dose) }
+                        badge: shortFunding(dose.entry.funding)) { detail = .dose(dose) }
+                        .accessibilityIdentifier("vaccine-dose-\(dose.id)")
                 }
             }
         } header: {
@@ -195,6 +217,18 @@ struct VaccinePanelView: View {
                    "Unlinked does not mean unvaccinated. Dates are age-based references, not appointments. Confirm catch-up, substitutions, and timing with your clinic."))
         }
         .themedSection()
+    }
+
+    private func prioritizeUpcoming(_ doses: [VaccinePlannedDose]) -> [VaccinePlannedDose] {
+        let today = Calendar.current.startOfDay(for: .now)
+        return doses.filter { $0.referenceDate >= today } + doses.filter { $0.referenceDate < today }
+    }
+
+    private func shortFunding(_ funding: VaccineFunding) -> String {
+        switch funding {
+        case .nationalProgram: return t("免疫规划", "National program")
+        case .usuallySelfPay: return t("通常自费", "Usually self-paid")
+        }
     }
 
     private var upcomingEmpty: String {
@@ -215,6 +249,7 @@ struct VaccinePanelView: View {
                         badge: record.vaccineDoseID == nil ? t("未关联剂次", "Unlinked") : nil) {
                         detail = .record(record)
                     }
+                    .accessibilityIdentifier("vaccine-record")
                 }
             }
         } header: {
@@ -228,7 +263,8 @@ struct VaccinePanelView: View {
     private var guideSection: some View {
         Section {
             ForEach(catalog.entries, id: \.id) { entry in
-                row(entry.name(in: locale), subtitle: nil, badge: entry.funding.displayName(in: locale)) { detail = .guide(entry) }
+                row(entry.name(in: locale), subtitle: nil, badge: shortFunding(entry.funding)) { detail = .guide(entry) }
+                    .accessibilityIdentifier("vaccine-guide-\(entry.id)")
             }
         } header: {
             Text(t("疫苗与接种选项", "Vaccines and options"))
@@ -410,9 +446,12 @@ struct VaccinePanelView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(t("替代与接种条件", "Alternatives and conditions")).font(.headline)
-                Text(entry.alternateNote ?? t("没有可核验的替代信息。", "No verified substitution information."))
+                Text(entry.alternateNote ?? t("免费项目替代：暂无已核实依据。", "Substituting a national program dose: no verified information."))
             }
             sourceLink(entry.source)
+            if let alternateSource = entry.alternateSource, alternateSource.id != entry.source.id {
+                sourceLink(alternateSource)
+            }
         } footer: {
             Text(t("实际费用、适用年龄、可替代剂次和供应情况以接种门诊及产品说明为准。",
                    "Confirm cost, age eligibility, substitutable doses, and availability with your clinic and the product information."))
@@ -430,6 +469,7 @@ struct VaccinePanelView: View {
         locator.cancel()
         selectedCity = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         outsideChina = outside
+        hasCityPreference = true
         editingCity = false
     }
 
@@ -456,7 +496,8 @@ struct VaccinePanelView: View {
                         .foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text(t("只使用城市名称，不保存经纬度。", "Only the city name is used. Coordinates are not saved."))
+                    Text(t("通过 Apple 定位服务获取城市，App 只保存城市，不保存经纬度。",
+                           "Apple location services resolve the city. The app saves only the city, not coordinates."))
                 }
                 .themedSection()
 
@@ -483,8 +524,8 @@ struct VaccinePanelView: View {
                         .disabled(cityDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("vaccine-city-save")
                 } footer: {
-                    Text(t("未覆盖的中国大陆城市显示全国参考，不推断当地政策。",
-                           "Other mainland cities show the national reference without inferring local policy."))
+                    Text(t("目前收录杭州、东莞。其他中国大陆城市显示全国参考，不推断当地政策。",
+                           "Local sources cover Hangzhou and Dongguan. Other mainland cities show the national reference only."))
                 }
                 .themedSection()
             }
@@ -524,9 +565,15 @@ private final class VaccineCityLocator: NSObject, ObservableObject, CLLocationMa
     private var geocoder: CLGeocoder?
     private var requestedFix = false
 
-    func locate() {
+    @discardableResult
+    func locate(authorizedOnly: Bool = false) -> Bool {
         cancel()
         let manager = CLLocationManager()
+        if authorizedOnly,
+           manager.authorizationStatus != .authorizedWhenInUse,
+           manager.authorizationStatus != .authorizedAlways {
+            return false
+        }
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
         self.manager = manager
         busy = true
@@ -535,6 +582,7 @@ private final class VaccineCityLocator: NSObject, ObservableObject, CLLocationMa
         case .notDetermined: manager.requestWhenInUseAuthorization()
         default: updateAuthorization(manager)
         }
+        return true
     }
 
     func cancel() {
