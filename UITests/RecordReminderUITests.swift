@@ -21,8 +21,7 @@ final class RecordReminderUITests: XCTestCase {
         addFormula.tap()
         let amount = app.textFields["bottle-amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
-        amount.tap()
-        amount.typeText("120")
+        app.buttons["bottle-preset-120"].tap()
         XCTAssertEqual(amount.value as? String, "120")
 
         let bell = app.buttons["record-reminder-button"]
