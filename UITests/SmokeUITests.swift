@@ -778,8 +778,19 @@ final class SmokeUITests: XCTestCase {
 
     /// The bottle editor now starts with a real value, not a placeholder.
     private func replaceAmount(_ field: XCUIElement, with value: String) {
-        let previous = field.value as? String ?? ""
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + value)
+        let clear = app.buttons["bottle-amount-clear"]
+        if clear.exists && clear.isHittable {
+            clear.tap()
+        } else {
+            field.tap()
+        }
+        field.typeText(value)
+        XCTAssertEqual(field.value as? String, value, "The amount field must contain only the newly entered number.")
+    }
+
+    private func hasExactMillilitres(_ label: String, _ value: String) -> Bool {
+        let pattern = #"(?<![0-9.,])"# + NSRegularExpression.escapedPattern(for: value) + #"\s*ml\b"#
+        return label.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private func logFormula(millilitres: String) {
@@ -801,18 +812,17 @@ final class SmokeUITests: XCTestCase {
         for _ in 0..<4 where !amount.isHittable { app.swipeDown() }
         XCTAssertTrue(amount.isHittable)
         XCTAssertTrue(app.staticTexts["成品奶量"].exists)
-        amount.tap()
         replaceAmount(amount, with: millilitres)
         let save = tapSave("formula")
         XCTAssertTrue(save.waitForNonExistence(timeout: 4), "formula form stayed open")
         let card = element("summary-formula")
         let deadline = Date().addingTimeInterval(4)
         var label = card.label
-        while !label.contains(millilitres), Date() < deadline {
+        while !hasExactMillilitres(label, millilitres), Date() < deadline {
             label = card.label
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
-        XCTAssertTrue(label.contains(millilitres), "formula card stayed \(label) \(saveTrace)")
+        XCTAssertTrue(hasExactMillilitres(label, millilitres), "formula card stayed \(label) \(saveTrace)")
     }
 
     private func saveCurrentForm(_ addIdentifier: String) {
@@ -1011,7 +1021,6 @@ final class SmokeUITests: XCTestCase {
         let amount = app.textFields["bottle-amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["bottle-unit"].label.contains("oz"))
-        amount.tap()
         replaceAmount(amount, with: "2")
         let save = tapSave("formula-ounces")
         XCTAssertTrue(save.waitForNonExistence(timeout: 4))
@@ -1021,7 +1030,7 @@ final class SmokeUITests: XCTestCase {
         app.launch()
         let card = element("summary-formula")
         XCTAssertTrue(card.waitForExistence(timeout: 5))
-        XCTAssertTrue(card.label.contains("59"), "Expected 2 oz ≈ 59 mL, got \(card.label)")
+        XCTAssertTrue(hasExactMillilitres(card.label, "59"), "Expected 2 oz ≈ 59 mL, got \(card.label)")
     }
 
     func testVaccinePanelCityAndExplicitlySavedDose() {
@@ -1251,31 +1260,41 @@ final class SmokeUITests: XCTestCase {
         let order = app.descendants(matching: .any)["home-card-order"]
         XCTAssertTrue(order.waitForExistence(timeout: 4))
         let before = order.label
-        func dragSleep(past identifier: String) {
+        func dragSleep(onto identifier: String) {
             let sleep = requireSleepCard()
             let target = app.buttons[identifier]
             XCTAssertTrue(onScreen(sleep), "summary-sleep left the screen\n\(app.debugDescription)")
             XCTAssertTrue(onScreen(target), "\(identifier) is not on screen\n\(app.debugDescription)")
-            let start = sleep.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            // Past the card, not on its center. A drop that lands on the neighbor can be a no-op.
-            let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -1))
-            start.press(forDuration: 1.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 1)
+            let window = app.windows.element(boundBy: 0)
+            let viewport = window.frame.insetBy(dx: 8, dy: 85)
+            let startFrame = sleep.frame.intersection(viewport)
+            let endFrame = target.frame.intersection(viewport)
+            let startX = startFrame.midX
+            let endY = endFrame.midY
+            XCTAssertGreaterThan(startFrame.height, 16, "Not enough of the source is visible for a reliable press.")
+            XCTAssertGreaterThan(endFrame.height, 16, "Not enough of the target is visible for a reliable drop.")
+            XCTAssertTrue(endFrame.contains(CGPoint(x: startX, y: endY)), "Drop must land inside the target.")
+            let origin = window.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: startX - window.frame.minX, dy: startFrame.midY - window.frame.minY))
+            let end = origin.withOffset(CGVector(dx: startX - window.frame.minX, dy: endY - window.frame.minY))
+            start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
         }
         func neighbor(except skip: String?) -> String? {
             _ = requireSleepCard()
             return ["summary-change", "summary-dirty", "summary-wet"].first {
-                $0 != skip && onScreen(app.buttons[$0])
+                $0 != skip && app.buttons[$0].isHittable &&
+                    app.buttons[$0].frame.intersection(app.windows.element(boundBy: 0).frame.insetBy(dx: 8, dy: 85)).height > 16
             }
         }
         let beside = neighbor(except: nil)
         XCTAssertNotNil(beside, "no card beside sleep\n\(app.debugDescription)")
-        dragSleep(past: beside!)
+        dragSleep(onto: beside!)
         let moved = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND label != %@ AND label != ''", before),
             object: order
         )
         if XCTWaiter().wait(for: [moved], timeout: 2) != .completed, let other = neighbor(except: beside) {
-            dragSleep(past: other)
+            dragSleep(onto: other)
         }
         XCTAssertTrue(reveal("home-cards-config", swiping: .down))
         XCTAssertTrue(order.waitForExistence(timeout: 4))
