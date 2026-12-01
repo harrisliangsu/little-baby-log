@@ -826,7 +826,22 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func saveCurrentForm(_ addIdentifier: String) {
-        tap(addIdentifier)
+        if addIdentifier == "add-sleep" {
+            // This last row can be present in the tree but its center is behind the tab bar.
+            // Bring the actual Today plus button fully into the viewport before pressing it.
+            let button = app.buttons[addIdentifier]
+            let viewport = app.windows.element(boundBy: 0).frame.insetBy(dx: 8, dy: 85)
+            func ready() -> Bool {
+                guard button.exists, button.isHittable else { return false }
+                let frame = button.frame
+                return frame.width >= 44 && frame.height >= 44 && viewport.contains(frame)
+            }
+            for _ in 0..<6 where !ready() { app.swipeUp() }
+            XCTAssertTrue(ready(), "Sleep plus is not tappable in Today")
+            button.tap()
+        } else {
+            tap(addIdentifier)
+        }
         let save = tapSave(addIdentifier)
         XCTAssertTrue(save.waitForNonExistence(timeout: 4), "\(addIdentifier) form stayed open, so it was not saved")
     }
@@ -1301,7 +1316,15 @@ final class SmokeUITests: XCTestCase {
         XCTAssertNotEqual(order.label, before, "order stayed \(order.label)")
         let saved = order.label
         XCTAssertTrue(reveal("summary-formula", swiping: .down))
-        app.buttons["summary-formula"].press(forDuration: 0.8)
+        let formula = app.buttons["summary-formula"]
+        let window = app.windows.element(boundBy: 0)
+        let formulaVisible = formula.frame.intersection(window.frame.insetBy(dx: 8, dy: 85))
+        XCTAssertTrue(formula.isHittable)
+        XCTAssertGreaterThan(formulaVisible.height, 28)
+        let hold = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: formulaVisible.midX - window.frame.minX, dy: formulaVisible.midY - window.frame.minY)
+        )
+        hold.press(forDuration: 0.8)
         XCTAssertEqual(order.label, saved, "stationary long press changed the order")
         XCTAssertFalse(app.navigationBars["奶粉"].exists, "long press opened the record")
         app.buttons["summary-formula"].tap()
