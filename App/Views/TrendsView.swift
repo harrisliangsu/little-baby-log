@@ -323,7 +323,6 @@ private struct TrendsContent: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
-        .accessibilityIdentifier("trends-comparison")
     }
 
     private func historyLink(_ point: DailyTrendPoint) -> some View {
