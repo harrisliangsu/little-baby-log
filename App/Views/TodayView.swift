@@ -480,7 +480,22 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
     static let shared = WindowReorder()
     var siblings: [HomeCard] = []
     var move: (HomeCard, HomeCard) -> Void = { _, _ in }
-    var frames: [HomeCard: CGRect] = [:]
+    private final class RowReference {
+        weak var view: ReorderInstallView?
+        init(_ view: ReorderInstallView) { self.view = view }
+    }
+
+    private var rows: [HomeCard: RowReference] = [:]
+
+    func register(_ row: ReorderInstallView) {
+        if row.window != nil {
+            rows[row.card] = RowReference(row)
+        } else if rows[row.card]?.view === row {
+            rows[row.card] = nil
+        }
+    }
+
+
     private var installed: Set<ObjectIdentifier> = []
     private var activeOwner: UUID?
     private var source: HomeCard?
@@ -595,14 +610,13 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
 
     /// The card under the finger: our row frame first, then a summary button in the window.
     private func card(at point: CGPoint, in window: UIWindow?) -> HomeCard? {
-        let hits = frames.filter { item in
-            let frame = item.value
-            return frame.width > 8 && frame.height > 8 && frame.contains(point)
-        }
-        if let nearest = hits.min(by: { $0.value.width * $0.value.height < $1.value.width * $1.value.height }) {
-            return nearest.key
-        }
         guard let window else { return nil }
+        // List scrolling can move a row without relaying a layout change to its representable.
+        let hits = rows.compactMap { entry -> (card: HomeCard, area: CGFloat)? in
+            guard let frame = entry.value.view?.visibleFrame(in: window), frame.contains(point) else { return nil }
+            return (entry.key, frame.width * frame.height)
+        }
+        if let nearest = hits.min(by: { $0.area < $1.area }) { return nearest.card }
         var view = window.hitTest(point, with: nil)
         while let current = view {
             switch current.accessibilityIdentifier {
@@ -670,10 +684,12 @@ private final class ReorderInstallView: UIView {
     func publish() {
         WindowReorder.shared.siblings = siblings
         WindowReorder.shared.move = move
-        if window == nil {
-            WindowReorder.shared.frames[card] = nil
-            return
-        }
+        WindowReorder.shared.register(self)
+        if let window { WindowReorder.shared.install(on: window) }
+    }
+
+    func visibleFrame(in window: UIWindow) -> CGRect? {
+        guard self.window === window else { return nil }
         let host: UIView?
         if bounds.height > 8 {
             host = self
@@ -682,11 +698,16 @@ private final class ReorderInstallView: UIView {
         } else {
             host = nil
         }
-        if let host, host.bounds.width > 8 {
-            WindowReorder.shared.frames[card] = host.convert(host.bounds, to: window)
+        guard let host, host.bounds.width > 8 else { return nil }
+        var frame = host.convert(host.bounds, to: window).intersection(window.bounds)
+        var ancestor = host.superview
+        while let view = ancestor, view !== window {
+            if view is UIScrollView {
+                frame = frame.intersection(view.convert(view.bounds, to: window))
+            }
+            ancestor = view.superview
         }
-        guard let window else { return }
-        WindowReorder.shared.install(on: window)
+        return frame.width > 8 && frame.height > 8 ? frame : nil
     }
 }
 
