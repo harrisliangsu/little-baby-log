@@ -432,6 +432,7 @@ struct TodayView: View {
 }
 
 private struct ReorderableRecordCard: View {
+    @ObservedObject private var reorder = WindowReorder.shared
     let card: HomeCard
     let detailed: Bool
     let care: CareRollup
@@ -450,11 +451,17 @@ private struct ReorderableRecordCard: View {
             care: care,
             now: now,
             onOpen: {
-                guard !WindowReorder.shared.blocksActivation(of: card) else { return }
+                guard !reorder.blocksActivation(of: card) else { return }
                 onOpen()
             },
-            onAdd: onAdd
+            onAdd: {
+                guard !reorder.blocksActivation(of: card) else { return }
+                onAdd()
+            }
         )
+        // Keep the original slot for hit-testing; a non-interactive window
+        // preview floats above sibling rows and follows the drag.
+        .opacity(reorder.liftedCard == card ? 0.20 : 1)
         .id("\(card.id)-\(savedRecords)")
         .background {
             CardReorderInstaller(card: card, siblings: siblings, move: move)
@@ -465,8 +472,22 @@ private struct ReorderableRecordCard: View {
 }
 
 /// Sees the long-press drag from the window, because a row-level drag never receives the XCTest touch.
-private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
+private final class WindowReorder: NSObject, ObservableObject, UIGestureRecognizerDelegate {
     static let shared = WindowReorder()
+    @Published private(set) var liftedCard: HomeCard?
+    private var preview: LiftedRecordPreview?
+
+    private override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(applicationWillResignActive(_:)),
+            name: UIApplication.willResignActiveNotification, object: nil
+        )
+    }
+
+    @objc private func applicationWillResignActive(_ note: Notification) {
+        clearDrag()
+    }
     var siblings: [HomeCard] = []
     var move: (HomeCard, HomeCard) -> Void = { _, _ in }
     private final class RowReference {
@@ -512,15 +533,11 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
 
     func setActive(_ active: Bool, owner: UUID) {
         if active {
-            if activeOwner != owner {
-                source = nil
-                releaseScroll()
-            }
+            if activeOwner != owner { clearDrag() }
             activeOwner = owner
         } else if activeOwner == owner {
             activeOwner = nil
-            source = nil
-            releaseScroll()
+            clearDrag()
         }
     }
 
@@ -550,12 +567,10 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func handle(_ gesture: UILongPressGestureRecognizer) {
-        guard activeOwner != nil else {
-            source = nil
-            releaseScroll()
+        guard activeOwner != nil, let window = gesture.view as? UIWindow else {
+            clearDrag()
             return
         }
-        guard let window = gesture.view as? UIWindow else { return }
         let point = gesture.location(in: window)
         if point != .zero { last = point }
         switch gesture.state {
@@ -563,19 +578,41 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
             start = point
             last = point
             source = card(at: start, in: window)
-            if source != nil { holdScroll(at: start, in: window) }
+            if let source {
+                holdScroll(at: start, in: window)
+                showPreview(for: source, in: window)
+            }
+        case .changed:
+            preview?.follow(last)
         case .ended:
             recordRelease()
             let drop = point == .zero ? last : point
             commit(drop: drop, in: window)
-            releaseScroll()
+            clearDrag()
         case .cancelled, .failed:
-            recordRelease()
-            source = nil
-            releaseScroll()
+            clearDrag()
         default:
             break
         }
+    }
+
+    private func showPreview(for card: HomeCard, in window: UIWindow) {
+        guard let frame = rows[card]?.view?.visibleFrame(in: window),
+              let lifted = LiftedRecordPreview(frame: frame, start: start, in: window) else { return }
+        preview = lifted
+        window.addSubview(lifted)
+        liftedCard = card
+        lifted.raise()
+    }
+
+    private func clearDrag() {
+        recordRelease()
+        source = nil
+        preview?.layer.removeAllAnimations()
+        preview?.removeFromSuperview()
+        preview = nil
+        if liftedCard != nil { liftedCard = nil }
+        releaseScroll()
     }
 
     private func commit(drop: CGPoint, in window: UIWindow?) {
@@ -639,6 +676,62 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
             view = current.superview
         }
         return nil
+    }
+}
+
+/// The real row's snapshot travels above the list without stealing the original touch.
+private final class LiftedRecordPreview: UIView {
+    private let startingCenter: CGPoint
+    private let startingTouch: CGPoint
+
+    init?(frame: CGRect, start: CGPoint, in window: UIWindow) {
+        let content: UIView
+        if let snapshot = window.resizableSnapshotView(from: frame, afterScreenUpdates: false, withCapInsets: .zero) {
+            content = snapshot
+        } else {
+            let renderer = UIGraphicsImageRenderer(size: frame.size)
+            var drawn = false
+            let image = renderer.image { context in
+                context.cgContext.translateBy(x: -frame.minX, y: -frame.minY)
+                drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            guard drawn else { return nil }
+            content = UIImageView(image: image)
+        }
+        startingCenter = CGPoint(x: frame.midX, y: frame.midY)
+        startingTouch = start
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        content.frame = bounds
+        content.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        content.layer.cornerRadius = 18
+        content.layer.masksToBounds = true
+        addSubview(content)
+        layer.zPosition = 1
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 18).cgPath
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOffset = CGSize(width: 0, height: 7)
+        layer.shadowRadius = 12
+        layer.shadowOpacity = 0.24
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func raise() {
+        // Reduce Motion keeps direct finger tracking, but skips pop/scale animation.
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
+            self.transform = CGAffineTransform(scaleX: 1.045, y: 1.045)
+        }
+    }
+
+    func follow(_ touch: CGPoint) {
+        center = CGPoint(
+            x: startingCenter.x + touch.x - startingTouch.x,
+            y: startingCenter.y + touch.y - startingTouch.y
+        )
     }
 }
 
