@@ -28,8 +28,9 @@ concurrency:
 jobs:
   simulator:
     name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
-    # PR validation uses the standard Apple Silicon pool. Preserve the proven release host.
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26' || 'macos-26-intel' }}
+    # Keep the PR screenshot survey on Apple Silicon. The regression lane uses
+    # the proven Intel image so it is not blocked by the same runner pool.
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.suite == 'screenshots' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 115
     strategy:
       fail-fast: false
