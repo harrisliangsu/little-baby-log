@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select SDK
+      - name: Prepare the dry-run UI probe
         run: |
           set -euo pipefail
           if [ -d /Applications/Xcode_26.6.app ]; then
@@ -22,38 +22,37 @@ jobs:
           fi
           xcodebuild -version
           brew install xcodegen
+          cat > UITests/CloudKitDryRunUITests.swift <<'SWIFT'
+          import XCTest
+
+          final class CloudKitDryRunUITests: XCTestCase {
+              @MainActor
+              func testIsolatedDryRunReportsItsResult() {
+                  let app = XCUIApplication()
+                  app.launchArguments = ["-lbl-init-cloudkit-schema", "-lbl-cloudkit-schema-dry-run"]
+                  app.launch()
+                  XCTAssertTrue(app.staticTexts["CloudKit Development Schema"].waitForExistence(timeout: 20))
+                  let result = app.staticTexts.matching(NSPredicate(
+                      format: "label BEGINSWITH %@", "LBL: Development CloudKit schema"
+                  )).firstMatch
+                  guard result.waitForExistence(timeout: 90) else {
+                      XCTFail("Debug schema view did not report a result")
+                      return
+                  }
+                  XCTAssertEqual(result.label,
+                      "LBL: Development CloudKit schema dry run returned (no schema written)")
+              }
+          }
+          SWIFT
           xcodegen generate
-      - name: Build isolated Debug simulator app (no Apple signing credentials)
+      - name: Build Debug app and run only the schema probe (no Apple credentials)
         run: |
           set -euo pipefail
-          xcodebuild build -project LittleBabyLog.xcodeproj -scheme LittleBabyLog \
-            -configuration Debug -destination "generic/platform=iOS Simulator" \
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.isAvailable and (.name=="iPhone 16" or .name=="iPhone 17"))] | first | .udid')
+          xcodebuild test \
+            -project LittleBabyLog.xcodeproj -scheme LittleBabyLog -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/CloudKitDerived" \
+            -only-testing:LittleBabyLogUITests/CloudKitDryRunUITests \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES
-      - name: Exercise schema dry run on a fresh simulator
-        run: |
-          set -euo pipefail
-          RUNTIME=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.isAvailable and (.identifier | contains(".iOS-")))] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier')
-          test -n "$RUNTIME" && test "$RUNTIME" != null
-          UDID=$(xcrun simctl create LBLCloudKitDryRun com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$RUNTIME")
-          trap 'xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true' EXIT
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          APP="$RUNNER_TEMP/CloudKitDerived/Build/Products/Debug-iphonesimulator/LittleBabyLog.app"
-          BUNDLE=com.harrisliangsu.littlebabylog
-          LOG="$RUNNER_TEMP/cloudkit-schema-console.log"
-          xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch --console "$UDID" "$BUNDLE" \
-            -lbl-init-cloudkit-schema -lbl-cloudkit-schema-dry-run >"$LOG" 2>&1 &
-          PID=$!
-          for ((i=0; i<60; i++)); do
-            if grep -qE 'LBL: Development CloudKit schema (dry run returned|initialization failed)' "$LOG"; then break; fi
-            if ! kill -0 "$PID" 2>/dev/null; then break; fi
-            sleep 2
-          done
-          xcrun simctl terminate "$UDID" "$BUNDLE" || true
-          wait "$PID" || true
-          grep -F 'LBL: Development CloudKit schema' "$LOG" || true
-          grep -F 'dryRun=true' "$LOG"
-          grep -F 'LBL: Development CloudKit schema dry run returned (no schema written)' "$LOG"
