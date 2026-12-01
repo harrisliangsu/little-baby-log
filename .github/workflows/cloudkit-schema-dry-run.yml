@@ -44,6 +44,33 @@ jobs:
               }
           }
           SWIFT
+          # Improve the Debug diagnostic on this disposable runner only.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("App/Support/CloudKitDevelopmentSchema.swift")
+          source = p.read_text()
+          source = source.replace(r'loadError?.localizedDescription', 'loadError.map { describe($0) }')
+          source = source.replace(r'\(error.localizedDescription)', r'\(describe(error))')
+          point = "    nonisolated private static func report("
+          assert source.count(point) == 1
+          source = source.replace(point, """    nonisolated private static func describe(_ error: Error, depth: Int = 0) -> String {
+                  let nserror = error as NSError
+                  var parts = ["\\(nserror.domain) \\(nserror.code)", nserror.localizedDescription]
+                  if depth < 3 {
+                      if let underlying = nserror.userInfo[NSUnderlyingErrorKey] as? NSError {
+                          parts.append(describe(underlying, depth: depth + 1))
+                      }
+                      if let detailed = nserror.userInfo[NSDetailedErrorsKey] as? [NSError] {
+                          parts.append(contentsOf: detailed.prefix(4).map { describe($0, depth: depth + 1) })
+                      }
+                  }
+                  if let reason = nserror.localizedFailureReason { parts.append(reason) }
+                  return parts.joined(separator: " | ")
+              }
+
+          """ + point)
+          p.write_text(source)
+          PY
           xcodegen generate
       - name: Build Debug app and run only the schema probe (no Apple credentials)
         run: |
