@@ -816,6 +816,22 @@ private struct InlineAmountEditor: View {
                     .focused($focused)
                     .frame(minWidth: 56, minHeight: 56)
                     .accessibilityIdentifier("bottle-amount")
+                Button {
+                    apply(0)
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(text.isEmpty)
+                .opacity(text.isEmpty ? 0 : 1)
+                .accessibilityHidden(text.isEmpty)
+                .accessibilityIdentifier("bottle-amount-clear")
+                .accessibilityLabel(language == .zh ? "清空奶量" : "Clear amount")
                 Menu {
                     ForEach(VolumeUnit.allCases) { choice in
                         Button {
