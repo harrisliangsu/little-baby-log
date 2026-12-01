@@ -463,7 +463,10 @@ private struct ReorderableRecordCard: View {
             detailed: detailed,
             care: care,
             now: now,
-            onOpen: onOpen,
+            onOpen: {
+                guard !WindowReorder.shared.blocksActivation(of: card) else { return }
+                onOpen()
+            },
             onAdd: onAdd
         )
         .id("\(card.id)-\(savedRecords)")
@@ -499,6 +502,23 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
     private var installed: Set<ObjectIdentifier> = []
     private var activeOwner: UUID?
     private var source: HomeCard?
+    private var lastHeldCard: HomeCard?
+    private var releasedAt: TimeInterval = -.infinity
+
+    // SwiftUI may dispatch a button action as the UIKit recognizer finishes the same
+    // touch. A recognized hold is never a tap, including when the row did not move.
+    func blocksActivation(of card: HomeCard) -> Bool {
+        source == card ||
+            (lastHeldCard == card && ProcessInfo.processInfo.systemUptime - releasedAt < 0.22)
+    }
+
+    private func recordRelease() {
+        if let source {
+            lastHeldCard = source
+            releasedAt = ProcessInfo.processInfo.systemUptime
+        }
+    }
+
     private var start = CGPoint.zero
     private var last = CGPoint.zero
     private var scroll: UIScrollView?
@@ -559,10 +579,12 @@ private final class WindowReorder: NSObject, UIGestureRecognizerDelegate {
             source = card(at: start, in: window)
             if source != nil { holdScroll(at: start, in: window) }
         case .ended:
+            recordRelease()
             let drop = point == .zero ? last : point
             commit(drop: drop, in: window)
             releaseScroll()
         case .cancelled, .failed:
+            recordRelease()
             source = nil
             releaseScroll()
         default:
