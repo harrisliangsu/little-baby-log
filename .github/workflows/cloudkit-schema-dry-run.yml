@@ -1,0 +1,59 @@
+# Disposable hosted diagnostic, not a release or a CloudKit deployment.
+name: CloudKit schema dry run
+on:
+  push:
+    branches: [diagnostics/cloudkit-schema-dry-run]
+    paths: [.github/workflows/cloudkit-schema-dry-run.yml]
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select SDK
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_26.6.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          fi
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+      - name: Build isolated Debug simulator app (no Apple signing credentials)
+        run: |
+          set -euo pipefail
+          xcodebuild build -project LittleBabyLog.xcodeproj -scheme LittleBabyLog \
+            -configuration Debug -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/CloudKitDerived" \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES
+      - name: Exercise schema dry run on a fresh simulator
+        run: |
+          set -euo pipefail
+          RUNTIME=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.isAvailable and (.identifier | contains(".iOS-")))] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier')
+          test -n "$RUNTIME" && test "$RUNTIME" != null
+          UDID=$(xcrun simctl create LBLCloudKitDryRun com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$RUNTIME")
+          trap 'xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true' EXIT
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          APP="$RUNNER_TEMP/CloudKitDerived/Build/Products/Debug-iphonesimulator/LittleBabyLog.app"
+          BUNDLE=com.harrisliangsu.littlebabylog
+          LOG="$RUNNER_TEMP/cloudkit-schema-console.log"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch --console "$UDID" "$BUNDLE" \
+            -lbl-init-cloudkit-schema -lbl-cloudkit-schema-dry-run >"$LOG" 2>&1 &
+          PID=$!
+          for ((i=0; i<60; i++)); do
+            if grep -qE 'LBL: Development CloudKit schema (dry run returned|initialization failed)' "$LOG"; then break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          xcrun simctl terminate "$UDID" "$BUNDLE" || true
+          wait "$PID" || true
+          grep -F 'LBL: Development CloudKit schema' "$LOG" || true
+          grep -F 'dryRun=true' "$LOG"
+          grep -F 'LBL: Development CloudKit schema dry run returned (no schema written)' "$LOG"
