@@ -268,6 +268,13 @@ private struct CareRuleEditor: View {
                         Text(Copy.anchorEnd(language)).tag(FeedIntervalAnchor.end)
                     }
                 }
+                if needsRecordOrFixedTime {
+                    Text(language == .zh
+                         ? "请选择一类记录，或改用每天固定时间。"
+                         : "Choose a record type or use a fixed daily time.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Toggle(language == .zh ? "静默时段" : "Quiet hours", isOn: quietOn)
                 if OneShotRecordReminder.supportsSystemAlarm {
                     Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $rule.wantsSystemAlarm)
@@ -292,6 +299,7 @@ private struct CareRuleEditor: View {
                         onSave(rule)
                         dismiss()
                     }
+                    .disabled(needsRecordOrFixedTime)
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button(language == .zh ? "删除" : "Delete", role: .destructive) {
@@ -300,6 +308,15 @@ private struct CareRuleEditor: View {
                     }
                 }
             }
+        }
+    }
+
+    private var needsRecordOrFixedTime: Bool {
+        guard case .custom = rule.source else { return false }
+        switch rule.trigger {
+        case .fixedTime: return false
+        case .delayAfterEvent: return true
+        case .intervalSinceLast: return rule.acknowledgedAt == nil
         }
     }
 
