@@ -72,12 +72,9 @@ struct TrendsView: View {
 
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(language == .zh ? "每日照护对比" : "Daily care comparison")
+                    Text(language == .zh ? "照护趋势" : "Care trends")
                         .font(.title2.bold())
                         .accessibilityAddTraits(.isHeader)
-                    Text(language == .zh ? "按自然日看照护记录，不把漏记当作没发生。" : "Compare calendar days without treating missing logs as zero activity.")
-                        .font(.subheadline)
-                        .foregroundStyle(theme.secondary)
                 }
 
                 Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
@@ -209,9 +206,11 @@ private enum TrendMetric: String, CaseIterable, Identifiable {
 }
 
 private struct TrendsContent: View {
+    let baby: Baby
     let days: Int
     let dayAnchor: Date
     @Binding var metric: TrendMetric
+    @State private var selectedDate: Date?
 
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.appTheme) private var theme
@@ -219,6 +218,7 @@ private struct TrendsContent: View {
     @AppStorage(Prefs.volumeUnit) private var volumeUnit = Prefs.defaultVolumeUnit
 
     init(baby: Baby, days: Int, now: Date, metric: Binding<TrendMetric>) {
+        self.baby = baby
         self.days = days
         self.dayAnchor = now
         _metric = metric
@@ -230,60 +230,41 @@ private struct TrendsContent: View {
 
     var body: some View {
         let points = DailyTrendPoint.series(events: Array(events), days: days, now: max(dayAnchor, Date()))
-        let complete = points.filter { !$0.isToday && $0.hasRecords }
-        let today = points.last
-        let recorded = points.contains(where: \.hasRecords)
+        let recorded = points.filter {
+            let amount = value($0)
+            return amount.isFinite && amount > 0
+        }
+        let complete = recorded.filter { !$0.isToday }
 
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(language == .zh ? "今日记录" : "Today’s records")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Text(language == .zh ? "点选一项，查看每天的变化。" : "Choose a metric to compare days.")
-                    .font(.footnote)
-                    .foregroundStyle(theme.secondary)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
                 ForEach(TrendMetric.allCases) { option in
-                    metricTile(option, today: today)
+                    metricTile(option)
                 }
             }
-
-            if recorded {
-                comparisonCard(points, complete: complete)
-            } else {
-                ContentUnavailableView(
-                    language == .zh ? "这段时间没有照护记录" : "No care records in this range",
-                    systemImage: "chart.bar.xaxis",
-                    description: Text(language == .zh ? "记一条睡眠、喂奶或尿布，趋势就会显示在这里。" : "Log sleep, a feed, or a diaper to see it here.")
-                )
-            }
+            comparisonCard(points, recorded: recorded, complete: complete)
         }
+        .onChange(of: metric) { _, _ in selectedDate = nil }
     }
 
-    private func metricTile(_ option: TrendMetric, today: DailyTrendPoint?) -> some View {
+    private func metricTile(_ option: TrendMetric) -> some View {
         let selected = option == metric
-        let recordedToday = today.flatMap { $0.hasRecords ? option.value($0.summary, volume: volumeUnit) : nil }
         return Button {
             metric = option
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Text(option.title(language))
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    if selected {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.semibold))
-                            .accessibilityHidden(true)
-                    }
+            HStack(spacing: 4) {
+                Text(option.title(language))
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                 }
-                Text(recordedToday.map { formatted($0, metric: option) } ?? "—")
-                    .font(.headline.monospacedDigit())
             }
             .foregroundStyle(theme.primary)
-            .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background(selected ? theme.raised : theme.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
                 if selected {
@@ -294,14 +275,15 @@ private struct TrendsContent: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.title(language))
-        .accessibilityValue((language == .zh ? "今日：" : "Today: ") + (recordedToday.map { formatted($0, metric: option) } ?? (language == .zh ? "无记录" : "No records")))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("trends-metric-\(option.rawValue)")
     }
 
-    private func comparisonCard(_ points: [DailyTrendPoint], complete: [DailyTrendPoint]) -> some View {
+    private func comparisonCard(_ points: [DailyTrendPoint], recorded: [DailyTrendPoint], complete: [DailyTrendPoint]) -> some View {
         let average = complete.isEmpty ? nil : complete.map { value($0) }.reduce(0, +) / Double(complete.count)
-        let hasAny = points.contains { value($0) > 0 }
+        let selected = selectedDate.flatMap { day in
+            points.first { Calendar.current.isDate($0.day, inSameDayAs: day) }
+        }
         return VStack(alignment: .leading, spacing: 12) {
             Text(metric.title(language))
                 .font(.headline)
@@ -315,31 +297,63 @@ private struct TrendsContent: View {
                      : "Logged-day average: \(formatted(average, metric: metric)) · \(complete.count) days")
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("trends-average")
-            } else {
-                Text(language == .zh ? "还没有可比较的历史记录日" : "No previous logged days to compare")
+            } else if !recorded.isEmpty {
+                Text(language == .zh ? "今天不计入日均" : "Today is excluded from the average")
                     .font(.subheadline)
                     .foregroundStyle(theme.secondary)
             }
 
-            if hasAny, let first = points.first, let last = points.last {
-                chart(points, domain: first.day...last.end.addingTimeInterval(-1), average: average)
+            if !recorded.isEmpty, let first = points.first, let last = points.last {
+                chart(recorded, domain: first.day...last.end.addingTimeInterval(-1), average: average)
+                if let day = selected ?? recorded.last {
+                    historyLink(day)
+                }
+                Text(language == .zh
+                     ? "空白表示未记录该项。日均只计算有该项记录的往日。"
+                     : "Blank days have no entries for this metric. The average uses previous days with entries.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.secondary)
             } else {
                 Label(language == .zh ? "这段时间没有此项目的记录" : "No entries for this metric", systemImage: "chart.bar")
                     .font(.subheadline)
                     .foregroundStyle(theme.secondary)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             }
-
-            Text(language == .zh
-                 ? "空白日期无照护记录。有记录日只统计已记入的项目；今天不计入日均。"
-                 : "Blank dates have no care records. Values only count logged events. Today is excluded from the average.")
-                .font(.footnote)
-                .foregroundStyle(theme.secondary)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
-        .accessibilityIdentifier("trends-comparison")
+    }
+
+    private func historyLink(_ point: DailyTrendPoint) -> some View {
+        let date = point.day.formatted(.dateTime.month(.abbreviated).day()
+            .locale(Locale(identifier: language == .zh ? "zh-Hans" : "en")))
+        let amount = value(point)
+        let summary = amount.isFinite && amount > 0 ? formatted(amount, metric: metric) : (language == .zh ? "未记录" : "No entry")
+        return NavigationLink {
+            DayRecapView(baby: baby, day: point.day)
+        } label: {
+            HStack {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(date)
+                        Text(summary).font(.caption.monospacedDigit())
+                    }
+                } icon: {
+                    Image(systemName: "calendar")
+                }
+                .foregroundStyle(theme.secondary)
+                Spacer()
+                Text(language == .zh ? "查看当天记录" : "View day’s records")
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("trends-open-history-day")
     }
 
     private func chart(_ points: [DailyTrendPoint], domain: ClosedRange<Date>, average: Double?) -> some View {
@@ -347,7 +361,7 @@ private struct TrendsContent: View {
         let top = max(1, (points.map { value($0) }.max() ?? 0) * 1.15)
         let ink = theme.color(for: metric.colorKind)
         return Chart {
-            ForEach(points.filter(\.hasRecords)) { point in
+            ForEach(points) { point in
                 BarMark(
                     x: .value("Date", point.day, unit: .day),
                     y: .value(metric.title(language), value(point))
@@ -355,6 +369,12 @@ private struct TrendsContent: View {
                 .foregroundStyle(ink.opacity(point.isToday ? 0.55 : 1))
                 .accessibilityLabel(Text(point.day, format: .dateTime.month().day()))
                 .accessibilityValue(Text(formatted(value(point), metric: metric)))
+            }
+            if let selectedDate {
+                RuleMark(x: .value("Selected date", Calendar.current.startOfDay(for: selectedDate), unit: .day))
+                    .foregroundStyle(theme.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .accessibilityHidden(true)
             }
             if let average, average > 0 {
                 RuleMark(y: .value(language == .zh ? "日均" : "Average", average))
@@ -364,6 +384,8 @@ private struct TrendsContent: View {
         }
         .chartXScale(domain: domain)
         .chartYScale(domain: 0...top)
+        .chartXSelection(value: $selectedDate)
+        .accessibilityHint(language == .zh ? "选择日期后可以打开当天记录" : "Select a date to open its records")
         .chartXAxis {
             AxisMarks(values: .stride(by: .day, count: strideDays)) { _ in
                 AxisGridLine().foregroundStyle(theme.gridLine)

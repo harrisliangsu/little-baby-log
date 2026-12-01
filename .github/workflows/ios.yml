@@ -28,8 +28,8 @@ concurrency:
 jobs:
   simulator:
     name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
-    # PR validation uses the standard Apple Silicon pool. Preserve the proven release host.
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26' || 'macos-26-intel' }}
+    # Use the verified Intel runner for both validation suites.
+    runs-on: macos-26-intel
     timeout-minutes: 115
     strategy:
       fail-fast: false
@@ -130,8 +130,23 @@ jobs:
               AD_HOC_CODE_SIGNING_ALLOWED=YES
           }
           if [ "${{ matrix.suite }}" = screenshots ]; then
-            xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
-              -resultBundlePath "$RUNNER_TEMP/TestResults-screenshots.xcresult"
+            survey() {
+              xcode_test -parallel-testing-enabled NO \
+                -only-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
+                -resultBundlePath "$RUNNER_TEMP/$1.xcresult" | tee "$RUNNER_TEMP/$1.log"
+            }
+            if survey TestResults-screenshots; then exit 0; fi
+            if ! grep -Eiq "timed out waiting for AX loaded notification|test runner failed to initialize for UI testing" "$RUNNER_TEMP/TestResults-screenshots.log"; then
+              exit 1
+            fi
+            echo "::warning::Screenshot test runner could not initialize; retrying once after a cold simulator reset."
+            xcrun simctl shutdown "$UDID" || true
+            xcrun simctl erase "$UDID" || exit 1
+            xcrun simctl boot "$UDID" || exit 1
+            xcrun simctl bootstatus "$UDID" -b || exit 1
+            xcrun simctl ui "$UDID" appearance light || exit 1
+            xcrun simctl install "$UDID" "$APP" || exit 1
+            survey TestResults-screenshots-retry
             exit $?
           fi
           fail=0
@@ -207,7 +222,7 @@ jobs:
 
   # Uploads a build to App Store Connect only. It does not submit for App Store
   # review, Beta App Review, or an external TestFlight group.
-  # This record catalogue update has a one-time internal upload from the 1.1.9 main head.
+  # This Today and vaccine update has a one-time internal upload from the 1.1.10 main head.
   # Ordinary main pushes do not release a build.
   testflight-internal:
     name: Internal TestFlight upload
@@ -216,8 +231,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.before == '3ac3072db5c627835a9e7ba4390d7a750f1df79c' &&
-       startsWith(github.event.head_commit.message, '宝宝小记 1.1.10 (12): record catalogue and care settings'))
+       github.event.before == '755ea1986b7b313a89ae71f04fbf6e6bf27856f9' &&
+       startsWith(github.event.head_commit.message, '宝宝小记 1.1.11 (13): Today controls and vaccine table'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:

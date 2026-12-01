@@ -7,12 +7,15 @@ struct VaccinePanelView: View {
     @ObservedObject var baby: Baby
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.uiLanguage) private var language
+    @Environment(\.appTheme) private var theme
+    @ScaledMetric(relativeTo: .footnote) private var columnScale: CGFloat = 1
     @AppStorage("vaccine.panel.city") private var selectedCity = ""
     @AppStorage("vaccine.panel.outsideChina") private var outsideChina = false
     @AppStorage("vaccine.panel.hasCityPreference") private var hasCityPreference = false
     @AppStorage("vaccine.panel.didTryAuthorizedLookup") private var didTryAuthorizedLookup = false
     @StateObject private var locator = VaccineCityLocator()
     @State private var tab: Tab = .upcoming
+    @State private var ascendingDate = true
     @State private var editingCity = false
     @State private var cityDraft = ""
     @State private var detail: VaccineDetail?
@@ -198,31 +201,200 @@ struct VaccinePanelView: View {
         }
     }
 
+    private struct TableRow: Identifiable {
+        let id: String
+        let identifier: String
+        let date: Date?
+        let vaccine: String
+        let dose: String
+        let funding: String
+        let status: String
+        let detail: VaccineDetail
+    }
+
+    private enum TableColumn: String, CaseIterable, Identifiable {
+        case date, vaccine, dose, funding, status
+        var id: Self { self }
+    }
+
     private var upcomingSection: some View {
         Section {
-            let doses = upcoming
-            if doses.isEmpty {
-                Text(upcomingEmpty)
-                    .foregroundStyle(.secondary)
+            let rows = upcoming.map { dose in
+                TableRow(
+                    id: dose.id,
+                    identifier: dose.isStartingAgeOnly ? "vaccine-milestone-\(dose.entry.id)" : "vaccine-dose-\(dose.id)",
+                    date: dose.referenceDate,
+                    vaccine: dose.entry.name(in: locale),
+                    dose: doseCell(dose),
+                    funding: shortFunding(dose.entry.funding),
+                    status: dose.isStartingAgeOnly ? t("起始参考", "Starting age") : t("待确认", "To confirm"),
+                    detail: .dose(dose)
+                )
+            }
+            if rows.isEmpty {
+                Text(upcomingEmpty).foregroundStyle(.secondary)
             } else {
-                ForEach(prioritizeUpcoming(doses)) { dose in
-                    row(dose.entry.name(in: locale), subtitle: doseSubtitle(dose),
-                        badge: shortFunding(dose.entry.funding)) { detail = .dose(dose) }
-                        .accessibilityIdentifier(dose.isStartingAgeOnly ? "vaccine-milestone-\(dose.entry.id)" : "vaccine-dose-\(dose.id)")
-                }
+                doseTable(rows, reference: true)
             }
         } header: {
             Text(t("未关联／待确认", "Unlinked · Confirm with clinic"))
         } footer: {
-            Text(t("未关联不代表没打。日期仅按出生日期推算，不是预约。是否需要补种、替换或调整，请向接种门诊核实。",
-                   "Unlinked does not mean unvaccinated. Dates are age-based references, not appointments. Confirm catch-up, substitutions, and timing with your clinic."))
+            Text(t("未关联不代表没打。参考日期不是预约，补种、替换或调整请向门诊核实。",
+                   "Unlinked does not mean unvaccinated. Reference dates are not appointments. Confirm catch-up, substitutions, and timing with your clinic."))
         }
         .themedSection()
     }
 
-    private func prioritizeUpcoming(_ doses: [VaccinePlannedDose]) -> [VaccinePlannedDose] {
-        let today = Calendar.current.startOfDay(for: .now)
-        return doses.filter { $0.referenceDate >= today } + doses.filter { $0.referenceDate < today }
+    private func doseCell(_ dose: VaccinePlannedDose) -> String {
+        if dose.isStartingAgeOnly {
+            return t("\(dose.referenceAgeMonths) 月龄起", "From \(dose.referenceAgeMonths) mo")
+        }
+        let age = dose.referenceAgeMonths == 0 ? t("出生", "Birth") :
+            t("\(dose.referenceAgeMonths) 月龄", "\(dose.referenceAgeMonths) mo")
+        return t("第 \(dose.doseNumber) 剂", "Dose \(dose.doseNumber)") + "\n" + age
+    }
+
+    private func tableDate(_ date: Date?, reference: Bool) -> String {
+        guard let date else { return t("未记录", "Not recorded") }
+        let day = date.formatted(.dateTime.year().month(.defaultDigits).day().locale(locale))
+        guard !reference else { return day }
+        return day + "\n" + date.formatted(.dateTime.hour().minute().locale(locale))
+    }
+
+    private func tableHeading(_ column: TableColumn, reference: Bool) -> String {
+        switch column {
+        case .date: return reference ? t("参考日期", "Reference date") : t("接种时间", "Vaccinated at")
+        case .vaccine: return t("疫苗", "Vaccine")
+        case .dose: return reference ? t("剂次／月龄", "Dose / age") : t("关联剂次", "Linked dose")
+        case .funding: return reference ? t("费用类别", "Funding") : t("费用参考", "Funding ref.")
+        case .status: return t("状态", "Status")
+        }
+    }
+
+    private func columnWidth(_ column: TableColumn, reference: Bool) -> CGFloat {
+        let base: CGFloat
+        switch (column, language) {
+        case (.date, .zh): base = 82
+        case (.date, .en): base = reference ? 96 : 100
+        case (.vaccine, .zh): base = 100
+        case (.vaccine, .en): base = 132
+        case (.dose, .zh): base = 67
+        case (.dose, .en): base = 80
+        case (.funding, .zh): base = 62
+        case (.funding, .en): base = 92
+        case (.status, .zh): base = 70
+        case (.status, .en): base = 92
+        }
+        return base * columnScale
+    }
+
+    private func tableCell(_ text: String, _ column: TableColumn, reference: Bool, heading: Bool = false) -> some View {
+        Text(text)
+            .font(heading ? .caption.weight(.semibold) : (column == .vaccine ? .footnote.weight(.semibold) : .footnote))
+            .foregroundStyle(heading ? theme.secondary : theme.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: columnWidth(column, reference: reference), alignment: .leading)
+    }
+
+    private func sortedRows(_ rows: [TableRow]) -> [TableRow] {
+        rows.sorted { lhs, rhs in
+            switch (lhs.date, rhs.date) {
+            case (let left?, let right?) where left != right:
+                return ascendingDate ? left < right : left > right
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return lhs.id < rhs.id
+            }
+        }
+    }
+
+    private func doseTable(_ rows: [TableRow], reference: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.left.and.right").accessibilityHidden(true)
+                Text(t("左右滑动看全部字段，点一行看详情", "Swipe for all columns. Tap a row for details."))
+            }
+            .font(.caption)
+            .foregroundStyle(theme.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            ScrollView(.horizontal) {
+                VStack(alignment: .leading, spacing: 0) {
+                    tableHeader(reference: reference)
+                    ForEach(sortedRows(rows)) { row in
+                        Divider()
+                        tableRow(row, reference: reference)
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .scrollIndicators(.visible)
+            .accessibilityIdentifier(reference ? "vaccine-reference-table" : "vaccine-recorded-table")
+        }
+        .listRowInsets(EdgeInsets())
+    }
+
+    private func tableHeader(reference: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                ascendingDate.toggle()
+            } label: {
+                HStack(spacing: 3) {
+                    Text(tableHeading(.date, reference: reference))
+                    Image(systemName: ascendingDate ? "arrow.up" : "arrow.down")
+                        .font(.caption2.weight(.bold))
+                        .accessibilityHidden(true)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accent)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: columnWidth(.date, reference: reference), alignment: .leading)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(ascendingDate ? t("从早到晚", "Oldest first") : t("从晚到早", "Newest first"))
+            .accessibilityHint(t("点按切换排序方向", "Double-tap to reverse sorting"))
+            .accessibilityIdentifier("vaccine-sort-date")
+            ForEach(TableColumn.allCases.dropFirst()) { column in
+                tableCell(tableHeading(column, reference: reference), column, reference: reference, heading: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("vaccine-column-\(column.rawValue)")
+            }
+            Color.clear.frame(width: 8, height: 1).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 12)
+        .background(theme.raised)
+    }
+
+    private func tableRow(_ row: TableRow, reference: Bool) -> some View {
+        let date = tableDate(row.date, reference: reference)
+        return Button {
+            detail = row.detail
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                tableCell(date, .date, reference: reference)
+                tableCell(row.vaccine, .vaccine, reference: reference)
+                tableCell(row.dose, .dose, reference: reference)
+                tableCell(row.funding, .funding, reference: reference)
+                tableCell(row.status, .status, reference: reference)
+                chevron.frame(width: 8)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(row.vaccine))
+        .accessibilityValue(Text([
+            "\(tableHeading(.date, reference: reference)): \(date)",
+            "\(tableHeading(.dose, reference: reference)): \(row.dose)",
+            "\(tableHeading(.funding, reference: reference)): \(row.funding)",
+            "\(tableHeading(.status, reference: reference)): \(row.status)"
+        ].joined(separator: " · ").replacingOccurrences(of: "\n", with: " ")))
+        .accessibilityIdentifier(row.identifier)
     }
 
     private func shortFunding(_ funding: VaccineFunding) -> String {
@@ -245,18 +417,30 @@ struct VaccinePanelView: View {
             if events.isEmpty {
                 Text(t("暂无接种记录", "No vaccinations recorded")).foregroundStyle(.secondary)
             } else {
-                ForEach(events, id: \.objectID) { record in
-                    row(recordName(record), subtitle: record.startDate.map(dateLabel),
-                        badge: record.vaccineDoseID == nil ? t("未关联剂次", "Unlinked") : nil) {
-                        detail = .record(record)
-                    }
-                    .accessibilityIdentifier("vaccine-record")
+                let knownDoses = knownLinkedDoses()
+                let rows = events.map { record in
+                    let id = record.vaccineDoseID
+                    let dose = id.flatMap { knownDoses[$0] }
+                    let missing = t("未记录", "Not recorded")
+                    return TableRow(
+                        id: record.objectID.uriRepresentation().absoluteString,
+                        identifier: "vaccine-record",
+                        date: record.startDate,
+                        vaccine: recordName(record),
+                        dose: dose.map { t("第 \($0.doseNumber) 剂", "Dose \($0.doseNumber)") } ?? missing,
+                        funding: dose.map { shortFunding($0.entry.funding) } ?? missing,
+                        status: dose != nil ? t("已关联", "Linked") :
+                            (id == nil ? t("未关联", "Unlinked") : t("待核验", "Unverified")),
+                        detail: .record(record)
+                    )
                 }
+                doseTable(rows, reference: false)
             }
         } header: {
             Text(t("已记录的实际接种", "Actual vaccination records"))
         } footer: {
-            Text(t("这里仅显示已录入的记录，不是官方接种证明。", "Only entries saved in the app are shown. This is not an official vaccination certificate."))
+            Text(t("接种时间来自实际记录；费用类别仅为已关联疫苗的资料参考，不代表实付费用。这不是官方接种证明。",
+                   "Times come from saved records. Funding is a reference for the linked vaccine, not a payment amount. This is not an official vaccination certificate."))
         }
         .themedSection()
     }
@@ -430,12 +614,19 @@ struct VaccinePanelView: View {
         }
     }
 
-    private func linkedEntry(_ id: String) -> VaccineEntry? {
+    private func knownLinkedDoses() -> [String: VaccinePlannedDose] {
+        var known: [String: VaccinePlannedDose] = [:]
         for city in [coverage] + VaccineCity.allCases.filter({ $0 != coverage }) {
             let doses = VaccineCatalog(city: city).plannedDoses(birthDate: Date(timeIntervalSince1970: 0))
-            if let entry = doses.first(where: { !$0.isStartingAgeOnly && $0.id == id })?.entry { return entry }
+            for dose in doses where !dose.isStartingAgeOnly && known[dose.id] == nil {
+                known[dose.id] = dose
+            }
         }
-        return nil
+        return known
+    }
+
+    private func linkedEntry(_ id: String) -> VaccineEntry? {
+        knownLinkedDoses()[id]?.entry
     }
 
     private func openEditorAfterDetail() {
