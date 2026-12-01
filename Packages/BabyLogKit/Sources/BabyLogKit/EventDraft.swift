@@ -23,6 +23,9 @@ public struct EventDraft: Equatable {
     public var headCm: Double
     public var medicineName: String
     public var dose: String
+    public var temperatureC: Double
+    public var activityName: String
+    public var vaccineDoseID: String? = nil
 
     /// New-entry defaults.
     public init(kind: EventKind, now: Date = .now) {
@@ -47,6 +50,8 @@ public struct EventDraft: Equatable {
         self.headCm = 0
         self.medicineName = ""
         self.dose = ""
+        self.temperatureC = 0
+        self.activityName = ""
 
         switch kind {
         case .sleep:
@@ -59,6 +64,8 @@ public struct EventDraft: Equatable {
             startDate = now.addingTimeInterval(-900)
             pumpDuration = 900
             endDate = startDate.addingTimeInterval(900)
+        case .bath, .outing:
+            endDate = startDate // instant manual record; nil explicitly starts the timer
         default:
             break
         }
@@ -115,6 +122,9 @@ public struct EventDraft: Equatable {
         self.headCm = event.headCm
         self.medicineName = event.medicineName ?? ""
         self.dose = event.dose ?? ""
+        self.temperatureC = event.temperatureC
+        self.activityName = event.activityName
+        self.vaccineDoseID = event.vaccineDoseID
     }
 
     public var isRunning: Bool { kind.isTimerBased && endDate == nil }
@@ -127,6 +137,9 @@ public struct EventDraft: Equatable {
         }
         if startDate > Date.now.addingTimeInterval(60) {
             return "The start time can't be in the future."
+        }
+        if (kind == .bottle || kind == .solids), let endDate, endDate < startDate {
+            return "The end time must be after the start time."
         }
         switch kind {
         case .sleep:
@@ -152,6 +165,17 @@ public struct EventDraft: Equatable {
                 (weightKg == 0 && lengthCm == 0 && headCm == 0) { return "Enter at least one measurement." }
         case .medicine:
             if medicineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Enter the medicine name." }
+        case .water:
+            if !amountML.isFinite || amountML <= 0 { return "Enter the amount." }
+        case .temperature:
+            if !temperatureC.isFinite || !(20...50).contains(temperatureC) { return "Enter a valid temperature." }
+        case .supplement, .vaccine:
+            if Self.trimmedOrNil(activityName) == nil { return "Enter a name." }
+        case .memo:
+            if Self.trimmedOrNil(notes) == nil { return "Enter a note." }
+        case .bath, .outing, .custom:
+            if kind == .custom, Self.trimmedOrNil(activityName) == nil { return "Enter a name." }
+            if let endDate, endDate < startDate { return "The end time must be after the start time." }
         case .solids, .diaper:
             break
         }
@@ -177,11 +201,11 @@ public struct EventDraft: Equatable {
             event.activeSideStartedAt = nil
             event.endDate = startDate.addingTimeInterval(leftSeconds + rightSeconds)
         case .bottle:
-            event.endDate = nil
+            event.endDate = endDate
             event.amountML = amountML
             event.bottleContent = bottleContent
         case .solids:
-            event.endDate = nil
+            event.endDate = endDate
             event.solidsDetail = solids.json
             let summary = solids.namesSummary
             event.foodName = summary.isEmpty ? Self.trimmedOrNil(foodName) : summary
@@ -202,6 +226,21 @@ public struct EventDraft: Equatable {
             event.endDate = nil
             event.medicineName = Self.trimmedOrNil(medicineName)
             event.dose = Self.trimmedOrNil(dose)
+        case .water:
+            event.endDate = nil
+            event.amountML = amountML
+        case .temperature:
+            event.endDate = nil
+            event.setRecordDetail(temperatureC: temperatureC)
+        case .supplement, .vaccine:
+            event.endDate = nil
+            event.setRecordDetail(name: Self.trimmedOrNil(activityName),
+                                  vaccineDoseID: kind == .vaccine ? vaccineDoseID : nil)
+        case .memo:
+            event.endDate = nil
+        case .bath, .outing, .custom:
+            event.endDate = endDate
+            event.setRecordDetail(name: Self.trimmedOrNil(activityName))
         }
     }
 

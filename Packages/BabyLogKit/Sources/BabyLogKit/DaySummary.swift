@@ -53,7 +53,7 @@ public struct DaySummary: Equatable {
                 if startsInInterval { pumpML += event.leftML + event.rightML }
             case .medicine:
                 if startsInInterval { medicineCount += 1 }
-            case .growth:
+            case .growth, .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
                 break
             }
         }

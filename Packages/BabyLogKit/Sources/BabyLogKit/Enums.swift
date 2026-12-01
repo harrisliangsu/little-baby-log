@@ -3,6 +3,8 @@ import Foundation
 public enum EventKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case sleep, breastfeed, bottle, solids, diaper, pump, growth, medicine
 
+    case temperature, water, supplement, vaccine, memo, bath, outing, custom
+
     public var id: String { rawValue }
 
     public var title: String {
@@ -15,6 +17,14 @@ public enum EventKind: String, CaseIterable, Identifiable, Sendable, Codable {
         case .pump: return "Pump"
         case .growth: return "Growth"
         case .medicine: return "Medicine"
+        case .temperature: return "Temperature"
+        case .water: return "Water"
+        case .supplement: return "Supplement"
+        case .vaccine: return "Vaccine"
+        case .memo: return "Memo"
+        case .bath: return "Bath"
+        case .outing: return "Outing"
+        case .custom: return "Custom"
         }
     }
 
@@ -28,21 +38,29 @@ public enum EventKind: String, CaseIterable, Identifiable, Sendable, Codable {
         case .pump: return "testtube.2"
         case .growth: return "ruler.fill"
         case .medicine: return "pills.fill"
+        case .temperature: return "thermometer"
+        case .water: return "drop.fill"
+        case .supplement: return "leaf.fill"
+        case .vaccine: return "syringe.fill"
+        case .memo: return "note.text"
+        case .bath: return "bathtub.fill"
+        case .outing: return "sun.max.fill"
+        case .custom: return "star.fill"
         }
     }
 
-    /// Kinds that have an end date (sleep, breastfeed, pump).
+    /// Kinds that have an end date including optional-duration activities.
     public var hasDuration: Bool {
         switch self {
-        case .sleep, .breastfeed, .pump: return true
+        case .sleep, .breastfeed, .pump, .bath, .outing, .custom: return true
         default: return false
         }
     }
 
-    /// Kinds that run as a live timer while `endDate == nil` (sleep, breastfeed).
+    /// Kinds that run as a live timer while `endDate == nil`.
     public var isTimerBased: Bool {
         switch self {
-        case .sleep, .breastfeed: return true
+        case .sleep, .breastfeed, .bath, .outing: return true
         default: return false
         }
     }

@@ -50,6 +50,8 @@ public enum RecordDefaults {
             draft.leftML = 0
             draft.rightML = 0
             draft.pumpDuration = 0
+        case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
+            break
         case .growth:
             draft.startDate = now
             draft.weightKg = 0
@@ -65,7 +67,7 @@ public enum RecordDefaults {
 
     private static func amount(content: BottleContent, events: [LogEvent], now: Date, baby: Baby?) -> Double? {
         if content == .formula {
-            return recentFormulaDefault(events: events, baby: baby, now: now)
+            return formulaStartML(events: events, baby: baby, now: now)
         }
         return events
             .filter { $0.kind == .bottle && ($0.bottleContent ?? .formula) == content && $0.amountML > 0 }
@@ -73,44 +75,26 @@ public enum RecordDefaults {
             .amountML
     }
 
-    /// A logging convenience, not a feeding recommendation. Use up to 12 distinct
-    /// recent intakes for one baby, excluding partial-feed/outlier amounts before averaging.
-    public static func recentFormulaDefault(events: [LogEvent], baby: Baby?, now: Date) -> Double? {
-        struct Sample: Hashable {
-            let date: Date
-            let amount: Double
+    /// Logging shortcuts only. The last credible entry must be the same baby's formula.
+    /// Legacy bottles with no content tag were formula; unknown tags are not inferred.
+    public static func formulaStartML(events: [LogEvent], baby: Baby?, now: Date) -> Double {
+        let candidates = events.filter {
+            guard !$0.isDeleted, $0.kind == .bottle,
+                  ($0.bottleContent == .formula || $0.bottleContentRaw == nil),
+                  let date = $0.startDate, date <= now else { return false }
+            // A small top-up or unit error such as the legacy 11 mL default can
+            // still be logged, but should not seed a full-entry shortcut.
+            return $0.amountML.isFinite && (20.0...350.0).contains($0.amountML)
         }
-        let recentCutoff = now.addingTimeInterval(-14 * 86_400)
-        // Confidence window for an automatic default only. Tiny top-ups and unusually
-        // large entries are valid manual records but are not used to seed a full-feed
-        // logging field. These are product guardrails, not pediatric limits.
-        let prefillConfidenceML = 20.0...350.0
-        // A missing type is the legacy formula default. Do not assume that a
-        // non-empty, unrecognized type (for example, one from a newer client) is formula.
-        let formula = events.filter {
-            !$0.isDeleted && $0.kind == .bottle &&
-            ($0.bottleContent == .formula || $0.bottleContentRaw == nil) &&
-            $0.amountML.isFinite && prefillConfidenceML.contains($0.amountML)
-        }
-        // Existing batch callers may pass the history for one baby without an explicit owner.
-        // Never average across babies when the caller hasn't identified which baby is intended.
-        let candidateIDs = Set(formula.compactMap { $0.baby?.objectID })
-        guard let owner = baby?.objectID ?? (candidateIDs.count == 1 ? candidateIDs.first : nil) else {
-            return nil
-        }
-        let samples = formula.compactMap { event -> Sample? in
-            guard event.baby?.objectID == owner, let date = event.startDate,
-                  date >= recentCutoff, date <= now else { return nil }
-            return Sample(date: date, amount: event.amountML)
-        }
-        var seenDates = Set<Sample>()
-        let unique = samples.sorted { $0.date > $1.date }.filter { seenDates.insert($0).inserted }
-        let amounts = unique.prefix(12).map(\.amount).sorted()
-        guard amounts.count >= 3 else { return nil }
-        let middle = amounts.count / 2
-        let median = amounts.count.isMultiple(of: 2) ? (amounts[middle - 1] + amounts[middle]) / 2 : amounts[middle]
-        let ordinary = amounts.filter { $0 >= median * 0.5 && $0 <= median * 1.5 }
-        guard ordinary.count >= 3, ordinary.count * 2 > amounts.count else { return nil }
-        return AmountShortcuts.roundedUpToTen(ordinary.reduce(0, +) / Double(ordinary.count))
+        let candidateIDs = Set(candidates.compactMap { $0.baby?.objectID })
+        guard let owner = baby?.objectID ?? (candidateIDs.count == 1 ? candidateIDs.first : nil),
+              let latest = candidates.filter({ $0.baby?.objectID == owner })
+                  .max(by: { ($0.startDate ?? .distantPast) < ($1.startDate ?? .distantPast) })
+        else { return 60 }
+        return (latest.amountML / 30).rounded(.toNearestOrAwayFromZero) * 30
+    }
+
+    public static func formulaAmountShortcuts(startingAt startML: Double) -> [Double] {
+        (0..<4).map { startML + Double($0) * 30 }
     }
 }

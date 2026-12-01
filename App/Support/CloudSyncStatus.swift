@@ -32,6 +32,7 @@ final class CloudSyncStatus {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var accountStatus: CKAccountStatus?
+    @ObservationIgnored private var accountError: CloudSyncProblem?
     @ObservationIgnored private var inFlight = Set<UUID>()
     @ObservationIgnored private var errors: [Int: CloudSyncProblem] = [:]
     @ObservationIgnored private var lastSync: Date?
@@ -93,6 +94,7 @@ final class CloudSyncStatus {
         errors.removeAll()
         lastSync = nil
         accountStatus = nil
+        accountError = nil
         state = .checking
     }
 
@@ -102,9 +104,16 @@ final class CloudSyncStatus {
         let request = UUID()
         accountCheckID = request
         Task {
-            let status = try? await CKContainer(identifier: identifier).accountStatus()
-            guard accountCheckID == request else { return }
-            accountStatus = status
+            do {
+                let status = try await CKContainer(identifier: identifier).accountStatus()
+                guard accountCheckID == request else { return }
+                accountStatus = status
+                accountError = nil
+            } catch {
+                guard accountCheckID == request else { return }
+                accountStatus = nil
+                accountError = CloudSyncProblem.classify(error)
+            }
             recompute()
         }
     }
@@ -141,10 +150,18 @@ final class CloudSyncStatus {
             state = .off
             return
         }
+        if let accountError {
+            switch accountError.kind {
+            case .notSignedIn: state = .notSignedIn
+            case .restricted: state = .unavailable
+            default: state = .error(accountError)
+            }
+            return
+        }
         switch accountStatus {
         case .noAccount?:
             state = .notSignedIn
-        case .restricted?, .temporarilyUnavailable?:
+        case .restricted?, .temporarilyUnavailable?, .couldNotDetermine?:
             state = .unavailable
         default:
             if !inFlight.isEmpty {

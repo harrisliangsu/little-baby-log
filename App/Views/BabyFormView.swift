@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import ImageIO
 import CoreData
 import BabyLogKit
 
@@ -24,6 +25,9 @@ struct BabyFormView: View {
     @State private var gender: String
     @State private var photo: PhotosPickerItem?
     @State private var pendingImage: UIImage?
+    @State private var isLoadingPhoto = false
+    @State private var savedAvatarTarget: NSManagedObjectID?
+    @State private var existingImage: UIImage?
     @State private var removePhoto = false
     @State private var confirmDelete = false
     @State private var persistenceError: String?
@@ -33,6 +37,7 @@ struct BabyFormView: View {
         self.embedsNavigation = embedsNavigation
         self.onSave = onSave
         _name = State(initialValue: baby?.name ?? "")
+        _existingImage = State(initialValue: (baby?.uuid).flatMap(BabyAvatarStore.image(for:)))
         _birthDate = State(initialValue: baby?.birthDate ?? Date.now)
         let clock = baby?.birthClock
         _hasClock = State(initialValue: clock?.isEmpty == false)
@@ -77,8 +82,10 @@ struct BabyFormView: View {
 
     private var editor: some View {
         Form {
+            avatarSection
             Section {
-                TextField(UICopy.t(.babyName, language), text: $name)
+                TextField(UICopy.t(.babyName, language), text: $name,
+                          prompt: Text(UICopy.t(.babyName, language)).foregroundColor(.secondary))
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("baby-name")
                 DatePicker(
@@ -104,28 +111,16 @@ struct BabyFormView: View {
                             Text("UTC").tag("UTC")
                         }
                     }
-                    PhotosPicker(selection: $photo, matching: .images) {
-                        Label(language == .zh ? "本地头像" : "Photo on this phone", systemImage: "person.crop.circle")
-                    }
-                    .onChange(of: photo) { _, item in
-                        Task {
-                            if let item, let data = try? await item.loadTransferable(type: Data.self),
-                               photo == item, let image = UIImage(data: data) {
-                                pendingImage = image
-                                removePhoto = false
-                            }
-                        }
-                    }
-                    if !removePhoto, pendingImage != nil || (baby?.uuid).flatMap(BabyAvatarStore.image(for:)) != nil {
-                        Button(language == .zh ? "去掉头像" : "Remove photo") {
-                            photo = nil
-                            pendingImage = nil
-                            removePhoto = true
-                        }
-                    }
                     cultureSection
                 }
                 .themedSection()
+
+                if let id = baby?.uuid {
+                    Section {
+                        BabyRelationLink(babyID: id, babyName: trimmedName.isEmpty ? (baby?.displayName ?? "") : trimmedName)
+                    }
+                    .themedSection()
+                }
 
                 if canDelete {
                     Section {
@@ -153,7 +148,7 @@ struct BabyFormView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(UICopy.t(.save, language)) { save() }
                         .fontWeight(.semibold)
-                        .disabled(trimmedName.isEmpty)
+                        .disabled(trimmedName.isEmpty || isLoadingPhoto)
                         .accessibilityIdentifier("baby-form-save")
                 }
             }
@@ -177,10 +172,77 @@ struct BabyFormView: View {
             }
     }
 
+    private var avatarSection: some View {
+        let preview = removePhoto ? nil : (pendingImage ?? existingImage)
+        return Section {
+            HStack {
+                Spacer(minLength: 0)
+                VStack(spacing: 12) {
+                    BabyAvatar(image: preview, size: 72)
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label(
+                            preview == nil
+                                ? (language == .zh ? "选择头像" : "Choose photo")
+                                : (language == .zh ? "更换头像" : "Change photo"),
+                            systemImage: "photo"
+                        )
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("baby-avatar-picker")
+                    if preview != nil {
+                        Button(language == .zh ? "移除头像" : "Remove photo", role: .destructive) {
+                            photo = nil
+                            pendingImage = nil
+                            isLoadingPhoto = false
+                            removePhoto = true
+                        }
+                        .buttonStyle(.borderless)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("baby-avatar-remove")
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        } footer: {
+            Text(language == .zh ? "头像仅保存在这台设备。" : "The photo is stored only on this device.")
+        }
+        .themedSection()
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            isLoadingPhoto = true
+            Task {
+                defer { if photo == item { isLoadingPhoto = false } }
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self),
+                          let source = CGImageSourceCreateWithData(data as CFData, nil),
+                          let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                              kCGImageSourceCreateThumbnailFromImageAlways: true,
+                              kCGImageSourceCreateThumbnailWithTransform: true,
+                              kCGImageSourceThumbnailMaxPixelSize: 640
+                          ] as CFDictionary) else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    guard photo == item else { return }
+                    pendingImage = UIImage(cgImage: thumbnail)
+                    removePhoto = false
+                    // Allow reselecting the identical image, including after a failed import.
+                    photo = nil
+                    isLoadingPhoto = false
+                } catch {
+                    guard photo == item else { return }
+                    photo = nil
+                    isLoadingPhoto = false
+                    persistenceError = language == .zh ? "无法读取这张照片，请换一张重试。" : "Couldn't open this photo. Try another one."
+                }
+            }
+        }
+    }
+
     private func save() {
         let trimmed = trimmedName
         guard !trimmed.isEmpty else { return }
-        let existingID = baby?.objectID
+        let existingID = savedAvatarTarget ?? baby?.objectID
         let birthday = birthDate
         let savedGender = gender.isEmpty ? nil : gender
         let savedZone = timeZoneID
@@ -203,9 +265,14 @@ struct BabyFormView: View {
                 return saved.objectID
             }
             let saved = try context.savedRecord(savedID, as: Baby.self)
-            if let uuid = saved.uuid {
-                if removePhoto { BabyAvatarStore.remove(id: uuid) }
-                if let pendingImage { BabyAvatarStore.save(pendingImage, for: uuid) }
+            savedAvatarTarget = savedID
+            if removePhoto || pendingImage != nil {
+                guard let uuid = saved.uuid else { throw CocoaError(.fileWriteUnknown) }
+                if removePhoto {
+                    try BabyAvatarStore.remove(id: uuid)
+                } else if let pendingImage {
+                    try BabyAvatarStore.save(pendingImage, for: uuid)
+                }
             }
             Haptics.success()
             onSave(saved)
@@ -248,7 +315,7 @@ struct BabyFormView: View {
             try context.performIsolatedWrite { writer in
                 writer.delete(try writer.savedRecord(id, as: Baby.self))
             }
-            if let uuid { BabyAvatarStore.remove(id: uuid) }
+            if let uuid { try? BabyAvatarStore.remove(id: uuid) }
             dismiss()
         } catch {
             persistenceError = error.localizedDescription

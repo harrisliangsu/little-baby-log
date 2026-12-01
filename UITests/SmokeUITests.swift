@@ -776,6 +776,23 @@ final class SmokeUITests: XCTestCase {
         }
     }
 
+    /// The bottle editor now starts with a real value, not a placeholder.
+    private func replaceAmount(_ field: XCUIElement, with value: String) {
+        let clear = app.buttons["bottle-amount-clear"]
+        if clear.exists && clear.isHittable {
+            clear.tap()
+        } else {
+            field.tap()
+        }
+        field.typeText(value)
+        XCTAssertEqual(field.value as? String, value, "The amount field must contain only the newly entered number.")
+    }
+
+    private func hasExactMillilitres(_ label: String, _ value: String) -> Bool {
+        let pattern = #"(?<![0-9.,])"# + NSRegularExpression.escapedPattern(for: value) + #"\s*ml\b"#
+        return label.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     private func logFormula(millilitres: String) {
         app.buttons["add-formula"].tap()
         XCTAssertFalse(app.staticTexts["备注"].exists)
@@ -792,23 +809,39 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(wheel.waitForExistence(timeout: 6))
         XCTAssertGreaterThanOrEqual(wheel.frame.height, 120, "time control is still the compact picker")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "time-heading").count, 1)
+        for _ in 0..<4 where !amount.isHittable { app.swipeDown() }
+        XCTAssertTrue(amount.isHittable)
         XCTAssertTrue(app.staticTexts["成品奶量"].exists)
-        amount.tap()
-        amount.typeText(millilitres)
+        replaceAmount(amount, with: millilitres)
         let save = tapSave("formula")
         XCTAssertTrue(save.waitForNonExistence(timeout: 4), "formula form stayed open")
         let card = element("summary-formula")
         let deadline = Date().addingTimeInterval(4)
         var label = card.label
-        while !label.contains(millilitres), Date() < deadline {
+        while !hasExactMillilitres(label, millilitres), Date() < deadline {
             label = card.label
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
-        XCTAssertTrue(label.contains(millilitres), "formula card stayed \(label) \(saveTrace)")
+        XCTAssertTrue(hasExactMillilitres(label, millilitres), "formula card stayed \(label) \(saveTrace)")
     }
 
     private func saveCurrentForm(_ addIdentifier: String) {
-        tap(addIdentifier)
+        if addIdentifier == "add-sleep" {
+            // This last row can be present in the tree but its center is behind the tab bar.
+            // Bring the actual Today plus button fully into the viewport before pressing it.
+            let button = app.buttons[addIdentifier]
+            let viewport = app.windows.element(boundBy: 0).frame.insetBy(dx: 8, dy: 85)
+            func ready() -> Bool {
+                guard button.exists, button.isHittable else { return false }
+                let frame = button.frame
+                return frame.width >= 44 && frame.height >= 44 && viewport.contains(frame)
+            }
+            for _ in 0..<6 where !ready() { app.swipeUp() }
+            XCTAssertTrue(ready(), "Sleep plus is not tappable in Today")
+            button.tap()
+        } else {
+            tap(addIdentifier)
+        }
         let save = tapSave(addIdentifier)
         XCTAssertTrue(save.waitForNonExistence(timeout: 4), "\(addIdentifier) form stayed open, so it was not saved")
     }
@@ -968,6 +1001,33 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(formula.waitForExistence(timeout: 4), "today did not appear after the dock tap")
     }
 
+    func testFormulaShortcutsAndStepFollowTheLastSavedAmount() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
+        app.launch()
+        createBabyNamed("Quick Amount")
+        app.buttons["add-formula"].tap()
+        let amount = app.textFields["bottle-amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertEqual(amount.value as? String, "60")
+        for preset in [60, 90, 120, 150] {
+            XCTAssertTrue(app.buttons["bottle-preset-\(preset)"].exists)
+        }
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "历史不足")).firstMatch.exists)
+        app.buttons["bottle-preset-120"].tap()
+        XCTAssertEqual(amount.value as? String, "120")
+        app.buttons["bottle-amount-up"].tap()
+        XCTAssertEqual(amount.value as? String, "130")
+        app.buttons["bottle-amount-down"].tap()
+        XCTAssertEqual(amount.value as? String, "120")
+        app.buttons["bottle-amount-up"].tap()
+        let save = tapSave("formula shortcuts")
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        app.buttons["add-formula"].tap()
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertEqual(amount.value as? String, "120")
+        XCTAssertTrue(app.buttons["bottle-preset-210"].exists)
+    }
+
     func testFormulaOuncesArePersistedAsMilliliters() throws {
         app.launchArguments += ["-lbl-ui-reset", "-volumeUnit", "ounces"]
         app.launch()
@@ -975,9 +1035,8 @@ final class SmokeUITests: XCTestCase {
         app.buttons["add-formula"].tap()
         let amount = app.textFields["bottle-amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["oz"].exists)
-        amount.tap()
-        amount.typeText("2")
+        XCTAssertTrue(app.buttons["bottle-unit"].label.contains("oz"))
+        replaceAmount(amount, with: "2")
         let save = tapSave("formula-ounces")
         XCTAssertTrue(save.waitForNonExistence(timeout: 4))
 
@@ -986,7 +1045,69 @@ final class SmokeUITests: XCTestCase {
         app.launch()
         let card = element("summary-formula")
         XCTAssertTrue(card.waitForExistence(timeout: 5))
-        XCTAssertTrue(card.label.contains("59"), "Expected 2 oz ≈ 59 mL, got \(card.label)")
+        XCTAssertTrue(hasExactMillilitres(card.label, "59"), "Expected 2 oz ≈ 59 mL, got \(card.label)")
+    }
+
+    func testVaccinePanelCityAndExplicitlySavedDose() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
+        app.launch()
+        createBabyNamed("Vaccine fixture")
+        tab("趋势").tap()
+        XCTAssertTrue(reveal("vaccine-panel-link", swiping: .up))
+        app.buttons["vaccine-panel-link"].tap()
+        let city = app.buttons["vaccine-city"]
+        XCTAssertTrue(city.waitForExistence(timeout: 6))
+        city.tap()
+        let hangzhou = app.buttons["vaccine-city-hangzhou"]
+        XCTAssertTrue(hangzhou.waitForExistence(timeout: 5))
+        hangzhou.tap()
+        XCTAssertTrue(city.waitForExistence(timeout: 5))
+        XCTAssertTrue(city.label.contains("杭州"))
+        shot("audit-vaccine-city-and-planned")
+
+        let dose = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-dose-")).firstMatch
+        XCTAssertTrue(dose.waitForExistence(timeout: 5))
+        dose.tap()
+        let record = app.buttons["vaccine-record-dose"]
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        shot("audit-vaccine-dose-reference")
+        record.tap()
+        XCTAssertTrue(app.textFields["extra-activity-name"].waitForExistence(timeout: 6))
+        XCTAssertTrue(tapSave("linked vaccine").waitForNonExistence(timeout: 6))
+        app.buttons["已接种"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "vaccine-record").firstMatch.waitForExistence(timeout: 6))
+        shot("audit-vaccine-recorded-dose")
+    }
+
+    func testCatalogueSavesWaterAndStopsBathTimer() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans", "-volumeUnit", "milliliters"]
+        app.launch()
+        createBabyNamed("Care examples")
+        openCatalogueItem("add-water")
+        let increase = app.buttons["extra-water-increase"]
+        for _ in 0..<4 where !increase.isHittable { app.swipeUp() }
+        XCTAssertTrue(increase.isHittable)
+        increase.tap()
+        let water = app.textFields["extra-water"]
+        XCTAssertEqual(water.value as? String, "10")
+        XCTAssertTrue(tapSave("water").waitForNonExistence(timeout: 5))
+
+        openCatalogueItem("add-bath")
+        let timer = app.buttons["计时"]
+        XCTAssertTrue(timer.waitForExistence(timeout: 5))
+        timer.tap()
+        XCTAssertTrue(tapSave("bath timer").waitForNonExistence(timeout: 5))
+        let stop = app.buttons["active-timer-bath"]
+        XCTAssertTrue(reveal("active-timer-bath", swiping: .down))
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 6))
+        tab("历史").tap()
+        let day = app.buttons.matching(identifier: "daily-summary-day").firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 6))
+        day.tap()
+        let entries = app.buttons.matching(identifier: "recap-entry")
+        XCTAssertTrue(entries.matching(NSPredicate(format: "label CONTAINS %@", "喝水")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(entries.matching(NSPredicate(format: "label CONTAINS %@", "洗澡")).firstMatch.exists)
     }
 
     func testBottomOfTodayStaysInteractive() throws {
@@ -995,28 +1116,12 @@ final class SmokeUITests: XCTestCase {
         createBabyNamed("Beibei")
         XCTAssertTrue(app.buttons["add-formula"].waitForExistence(timeout: 8))
 
-        for _ in 0..<4 { app.swipeUp() }
-        let solids = app.buttons["add-solids"]
-        XCTAssertTrue(solids.waitForExistence(timeout: 6))
-        XCTAssertGreaterThanOrEqual(solids.frame.height, 44)
-        XCTAssertFalse(solids.label.contains("还没有"))
-        solids.tap()
-        let save = app.buttons["save-entry"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
-        app.navigationBars.buttons["取消"].tap()
-        XCTAssertTrue(solids.waitForExistence(timeout: 4))
-
-        app.swipeDown()
-        XCTAssertTrue(app.buttons["add-formula"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["add-solids"].exists, "secondary entries should not be scattered on Today")
+        openForm("add-solids", shotName: "audit-catalog-solids", check: nil)
         tab("历史").tap()
         XCTAssertTrue(app.navigationBars["历史"].waitForExistence(timeout: 4))
         tab("今天").tap()
-        for _ in 0..<4 { app.swipeUp() }
-        let growth = app.buttons["add-growth"]
-        XCTAssertTrue(growth.waitForExistence(timeout: 6))
-        growth.tap()
-        XCTAssertTrue(app.buttons["save-entry"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["取消"].tap()
+        openForm("add-growth", shotName: "audit-catalog-growth", check: nil)
 
         let voice = app.buttons["voice-log"]
         XCTAssertTrue(voice.waitForExistence(timeout: 4))
@@ -1102,7 +1207,11 @@ final class SmokeUITests: XCTestCase {
         app.descendants(matching: .any)["settings-module-baby"].tap()
         XCTAssertTrue(app.navigationBars["宝宝"].waitForExistence(timeout: 4))
         assertAddBabyIsItsOwnCard()
-        app.buttons["caregiver-relation"].tap()
+        app.buttons["settings-baby"].tap()
+        let relation = app.buttons["caregiver-relation"]
+        for _ in 0..<4 where !relation.isHittable { app.swipeUp() }
+        XCTAssertTrue(relation.isHittable)
+        relation.tap()
         XCTAssertTrue(app.buttons["caregiver-relation-cancel"].waitForExistence(timeout: 4))
         assertRendered("dark", name: "cycle-dark-sheet")
         app.buttons["caregiver-relation-cancel"].tap()
@@ -1140,12 +1249,16 @@ final class SmokeUITests: XCTestCase {
         assertRendered("light", name: "cycle-system-light")
         popNavigation()
         app.descendants(matching: .any)["settings-module-baby"].tap()
-        app.buttons["caregiver-relation"].tap()
+        app.buttons["settings-baby"].tap()
+        for _ in 0..<4 where !relation.isHittable { app.swipeUp() }
+        XCTAssertTrue(relation.isHittable)
+        relation.tap()
         app.buttons["caregiver-relation-father"].tap()
         app.buttons["caregiver-relation-save"].tap()
         let value = app.descendants(matching: .any)["caregiver-relation-value"]
         let named = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "爸爸"), object: value)
         XCTAssertEqual(XCTWaiter().wait(for: [named], timeout: 4), .completed, "relation stayed \(value.label)")
+        popNavigation(hub: "宝宝")
         popNavigation()
         app.descendants(matching: .any)["settings-module-records"].tap()
         XCTAssertTrue(app.navigationBars["记录"].waitForExistence(timeout: 4))
@@ -1162,41 +1275,68 @@ final class SmokeUITests: XCTestCase {
         let order = app.descendants(matching: .any)["home-card-order"]
         XCTAssertTrue(order.waitForExistence(timeout: 4))
         let before = order.label
-        func dragSleep(past identifier: String) {
+        func dragSleep(onto identifier: String) {
             let sleep = requireSleepCard()
             let target = app.buttons[identifier]
             XCTAssertTrue(onScreen(sleep), "summary-sleep left the screen\n\(app.debugDescription)")
             XCTAssertTrue(onScreen(target), "\(identifier) is not on screen\n\(app.debugDescription)")
-            let start = sleep.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            // Past the card, not on its center. A drop that lands on the neighbor can be a no-op.
-            let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -1))
-            start.press(forDuration: 1.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 1)
+            let window = app.windows.element(boundBy: 0)
+            let viewport = window.frame.insetBy(dx: 8, dy: 85)
+            let startFrame = sleep.frame.intersection(viewport)
+            let endFrame = target.frame.intersection(viewport)
+            let startX = startFrame.midX
+            let endY = endFrame.midY
+            XCTAssertGreaterThan(startFrame.height, 16, "Not enough of the source is visible for a reliable press.")
+            XCTAssertGreaterThan(endFrame.height, 16, "Not enough of the target is visible for a reliable drop.")
+            XCTAssertTrue(endFrame.contains(CGPoint(x: startX, y: endY)), "Drop must land inside the target.")
+            let origin = window.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: startX - window.frame.minX, dy: startFrame.midY - window.frame.minY))
+            let end = origin.withOffset(CGVector(dx: startX - window.frame.minX, dy: endY - window.frame.minY))
+            start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
         }
         func neighbor(except skip: String?) -> String? {
             _ = requireSleepCard()
             return ["summary-change", "summary-dirty", "summary-wet"].first {
-                $0 != skip && onScreen(app.buttons[$0])
+                $0 != skip && app.buttons[$0].isHittable &&
+                    app.buttons[$0].frame.intersection(app.windows.element(boundBy: 0).frame.insetBy(dx: 8, dy: 85)).height > 16
             }
         }
         let beside = neighbor(except: nil)
         XCTAssertNotNil(beside, "no card beside sleep\n\(app.debugDescription)")
-        dragSleep(past: beside!)
+        dragSleep(onto: beside!)
         let moved = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND label != %@ AND label != ''", before),
             object: order
         )
         if XCTWaiter().wait(for: [moved], timeout: 2) != .completed, let other = neighbor(except: beside) {
-            dragSleep(past: other)
+            dragSleep(onto: other)
         }
         XCTAssertTrue(reveal("home-cards-config", swiping: .down))
         XCTAssertTrue(order.waitForExistence(timeout: 4))
         XCTAssertNotEqual(order.label, before, "order stayed \(order.label)")
         let saved = order.label
+        XCTAssertTrue(reveal("summary-formula", swiping: .down))
+        let formula = app.buttons["summary-formula"]
+        let window = app.windows.element(boundBy: 0)
+        let formulaVisible = formula.frame.intersection(window.frame.insetBy(dx: 8, dy: 85))
+        XCTAssertTrue(formula.isHittable)
+        XCTAssertGreaterThan(formulaVisible.height, 28)
+        let hold = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: formulaVisible.midX - window.frame.minX, dy: formulaVisible.midY - window.frame.minY)
+        )
+        hold.press(forDuration: 0.8)
+        XCTAssertEqual(order.label, saved, "stationary long press changed the order")
+        XCTAssertFalse(app.navigationBars["奶粉"].exists, "long press opened the record")
+        app.buttons["summary-formula"].tap()
+        XCTAssertTrue(app.navigationBars["奶粉"].waitForExistence(timeout: 6))
+        popNavigation(hub: "Beibei")
         relaunchFromHomeScreen()
         XCTAssertEqual(app.descendants(matching: .any)["appearance-scheme"].label, "light")
         XCTAssertEqual(app.descendants(matching: .any)["home-card-order"].label, saved)
         tab("设置").tap()
         app.descendants(matching: .any)["settings-module-baby"].tap()
+        app.buttons["settings-baby"].tap()
+        for _ in 0..<4 where !relation.isHittable { app.swipeUp() }
         XCTAssertEqual(app.descendants(matching: .any)["caregiver-relation-value"].label, "爸爸")
     }
 
@@ -1260,6 +1400,7 @@ final class SmokeUITests: XCTestCase {
         let day = app.buttons.matching(identifier: "daily-summary-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 6))
         XCTAssertTrue(element("daily-summary-metric-bottle").label.contains("120"))
+        shot("audit-history-daily-summary")
         day.tap()
 
         let close = app.buttons["daily-summary-close"]
@@ -1267,8 +1408,10 @@ final class SmokeUITests: XCTestCase {
         let event = app.buttons.matching(identifier: "recap-entry").firstMatch
         for _ in 0..<4 where !event.isHittable { app.swipeUp() }
         XCTAssertTrue(event.isHittable)
+        shot("audit-history-day-detail")
         event.tap()
         XCTAssertTrue(app.textFields["bottle-amount"].waitForExistence(timeout: 5))
+        shot("audit-history-record-editor")
     }
 
     func testReviewSurfacesLeaveScreenshots() throws {
@@ -1286,15 +1429,32 @@ final class SmokeUITests: XCTestCase {
         shot("review-02-today")
         app.buttons["home-cards-config"].tap()
         let sleep = app.switches["home-card-sleep"]
+        let breast = app.switches["home-card-breast"]
         XCTAssertTrue(sleep.waitForExistence(timeout: 4))
+        XCTAssertTrue(breast.exists)
+        let breastWasOn = breast.value as? String == "1"
         shot("review-02b-home-cards")
         setSwitch(sleep, on: false)
+        setSwitch(breast, on: false)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.buttons["summary-sleep"].exists)
+        XCTAssertTrue(reveal("open-record-catalog", swiping: .up))
+        XCTAssertFalse(app.buttons["add-solids"].exists)
+        shot("review-02c-other-records-entry")
+        app.buttons["open-record-catalog"].tap()
+        XCTAssertTrue(app.buttons["record-catalog-close"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["catalog-breast"].exists)
+        XCTAssertTrue(app.buttons["add-solids"].exists)
+        shot("review-02d-other-records-sheet")
+        XCTAssertTrue(reveal("catalog-sleep", swiping: .up))
+        app.buttons["record-catalog-close"].tap()
+        XCTAssertTrue(app.buttons["record-catalog-close"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(reveal("home-cards-config", swiping: .down))
         app.buttons["home-cards-config"].tap()
         XCTAssertTrue(sleep.waitForExistence(timeout: 4))
         XCTAssertEqual(sleep.value as? String, "0")
+        setSwitch(breast, on: breastWasOn)
         setSwitch(sleep, on: true)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
@@ -1318,6 +1478,15 @@ final class SmokeUITests: XCTestCase {
             ("add-pump", "review-10-pump"),
             ("add-growth", "review-11-growth"),
             ("add-medicine", "review-12-medicine"),
+            ("catalog-breast-bottle", "review-breast-bottle"),
+            ("add-temperature", "review-temperature"),
+            ("add-water", "review-water"),
+            ("add-supplement", "review-supplement"),
+            ("add-vaccine", "review-vaccine"),
+            ("add-memo", "review-memo"),
+            ("add-bath", "review-bath"),
+            ("add-outing", "review-outing"),
+            ("add-custom", "review-custom"),
         ] {
             openForm(pair.0, shotName: pair.1, check: nil)
         }
@@ -1371,18 +1540,28 @@ final class SmokeUITests: XCTestCase {
 
         openLabeled("settings-module-records")
         openLabeled("settings-home-cards")
+        waitForStablePosition(app.switches["home-card-sleep"])
         shot("review-21-home-cards")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         openLabeled("settings-reminders")
+        let reminders = app.navigationBars["提醒"]
+        let notifications = app.navigationBars["通知"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in reminders.exists || notifications.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        waitForStablePosition(reminders.exists ? reminders : notifications)
         shot("review-20-reminders")
         popNavigation()
         openLabeled("settings-assistant")
         XCTAssertTrue(app.navigationBars["AI 助手"].waitForExistence(timeout: 4))
+        waitForStablePosition(app.buttons["add-provider"])
+        shot("review-22-ai-settings")
         app.buttons["add-provider"].tap()
         app.buttons["provider-deepseek"].tap()
-        XCTAssertTrue(app.secureTextFields["ai-key-field"].waitForExistence(timeout: 4))
-        shot("review-22-ai-settings")
+        let keyField = app.secureTextFields["ai-key-field"]
+        XCTAssertTrue(keyField.waitForExistence(timeout: 4))
+        waitForStablePosition(keyField)
+        shot("audit-ai-provider-editor")
         if app.navigationBars.buttons["取消"].exists {
             app.navigationBars.buttons["取消"].tap()
         }
@@ -1457,7 +1636,14 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func openForm(_ identifier: String, shotName: String, check: (() -> Void)?) {
-        tap(identifier)
+        let primary = ["add-breast": "catalog-breast", "add-formula": "catalog-formula",
+                       "add-sleep": "catalog-sleep", "add-wet": "catalog-wet",
+                       "add-dirty": "catalog-dirty", "add-diaper-change": "catalog-diaperChange"]
+        if primary[identifier] != nil, reveal(identifier, swiping: .down) {
+            app.buttons[identifier].tap()
+        } else {
+            openCatalogueItem(primary[identifier] ?? identifier)
+        }
         let save = app.buttons["save-entry"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), identifier)
         XCTAssertGreaterThanOrEqual(save.frame.height, 44, identifier)
@@ -1466,6 +1652,16 @@ final class SmokeUITests: XCTestCase {
         app.navigationBars.buttons["取消"].tap()
         // The list unloads rows that scrolled away, so return to the top before looking for the first card.
         XCTAssertTrue(reveal("add-formula", swiping: .down), identifier)
+    }
+
+    private func openCatalogueItem(_ item: String) {
+        XCTAssertTrue(reveal("open-record-catalog", swiping: .up), item)
+        app.buttons["open-record-catalog"].tap()
+        let close = app.buttons["record-catalog-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 6), item)
+        XCTAssertTrue(reveal(item, swiping: .up), item)
+        app.buttons[item].tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), item)
     }
 
     /// Settings rows are links, and a lazy list drops the ones that scrolled away.
@@ -1493,19 +1689,17 @@ final class SmokeUITests: XCTestCase {
         XCTAssertFalse(row.label.contains("设置"), "\(identifier) label \(row.label)")
     }
 
-    /// Each baby is one grouped card. The add button is the next card, so the gap is wider than two rows in the baby card.
+    /// Editing is a compact trailing action. Family relation belongs inside that editor.
     private func assertAddBabyIsItsOwnCard() {
         let edit = app.buttons["settings-baby"]
-        let relation = app.buttons["caregiver-relation"]
         let add = app.buttons["add-baby"]
         XCTAssertTrue(edit.waitForExistence(timeout: 4))
-        XCTAssertTrue(relation.waitForExistence(timeout: 4))
         XCTAssertTrue(add.waitForExistence(timeout: 4))
-        XCTAssertGreaterThan(edit.frame.height, 20, "edit row was not laid out")
-        XCTAssertGreaterThan(add.frame.height, 20, "add button was not laid out")
-        let inside = relation.frame.minY - edit.frame.maxY
-        let split = add.frame.minY - relation.frame.maxY
-        XCTAssertGreaterThan(split, max(inside, 0) + 8, "add button stayed on the baby card inside=\(inside) split=\(split)")
+        XCTAssertFalse(app.buttons["caregiver-relation"].exists)
+        XCTAssertGreaterThanOrEqual(edit.frame.height, 44)
+        XCTAssertLessThan(edit.frame.width, add.frame.width)
+        XCTAssertGreaterThan(add.frame.minY, edit.frame.maxY)
+        shot("audit-baby-profile-card")
     }
 
     private enum SwipeDirection {
@@ -1580,6 +1774,19 @@ final class SmokeUITests: XCTestCase {
             let back = app.navigationBars.buttons["AI 助手"]
             if back.exists { back.tap() }
         }
+    }
+
+    private func waitForStablePosition(_ anchor: XCUIElement) {
+        XCTAssertTrue(anchor.waitForExistence(timeout: 6))
+        var previous = CGRect.null
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            let frame = anchor.frame
+            if anchor.isHittable, frame == previous, !frame.isEmpty { return }
+            previous = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        XCTFail("Screenshot anchor never settled: \(anchor)")
     }
 
     private func shot(_ name: String) {

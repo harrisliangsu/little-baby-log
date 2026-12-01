@@ -10,6 +10,7 @@ struct AISettingsView: View {
     @State private var catalog = AIConfigurationCatalog.load()
     @State private var sheet: ProviderSheet?
     @State private var pendingDelete: UUID?
+    @State private var verificationTarget: AIProviderConfiguration?
 
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
@@ -41,8 +42,8 @@ struct AISettingsView: View {
                 .accessibilityIdentifier("add-provider")
             } footer: {
                 Text(language == .zh
-                     ? "保存只表示 Key 在这台手机上。验证通过才算连上。删除当前供应商后，需要再点一次「设为当前」。"
-                     : "Saving keeps the key on this phone. A check is a separate step. Deleting the current provider does not switch to another.")
+                     ? "Key 仅保存在这台设备。验证只向供应商发送测试请求，不发送宝宝记录。"
+                     : "Keys stay on this device. Checking sends a test request to the provider, not baby records.")
             }
         }
         .navigationTitle(language == .zh ? "AI 助手" : "Assistant")
@@ -52,6 +53,13 @@ struct AISettingsView: View {
         .sheet(item: $sheet) { item in
             ProviderConfigSheet(mode: item, catalog: $catalog)
                 .adoptedAppearance()
+        }
+        .sheet(item: $verificationTarget) { item in
+            let preview = AIRuntime.verificationPreview(for: item)
+            AIConsentSheet(preview: preview) {
+                AITasks.shared.run { await desk.verify(item, approved: preview) }
+            }
+            .adoptedAppearance()
         }
         .confirmationDialog(
             language == .zh ? "删除这个供应商？" : "Delete this provider?",
@@ -66,7 +74,8 @@ struct AISettingsView: View {
     }
 
     private func providerCard(_ item: AIProviderConfiguration) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let phase = desk.phase(for: item)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(item.provider.displayName).font(.headline)
                 if catalog.activeID == item.id {
@@ -90,27 +99,51 @@ struct AISettingsView: View {
             Text(modelTitle(item))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Text(status(item))
+            Text(status(item, phase: phase))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .accessibilityIdentifier("provider-status-\(item.id.uuidString)")
+            if phase == .checking {
+                ProgressView()
+                    .accessibilityLabel(language == .zh ? "正在验证" : "Checking connection")
+            } else if AICredentialState.mayVerify(enabled: true, phase: phase) {
+                Button {
+                    verificationTarget = item
+                } label: {
+                    Text(verificationTitle(phase))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!enabled)
+                .accessibilityIdentifier("provider-verify-\(item.id.uuidString)")
+            }
         }
         .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.provider.displayName) \(modelTitle(item)) \(status(item))")
+        .accessibilityElement(children: .contain)
     }
 
     private func modelTitle(_ item: AIProviderConfiguration) -> String {
         AIModelCatalog.choices(for: item.provider).first { $0.rawID == item.model }?.title ?? item.model
     }
 
-    private func status(_ item: AIProviderConfiguration) -> String {
-        let last = AIKeyStore.lastFour(account: item.id.uuidString)
-        let phase = desk.phase(for: item.provider)
-        if last.isEmpty { return language == .zh ? "未保存 Key" : "No key" }
-        if catalog.activeID == item.id, phase == .verified {
-            return language == .zh ? "已验证 ····\(last)" : "Checked ····\(last)"
+    private func status(_ item: AIProviderConfiguration, phase: AICredentialPhase) -> String {
+        let label: String
+        switch phase {
+        case .unconfigured: label = language == .zh ? "未保存 Key" : "No API key"
+        case .savedUnverified: label = language == .zh ? "未验证" : "Not checked"
+        case .checking: label = language == .zh ? "正在验证" : "Checking connection"
+        case .verified: label = language == .zh ? "已验证" : "Verified"
+        case .rejected: label = language == .zh ? "Key 被拒绝，请检查后重试" : "Key rejected. Check it and retry."
+        case .offline: label = language == .zh ? "网络未连接" : "No internet connection"
+        case .unavailable: label = language == .zh ? "验证失败" : "Could not verify"
         }
-        return language == .zh ? "已保存，未验证 ····\(last)" : "Saved, not checked ····\(last)"
+        let last = AIKeyStore.lastFour(account: item.id.uuidString)
+        return last.isEmpty ? label : "\(label) ····\(last)"
+    }
+
+    private func verificationTitle(_ phase: AICredentialPhase) -> String {
+        if phase == .savedUnverified { return language == .zh ? "验证连接" : "Verify connection" }
+        return language == .zh ? "重新验证" : "Retry check"
     }
 
     private func activate(_ id: UUID) {
@@ -121,6 +154,7 @@ struct AISettingsView: View {
 
     private func remove(_ id: UUID) {
         AITasks.shared.cancelAll()
+        desk.invalidateVerification(id)
         AIKeyStore.delete(account: id.uuidString)
         catalog = catalog.deleting(id)
         catalog.save()
@@ -239,7 +273,7 @@ private struct ProviderConfigSheet: View {
         }
         next.save()
         catalog = next
-        desk.noteSaved(provider)
+        desk.invalidateVerification(id)
         dismiss()
     }
 }

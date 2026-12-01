@@ -44,7 +44,8 @@ struct OnboardingView: View {
                 .padding(.top, 32)
 
                 VStack(spacing: 0) {
-                    TextField(UICopy.t(.babyName, language), text: $name)
+                    TextField(UICopy.t(.babyName, language), text: $name,
+                              prompt: Text(UICopy.t(.babyName, language)).foregroundColor(.secondary))
                         .textInputAutocapitalization(.words)
                         .submitLabel(.done)
                         .focused($nameFocused)

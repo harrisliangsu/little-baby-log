@@ -61,6 +61,8 @@ struct AppTheme: Equatable {
         case .diaper: return Color(red: 0.15, green: 0.40, blue: 0.39)
         case .pump: return Color(red: 0.40, green: 0.26, blue: 0.48)
         case .growth: return Color(red: 0.20, green: 0.35, blue: 0.51)
+        case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
+            return kind.color.opacity(0.75)
         case .medicine: return Color(red: 0.53, green: 0.21, blue: 0.21)
         }
     }

@@ -16,24 +16,6 @@ struct TrendsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(language == .zh ? "每日照护对比" : "Daily care comparison")
-                        .font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Text(language == .zh ? "按自然日看照护记录，不把漏记当作没发生。" : "Compare calendar days without treating missing logs as zero activity.")
-                        .font(.subheadline)
-                        .foregroundStyle(theme.secondary)
-                }
-
-                Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
-                    Text(UICopy.t(.days7, language)).tag(7)
-                    Text(UICopy.t(.days14, language)).tag(14)
-                    Text(UICopy.t(.days30, language)).tag(30)
-                }
-                .pickerStyle(.segmented)
-                .controlChrome()
-                .accessibilityIdentifier("trends-day-range")
-
                 NavigationLink {
                     GrowthCurveView(baby: baby)
                 } label: {
@@ -63,6 +45,50 @@ struct TrendsView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("growth-curve-link")
 
+                NavigationLink {
+                    VaccinePanelDestination(baby: baby)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "syringe")
+                            .font(.title3)
+                            .foregroundStyle(theme.accent)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(language == .zh ? "疫苗面板" : "Vaccinations").font(.headline)
+                            Text(language == .zh ? "接种记录与当地免疫参考" : "Recorded doses and local guidance")
+                                .font(.subheadline).foregroundStyle(theme.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.secondary).accessibilityHidden(true)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
+                    .accessibilityElement(children: .combine)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("vaccine-panel-link")
+
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(language == .zh ? "每日照护对比" : "Daily care comparison")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text(language == .zh ? "按自然日看照护记录，不把漏记当作没发生。" : "Compare calendar days without treating missing logs as zero activity.")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.secondary)
+                }
+
+                Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
+                    Text(UICopy.t(.days7, language)).tag(7)
+                    Text(UICopy.t(.days14, language)).tag(14)
+                    Text(UICopy.t(.days30, language)).tag(30)
+                }
+                .pickerStyle(.segmented)
+                .controlChrome()
+                .accessibilityIdentifier("trends-day-range")
+
                 TrendsContent(baby: baby, days: days, now: now, metric: $metric)
                     .id("\(days)-\(Calendar.current.startOfDay(for: now).timeIntervalSinceReferenceDate)")
             }
@@ -77,6 +103,39 @@ struct TrendsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             now = Date()
+        }
+    }
+}
+
+private struct VaccinePanelDestination: View {
+    let baby: Baby
+    @Environment(\.uiLanguage) private var language
+    @State private var editor: EditorRoute?
+
+    private struct EditorRoute: Identifiable {
+        let id = UUID()
+        let target: EditorTarget
+        var linkedDoseID: String? = nil
+    }
+
+    var body: some View {
+        VaccinePanelView(baby: baby, onAdd: { dose in
+            if let dose {
+                var draft = EventDraft(kind: .vaccine)
+                draft.activityName = dose.entry.name(in: Locale(identifier: language == .zh ? "zh-Hans" : "en"))
+                draft.vaccineDoseID = dose.id
+                editor = EditorRoute(target: .seeded(draft))
+            } else {
+                editor = EditorRoute(target: .new(.vaccine))
+            }
+        }, onEdit: { event in
+            editor = EditorRoute(target: .edit(event))
+        }, onLink: { event, dose in
+            editor = EditorRoute(target: .edit(event), linkedDoseID: dose.id)
+        })
+        .sheet(item: $editor) { route in
+            EventEditorView(baby: baby, target: route.target, vaccineDoseID: route.linkedDoseID)
+                .adoptedAppearance()
         }
     }
 }

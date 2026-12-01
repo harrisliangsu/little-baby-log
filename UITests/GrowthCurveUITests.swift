@@ -35,6 +35,10 @@ final class GrowthCurveUITests: XCTestCase {
         XCTAssertTrue(save.isHittable)
         save.tap()
         XCTAssertTrue(plus.waitForExistence(timeout: 8))
+        let chartShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        chartShot.name = "audit-growth-curve-with-length-record"
+        chartShot.lifetime = .keepAlways
+        add(chartShot)
         let record = app.buttons["growth-record"].firstMatch
         for _ in 0..<3 where !record.isHittable { app.swipeUp() }
         XCTAssertTrue(record.isHittable)

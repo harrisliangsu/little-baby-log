@@ -19,10 +19,17 @@ on:
 permissions:
   contents: read
 
+# Cancel only superseded pushes to the same PR, never a main upload or dispatch.
+# Keep the PR validation lane isolated from the legacy iOS concurrency group.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ios-pr-validation-{0}', github.event.pull_request.number) || format('ios-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   simulator:
     name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
-    runs-on: macos-26-intel
+    # PR validation uses the standard Apple Silicon pool. Preserve the proven release host.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 115
     strategy:
       fail-fast: false
@@ -200,7 +207,7 @@ jobs:
 
   # Uploads a build to App Store Connect only. It does not submit for App Store
   # review, Beta App Review, or an external TestFlight group.
-  # PR #19 has a one-time release on its exact authorized merge from the 1.1.8 main head.
+  # This record catalogue update has a one-time internal upload from the 1.1.9 main head.
   # Ordinary main pushes do not release a build.
   testflight-internal:
     name: Internal TestFlight upload
@@ -209,8 +216,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.before == 'acb1681f7b7a13bdc13b8d3b59f6b99ca82dfa83' &&
-       startsWith(github.event.head_commit.message, '宝宝小记 1.1.9 (11): internal TestFlight (#19)'))
+       github.event.before == '3ac3072db5c627835a9e7ba4390d7a750f1df79c' &&
+       startsWith(github.event.head_commit.message, '宝宝小记 1.1.10 (12): record catalogue and care settings'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:

@@ -113,7 +113,8 @@ struct MainTabView: View {
     }
 
     private func sendVoice(_ text: String) {
-        guard let id = baby.uuid else { return }
+        // The Root-owned session can outlive a tab rebuild; never send to a different baby.
+        guard let id = baby.uuid, activity.recordingBabyID == id else { return }
         let message = desk.addDraft(baby: id, text: text)
         desk.notePending(baby: id, message: message)
         showChat = true

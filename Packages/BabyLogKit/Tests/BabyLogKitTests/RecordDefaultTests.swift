@@ -12,70 +12,43 @@ struct RecordDefaultTests {
         return event
     }
 
-    @Test func formulaUsesRecentIntakeAverageForOneBabyAndRoundsUp() throws {
+
+    @Test func formulaUsesTheLatestCredibleEntryAndRoundsToTheNearestThirty() {
         let (_, context) = TestSupport.makeContext()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let baby = Baby.create(name: "Ada", birthDate: now, in: context)
         let other = Baby.create(name: "Bo", birthDate: now, in: context)
-        for (offset, amount) in [11.0, 129, 114, 120].enumerated() {
-            _ = bottle(context, baby, ml: amount, content: .formula, at: now.addingTimeInterval(Double(-(offset + 1) * 3600)))
-        }
-        _ = bottle(context, baby, ml: 129, content: .formula, at: now.addingTimeInterval(-7_200)) // duplicate
-        _ = bottle(context, baby, ml: 180, content: .breastMilk, at: now.addingTimeInterval(-60))
-        _ = bottle(context, other, ml: 200, content: .formula, at: now.addingTimeInterval(-90))
-        _ = bottle(context, baby, ml: 180, content: .formula, at: now.addingTimeInterval(-20 * 86_400))
-        let events = try context.fetch(LogEvent.fetchRequest())
-        let draft = RecordDefaults.newDraft(kind: .bottle, bottle: .formula, events: events, now: now, formulaBaby: baby)
-        #expect(draft.amountML == 130) // (129 + 114 + 120) / 3 = 121
+        let events = [
+            bottle(context, baby, ml: 200, content: .formula, at: now.addingTimeInterval(-300)),
+            bottle(context, baby, ml: 134, content: nil, at: now.addingTimeInterval(-200)),
+            bottle(context, baby, ml: 11, content: .formula, at: now.addingTimeInterval(-100)),
+            bottle(context, other, ml: 190, content: .formula, at: now),
+            bottle(context, baby, ml: 80, content: .breastMilk, at: now),
+            bottle(context, baby, ml: 210, content: .formula, at: now.addingTimeInterval(60))
+        ]
+        let unknown = bottle(context, baby, ml: 270, content: nil, at: now)
+        unknown.bottleContentRaw = "future-type"
+        let draft = RecordDefaults.newDraft(kind: .bottle, events: events + [unknown], now: now, formulaBaby: baby)
+        #expect(draft.amountML == 120)
         #expect(draft.startDate == now)
         #expect(draft.notes.isEmpty)
+        let later = bottle(context, baby, ml: 135, content: .formula, at: now)
+        #expect(RecordDefaults.formulaStartML(events: events + [later], baby: baby, now: now) == 150)
+        #expect(events[1].bottleContentRaw == nil)
+        #expect(events[2].amountML == 11)
     }
 
-    @Test func legacyUntypedBottlesUseTheSameRoundedDefaultAsTypedFormula() {
+    @Test func missingOrInvalidHistoryStartsAtSixtyWithFourSteps() {
         let (_, context) = TestSupport.makeContext()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let baby = Baby.create(name: "Ada", birthDate: now, in: context)
-        let legacy = [100.0, 120, 141].enumerated().map { index, amount in
-            bottle(context, baby, ml: amount, content: nil,
-                   at: now.addingTimeInterval(Double(-(index + 1) * 3600)))
-        }
-        let expressedMilk = bottle(context, baby, ml: 185, content: .breastMilk, at: now)
-        let unknown = bottle(context, baby, ml: 185, content: nil, at: now)
-        unknown.bottleContentRaw = "future-type"
-        let events = legacy + [expressedMilk, unknown]
-        #expect(RecordDefaults.recentFormulaDefault(events: events, baby: baby, now: now) == 130)
-        #expect(legacy.allSatisfy { $0.bottleContentRaw == nil }) // no migration or rewrite
-
-        for event in legacy { event.bottleContent = .formula }
-        #expect(RecordDefaults.recentFormulaDefault(events: events, baby: baby, now: now) == 130)
-    }
-
-    @Test func sparseOrInconsistentIntakeRemainsBlank() {
-        let (_, context) = TestSupport.makeContext()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let baby = Baby.create(name: "Ada", birthDate: now, in: context)
-        let tiny = bottle(context, baby, ml: 11, content: .formula, at: now)
-        let partial = bottle(context, baby, ml: 22, content: .formula, at: now.addingTimeInterval(-3_600))
-        let full = bottle(context, baby, ml: 150, content: .formula, at: now.addingTimeInterval(-7_200))
-        #expect(RecordDefaults.newDraft(kind: .bottle, events: [tiny], now: now, formulaBaby: baby).amountML == 0)
-        #expect(RecordDefaults.newDraft(kind: .bottle, events: [tiny, partial, full], now: now, formulaBaby: baby).amountML == 0)
-        #expect(tiny.amountML == 11) // valid manually recorded intake is not rewritten
-    }
-
-    @Test func clusteredTinyTopUpsAndVeryLargeAmountsDoNotSeedDefaults() {
-        let (_, context) = TestSupport.makeContext()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let baby = Baby.create(name: "Ada", birthDate: now, in: context)
-        let tiny = (1...3).map {
-            bottle(context, baby, ml: 11, content: .formula, at: now.addingTimeInterval(Double(-$0 * 3600)))
-        }
-        let large = (1...3).map {
-            bottle(context, baby, ml: 700, content: .formula, at: now.addingTimeInterval(Double(-$0 * 7200)))
-        }
-        #expect(RecordDefaults.recentFormulaDefault(events: tiny, baby: baby, now: now) == nil)
-        #expect(RecordDefaults.recentFormulaDefault(events: large, baby: baby, now: now) == nil)
-        #expect(tiny.allSatisfy { $0.amountML == 11 })
-        #expect(large.allSatisfy { $0.amountML == 700 })
+        let events = [11.0, 700.0].map { bottle(context, baby, ml: $0, content: .formula, at: now) }
+        let start = RecordDefaults.formulaStartML(events: events, baby: baby, now: now)
+        let fallback: [Double] = [60, 90, 120, 150]
+        let hasHistory: [Double] = [150, 180, 210, 240]
+        #expect(start == 60)
+        #expect(RecordDefaults.formulaAmountShortcuts(startingAt: start) == fallback)
+        #expect(RecordDefaults.formulaAmountShortcuts(startingAt: 150) == hasHistory)
     }
 
     @Test func medicineKeepsTheNameAndDropsTheDose() throws {

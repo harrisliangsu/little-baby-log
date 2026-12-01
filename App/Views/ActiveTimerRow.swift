@@ -1,7 +1,7 @@
 import SwiftUI
 import BabyLogKit
 
-/// A running sleep or nursing timer with a live clock.
+/// A running care timer with a live clock.
 struct ActiveTimerRow: View {
     @ObservedObject var event: LogEvent
     @Environment(\.appTheme) private var theme
@@ -10,13 +10,22 @@ struct ActiveTimerRow: View {
     let onOpen: () -> Void
 
     private var isNursing: Bool { event.kind == .breastfeed }
+    private var isSleep: Bool { event.kind == .sleep }
+    private var timerTitle: String {
+        isSleep ? (language == .zh ? "睡眠中" : "Sleeping") : UICopy.kind(event.kind, language)
+    }
+    private var actionTitle: String {
+        if isNursing { return language == .zh ? "打开" : "Open" }
+        if isSleep { return language == .zh ? "醒来" : "Wake up" }
+        return language == .zh ? "结束" : "Stop"
+    }
 
     var body: some View {
         HStack(spacing: 14) {
             KindIcon(kind: event.kind, size: 52)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(isNursing ? (language == .zh ? "亲喂" : "Nursing") : (language == .zh ? "睡眠中" : "Sleeping"))
+                Text(timerTitle)
                     .font(.subheadline)
                     .foregroundStyle(theme.secondary)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -34,7 +43,7 @@ struct ActiveTimerRow: View {
             Button {
                 if isNursing { onOpen() } else { onWake() }
             } label: {
-                Text(isNursing ? (language == .zh ? "打开" : "Open") : (language == .zh ? "醒来" : "Wake up"))
+                Text(actionTitle)
                     .font(.headline)
                     .lineLimit(1)
                     .fixedSize()
@@ -46,6 +55,7 @@ struct ActiveTimerRow: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .tint(theme.color(for: event.kind))
+            .accessibilityIdentifier("active-timer-\(event.kind.rawValue)")
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())

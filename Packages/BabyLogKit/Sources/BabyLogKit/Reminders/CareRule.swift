@@ -48,6 +48,8 @@ public struct CareRule: Codable, Equatable, Identifiable, Sendable {
     public var source: CareRuleSource
     public var trigger: CareRuleTrigger
     public var quietHours: QuietHours?
+    /// Optional on disk so reminders saved before native alarms still decode as notifications.
+    public var systemAlarmEnabled: Bool?
     /// Set when the person marks the reminder done without logging a new event.
     public var acknowledgedAt: Date?
 
@@ -59,7 +61,8 @@ public struct CareRule: Codable, Equatable, Identifiable, Sendable {
         source: CareRuleSource,
         trigger: CareRuleTrigger,
         quietHours: QuietHours? = nil,
-        acknowledgedAt: Date? = nil
+        acknowledgedAt: Date? = nil,
+        wantsSystemAlarm: Bool = false
     ) {
         self.id = id
         self.isEnabled = isEnabled
@@ -69,6 +72,12 @@ public struct CareRule: Codable, Equatable, Identifiable, Sendable {
         self.trigger = trigger
         self.quietHours = quietHours
         self.acknowledgedAt = acknowledgedAt
+        self.systemAlarmEnabled = wantsSystemAlarm ? true : nil
+    }
+
+    public var wantsSystemAlarm: Bool {
+        get { systemAlarmEnabled == true }
+        set { systemAlarmEnabled = newValue ? true : nil }
     }
 
     public var clampedMinutes: Int? {
@@ -301,7 +310,8 @@ public enum CareRulePlanner {
             categoryIdentifier: ReminderCategory.rule,
             urgency: .timeSensitive,
             trigger: trigger,
-            userInfo: info
+            userInfo: info,
+            prefersSystemAlarm: rule.wantsSystemAlarm
         )
     }
 }

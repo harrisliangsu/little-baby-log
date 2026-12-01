@@ -12,6 +12,14 @@ public enum UICopy {
         case (.pump, .zh): return "吸奶"
         case (.growth, .zh): return "生长"
         case (.medicine, .zh): return "用药"
+        case (.temperature, .zh): return "体温"
+        case (.water, .zh): return "喝水"
+        case (.supplement, .zh): return "营养补充"
+        case (.vaccine, .zh): return "疫苗"
+        case (.memo, .zh): return "备忘"
+        case (.bath, .zh): return "洗澡"
+        case (.outing, .zh): return "外出"
+        case (.custom, .zh): return "自定义"
         case (_, .en): return kind.title
         }
     }
@@ -289,6 +297,9 @@ public enum UICopy {
         case "Enter the amount pumped.": return Key.enterPump.zh
         case "Enter at least one measurement.": return Key.enterGrowth.zh
         case "Enter the medicine name.": return Key.enterMedicine.zh
+        case "Enter a valid temperature.": return "请输入有效的体温。"
+        case "Enter a name.": return "请输入名称。"
+        case "Enter a note.": return "请输入备忘内容。"
         default: return message
         }
     }

@@ -21,6 +21,14 @@ enum Zh {
         case .pump: return "吸奶"
         case .growth: return "生长"
         case .medicine: return "用药"
+        case .temperature: return "体温"
+        case .water: return "喝水"
+        case .supplement: return "营养补充"
+        case .vaccine: return "疫苗"
+        case .memo: return "备忘"
+        case .bath: return "洗澡"
+        case .outing: return "外出"
+        case .custom: return "自定义"
         }
     }
 

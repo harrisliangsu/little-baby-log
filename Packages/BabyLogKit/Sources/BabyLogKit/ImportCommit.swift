@@ -83,6 +83,8 @@ public enum ImportCommit {
             draft.headCm = row.field.headCm
             draft.medicineName = row.field.medicine
             draft.dose = row.field.dose
+            draft.temperatureC = row.field.temperatureC
+            draft.activityName = row.field.activityName
             if kind == .pump {
                 draft.pumpDuration = max(0, (row.field.end ?? start).timeIntervalSince(start))
             }

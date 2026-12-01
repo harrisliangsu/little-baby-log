@@ -12,7 +12,8 @@ final class AIDesk: ObservableObject {
     static weak var current: AIDesk?
 
     @Published private(set) var threads: [UUID: AIChatThread] = [:]
-    @Published private(set) var verification: AIVerifyRecord?
+    @Published private var verification: [UUID: AIVerifyRecord] = [:]
+    private var verificationRequests: [UUID: UUID] = [:]
     @Published var pendingSend: AIPendingSend?
     @Published private(set) var pendingForms = ScopedDraftQueue<EventDraft>()
 
@@ -88,84 +89,95 @@ final class AIDesk: ObservableObject {
         threads[baby] = thread
     }
 
-    func stamp(for provider: AIProviderID) -> AIVerifyStamp {
+
+    private func stamp(for configuration: AIProviderConfiguration, token: String) -> AIVerifyStamp {
         AIVerifyStamp(
-            provider: provider.rawValue,
-            model: AIPreferences.modelID(for: provider),
-            lastFour: AIKeyStore.lastFour(provider: provider)
+            provider: configuration.provider.rawValue,
+            model: configuration.model,
+            lastFour: token.count >= 4 ? String(token.suffix(4)) : "",
+            configurationID: configuration.id.uuidString,
+            endpointHost: configuration.provider.endpoint.host ?? ""
         )
     }
 
-    func phase(for provider: AIProviderID) -> AICredentialPhase {
-        let token = AIKeyStore.token(provider: provider)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    func phase(for configuration: AIProviderConfiguration) -> AICredentialPhase {
+        let token = verificationToken(for: configuration) ?? ""
         return AICredentialState.phase(
-            hasKey: token?.isEmpty == false,
-            current: stamp(for: provider),
-            record: verification
+            hasKey: !token.isEmpty,
+            current: stamp(for: configuration, token: token),
+            record: verification[configuration.id]
         )
     }
 
     func isRejected(_ provider: AIProviderID) -> Bool {
-        phase(for: provider) == .rejected
+        guard let active = AIConfigurationCatalog.load().active, active.provider == provider else { return false }
+        return phase(for: active) == .rejected
     }
 
-    func noteSaved(_ provider: AIProviderID) {
-        if verification?.stamp.provider == provider.rawValue {
-            verification = nil
-        }
+    func invalidateVerification(_ id: UUID) {
+        verificationRequests[id] = nil
+        verification[id] = nil
     }
 
-    func markRejected(_ provider: AIProviderID) {
-        let stamp = stamp(for: provider)
-        guard !stamp.lastFour.isEmpty else { return }
-        verification = AIVerifyRecord(stamp: stamp, status: .rejected)
+    func markRejected(_ configuration: AIProviderConfiguration) {
+        guard AIConfigurationCatalog.load().active == configuration,
+              let token = verificationToken(for: configuration) else { return }
+        // Do not allow a concurrent probe to replace a rejection from a normal request.
+        verificationRequests[configuration.id] = nil
+        let stamp = stamp(for: configuration, token: token)
+        verification[configuration.id] = AIVerifyRecord(stamp: stamp, status: .rejected)
     }
 
-    func noteDeleted(_ provider: AIProviderID) {
-        if verification?.stamp.provider == provider.rawValue {
-            verification = nil
-        }
-        AITasks.shared.cancelAll()
-    }
+    func verify(_ configuration: AIProviderConfiguration, approved: AISendPreview) async {
+        guard !Task.isCancelled,
+              AIConfigurationCatalog.load().items.contains(configuration),
+              let token = verificationToken(for: configuration),
+              AICredentialState.mayVerify(enabled: AIPreferences.isEnabled, phase: phase(for: configuration))
+        else { return }
 
-    func verify(_ provider: AIProviderID) async {
-        let current = phase(for: provider)
-        guard AICredentialState.mayVerify(enabled: AIPreferences.isEnabled, phase: current) else { return }
-        let stamp = stamp(for: provider)
-        verification = AIVerifyRecord(stamp: stamp, status: .checking)
-        let preview = AISendPreview(
-            provider: provider,
-            task: .connectionTest,
-            userText: AIProbe.userText,
-            removedBabyNames: false
-        )
+        let id = configuration.id
+        let request = UUID()
+        let stamp = stamp(for: configuration, token: token)
         let ticket = AIFlight.shared.ticket()
+        verificationRequests[id] = request
+        verification[id] = AIVerifyRecord(stamp: stamp, status: .checking)
+
+        var result: AIVerifyStatus?
         do {
-            _ = try await AIRuntime.send(preview: preview, ticket: ticket)
-            guard AIPreferences.isEnabled, AIFlight.shared.isCurrent(ticket), self.stamp(for: provider) == stamp else {
-                if verification?.stamp == stamp, verification?.status == .checking { verification = nil }
-                return
-            }
-            verification = AIVerifyRecord(stamp: stamp, status: .verified)
+            try await AIRuntime.verify(configuration, token: token, approved: approved, ticket: ticket)
+            result = .verified
         } catch AIClientError.cancelled {
-            if verification?.stamp == stamp, verification?.status == .checking { verification = nil }
+            result = nil
         } catch is CancellationError {
-            if verification?.stamp == stamp, verification?.status == .checking { verification = nil }
+            result = nil
         } catch let error as AIClientError {
-            let status: AIVerifyStatus
-            if case .http(let code) = error, code == 401 || code == 403 {
-                status = .rejected
-            } else {
-                status = .unavailable
+            switch error {
+            case .http(let status) where status == 401 || status == 403:
+                result = .rejected
+            default:
+                result = .unavailable
             }
-            guard self.stamp(for: provider) == stamp else { return }
-            verification = AIVerifyRecord(stamp: stamp, status: status)
-        } catch is URLError {
-            guard self.stamp(for: provider) == stamp else { return }
-            verification = AIVerifyRecord(stamp: stamp, status: .offline)
+        } catch let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost {
+            result = .offline
         } catch {
-            guard self.stamp(for: provider) == stamp else { return }
-            verification = AIVerifyRecord(stamp: stamp, status: .unavailable)
+            result = .unavailable
         }
+
+        guard verificationRequests[id] == request else { return }
+        verificationRequests[id] = nil
+        guard !Task.isCancelled, AIPreferences.isEnabled, AIFlight.shared.isCurrent(ticket),
+              AIConfigurationCatalog.load().items.contains(configuration),
+              verificationToken(for: configuration) == token
+        else {
+            verification[id] = nil
+            return
+        }
+        verification[id] = result.map { AIVerifyRecord(stamp: stamp, status: $0) }
+    }
+
+    private func verificationToken(for configuration: AIProviderConfiguration) -> String? {
+        let token = AIKeyStore.token(account: configuration.id.uuidString)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return token?.isEmpty == false ? token : nil
     }
 }

@@ -1,4 +1,5 @@
 import CoreData
+import Combine
 import Foundation
 import UserNotifications
 import os
@@ -15,7 +16,7 @@ import BabyLogKit
 ///   and foreground, and the settings screen calls it after every edit. There is no polling and no background work.
 /// - Calls are serialized and coalesced: a call that arrives while one is running makes it run once more.
 @MainActor
-final class ReminderScheduler {
+final class ReminderScheduler: ObservableObject {
     static let shared = ReminderScheduler()
 
     enum Permission: Equatable {
@@ -28,6 +29,9 @@ final class ReminderScheduler {
     private var runAgain = false
     private var readContext: NSManagedObjectContext?
     private let store: ReminderSettingsStore
+    @Published private(set) var activeAlarmRuleIDs: Set<String> = []
+    @Published private(set) var unresolvedAlarmRuleIDs: Set<String> = []
+    private var suppressAlarmRuleIDs: Set<String> = []
 
     init(store: ReminderSettingsStore = ReminderSettingsStore()) {
         self.store = store
@@ -111,7 +115,25 @@ final class ReminderScheduler {
         let allowed = await permission() == .granted
         let language = L10n.resolved
         let locale = Locale(identifier: language == .zh ? "zh-Hans" : "en")
-        let planned = allowed ? ReminderPlanner.plan(babies: babies, now: now, calendar: .current, locale: locale, language: language) : []
+        let plan = ReminderPlanner.plan(babies: babies, now: now, calendar: .current, locale: locale, language: language)
+
+        // Choose one delivery backend per rule. Remove the old notification (and snooze) before enabling
+        // its alarm; reconcile clears an old alarm before handing the rule back to notifications.
+        let alarms = await CareRuleAlarmScheduler.reconcile(plan, language: language) { request in
+            var identifiers = [request.identifier]
+            if let ruleID = request.userInfo[ReminderUserInfoKey.ruleID].flatMap(UUID.init(uuidString:)) {
+                identifiers.append(ReminderIdentifier.snooze(babyID: request.babyID, ruleID: ruleID))
+            }
+            center.removePendingNotificationRequests(withIdentifiers: identifiers)
+            center.removeDeliveredNotifications(withIdentifiers: identifiers)
+            let remaining = await center.pendingNotificationRequests()
+            return !remaining.contains { identifiers.contains($0.identifier) }
+        }
+        if activeAlarmRuleIDs != alarms.activeRuleIDs { activeAlarmRuleIDs = alarms.activeRuleIDs }
+        let unresolved = alarms.suppressNotificationsFor.subtracting(alarms.activeRuleIDs)
+        if unresolvedAlarmRuleIDs != unresolved { unresolvedAlarmRuleIDs = unresolved }
+        suppressAlarmRuleIDs = alarms.suppressNotificationsFor
+        let planned = allowed ? plan.filter { !alarms.suppressNotificationsFor.contains($0.identifier) } : []
 
         // Pending: remove what isn't planned any more (a snooze stays until it fires or goes stale).
         let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(ReminderIdentifier.prefix) }
@@ -120,7 +142,8 @@ final class ReminderScheduler {
         let stale = pending.filter { request in
             if plannedIDs.contains(request.identifier) { return false }
             guard request.identifier.hasPrefix(ReminderIdentifier.snoozePrefix) else { return true }
-            return !allowed || ReminderPlanner.isStale(userInfo: Self.stringInfo(request.content.userInfo), babies: babies)
+            let info = Self.stringInfo(request.content.userInfo)
+            return !allowed || isSuppressedAlarm(info) || ReminderPlanner.isStale(userInfo: info, babies: babies)
         }
         if !stale.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: stale.map(\.identifier))
@@ -130,8 +153,10 @@ final class ReminderScheduler {
         var changed = 0
         for request in planned {
             if let existing = pendingByID[request.identifier], Self.matches(existing, request) { continue }
+            let installTime = Date()
+            if let fireDate = request.fireDate, fireDate <= installTime { continue }
             do {
-                try await center.add(Self.makeRequest(request, now: now))
+                try await center.add(Self.makeRequest(request, now: installTime))
                 changed += 1
             } catch {
                 Self.log.error("Couldn't schedule \(request.identifier, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -141,7 +166,8 @@ final class ReminderScheduler {
         // Delivered: a feed reminder for an older feed is noise once a newer feed is logged.
         let delivered = await center.deliveredNotifications().filter { $0.request.identifier.hasPrefix(ReminderIdentifier.prefix) }
         let outdated = delivered.filter {
-            ReminderPlanner.isStale(userInfo: Self.stringInfo($0.request.content.userInfo), babies: babies)
+            let info = Self.stringInfo($0.request.content.userInfo)
+            return isSuppressedAlarm(info) || ReminderPlanner.isStale(userInfo: info, babies: babies)
         }
         if !outdated.isEmpty {
             center.removeDeliveredNotifications(withIdentifiers: outdated.map { $0.request.identifier })
@@ -154,6 +180,10 @@ final class ReminderScheduler {
 
     /// Schedules a one-off reminder now (used by the Snooze action).
     func schedule(_ request: ReminderRequest) async {
+        if request.correspondingRuleIdentifier != nil {
+            await refresh()
+            guard !isSuppressedAlarm(request.userInfo) else { return }
+        }
         guard await permission() == .granted else { return }
         do {
             try await UNUserNotificationCenter.current().add(Self.makeRequest(request, now: Date()))
@@ -163,6 +193,12 @@ final class ReminderScheduler {
         #if DEBUG
         await logPending(allowed: true)
         #endif
+    }
+
+    private func isSuppressedAlarm(_ info: [String: String]) -> Bool {
+        guard let babyID = info[ReminderUserInfoKey.babyID].flatMap(UUID.init(uuidString:)),
+              let ruleID = info[ReminderUserInfoKey.ruleID].flatMap(UUID.init(uuidString:)) else { return false }
+        return suppressAlarmRuleIDs.contains(ReminderIdentifier.rule(babyID: babyID, ruleID: ruleID))
     }
 
     // MARK: Inputs
