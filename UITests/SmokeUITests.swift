@@ -1063,6 +1063,18 @@ final class SmokeUITests: XCTestCase {
         hangzhou.tap()
         XCTAssertTrue(city.waitForExistence(timeout: 5))
         XCTAssertTrue(city.label.contains("杭州"))
+        let sortDate = app.buttons["vaccine-sort-date"]
+        XCTAssertTrue(sortDate.waitForExistence(timeout: 5))
+        XCTAssertEqual(sortDate.label, "参考日期")
+        XCTAssertEqual(sortDate.value as? String, "从早到晚")
+        let referenceRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-dose-"))
+        let firstReference = referenceRows.firstMatch.identifier
+        XCTAssertFalse(firstReference.isEmpty)
+        sortDate.tap()
+        XCTAssertEqual(sortDate.value as? String, "从晚到早")
+        XCTAssertNotEqual(referenceRows.firstMatch.identifier, firstReference)
+        sortDate.tap()
+        XCTAssertEqual(referenceRows.firstMatch.identifier, firstReference)
         shot("audit-vaccine-city-and-planned")
 
         let dose = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-dose-")).firstMatch
@@ -1075,7 +1087,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(app.textFields["extra-activity-name"].waitForExistence(timeout: 6))
         XCTAssertTrue(tapSave("linked vaccine").waitForNonExistence(timeout: 6))
         app.buttons["已接种"].tap()
-        XCTAssertTrue(app.buttons.matching(identifier: "vaccine-record").firstMatch.waitForExistence(timeout: 6))
+        let savedRow = app.buttons.matching(identifier: "vaccine-record").firstMatch
+        XCTAssertTrue(savedRow.waitForExistence(timeout: 6))
+        XCTAssertEqual(sortDate.label, "接种时间")
+        XCTAssertTrue((savedRow.value as? String)?.contains("费用参考") == true)
+        XCTAssertTrue((savedRow.value as? String)?.contains("已关联") == true)
         shot("audit-vaccine-recorded-dose")
     }
 
@@ -1397,6 +1413,7 @@ final class SmokeUITests: XCTestCase {
         logFormula(millilitres: "120")
 
         tab("历史").tap()
+        XCTAssertTrue(app.buttons["history-add-record"].waitForExistence(timeout: 5))
         let day = app.buttons.matching(identifier: "daily-summary-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 6))
         XCTAssertTrue(element("daily-summary-metric-bottle").label.contains("120"))
@@ -1412,6 +1429,23 @@ final class SmokeUITests: XCTestCase {
         event.tap()
         XCTAssertTrue(app.textFields["bottle-amount"].waitForExistence(timeout: 5))
         shot("audit-history-record-editor")
+        app.navigationBars.buttons["取消"].tap()
+        XCTAssertTrue(app.textFields["bottle-amount"].waitForNonExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+
+        tab("趋势").tap()
+        XCTAssertFalse(app.staticTexts["今日记录"].exists)
+        let bottle = app.buttons["trends-metric-bottle"]
+        XCTAssertTrue(reveal("trends-metric-bottle", swiping: .up))
+        bottle.tap()
+        let historyLink = app.buttons["trends-open-history-day"]
+        XCTAssertTrue(reveal("trends-open-history-day", swiping: .up))
+        shot("audit-trends-open-history-day")
+        historyLink.tap()
+        for _ in 0..<4 where !event.isHittable { app.swipeUp() }
+        XCTAssertTrue(event.isHittable)
+        shot("audit-trends-targeted-history")
     }
 
     func testReviewSurfacesLeaveScreenshots() throws {
