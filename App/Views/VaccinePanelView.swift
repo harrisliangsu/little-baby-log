@@ -327,7 +327,7 @@ struct VaccinePanelView: View {
     }
 
     private func recordName(_ record: LogEvent) -> String {
-        let name = record.activityName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = record.activityName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? t("疫苗接种", "Vaccination") : name
     }
 
