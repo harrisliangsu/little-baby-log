@@ -130,8 +130,23 @@ jobs:
               AD_HOC_CODE_SIGNING_ALLOWED=YES
           }
           if [ "${{ matrix.suite }}" = screenshots ]; then
-            xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
-              -resultBundlePath "$RUNNER_TEMP/TestResults-screenshots.xcresult"
+            survey() {
+              xcode_test -parallel-testing-enabled NO \
+                -only-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
+                -resultBundlePath "$RUNNER_TEMP/$1.xcresult" | tee "$RUNNER_TEMP/$1.log"
+            }
+            if survey TestResults-screenshots; then exit 0; fi
+            if ! grep -Eiq "timed out waiting for AX loaded notification|test runner failed to initialize for UI testing" "$RUNNER_TEMP/TestResults-screenshots.log"; then
+              exit 1
+            fi
+            echo "::warning::Screenshot test runner could not initialize; retrying once after a cold simulator reset."
+            xcrun simctl shutdown "$UDID" || true
+            xcrun simctl erase "$UDID" || exit 1
+            xcrun simctl boot "$UDID" || exit 1
+            xcrun simctl bootstatus "$UDID" -b || exit 1
+            xcrun simctl ui "$UDID" appearance light || exit 1
+            xcrun simctl install "$UDID" "$APP" || exit 1
+            survey TestResults-screenshots-retry
             exit $?
           fi
           fail=0
