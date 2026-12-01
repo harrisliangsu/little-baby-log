@@ -124,6 +124,17 @@ struct TodayView: View {
                         Text(UICopy.t(.newPrefix, language))
                         Spacer(minLength: 8)
                         Button {
+                            showingCatalog = true
+                        } label: {
+                            Image(systemName: "square.grid.2x2.fill")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("open-record-catalog")
+                        .accessibilityLabel(UICopy.t(.otherLog, language))
+                        Button {
                             showHomeCards = true
                         } label: {
                             Image(systemName: "slider.horizontal.3")
@@ -143,31 +154,6 @@ struct TodayView: View {
                 }
                 .themedSection()
 
-                Section {
-                    Button {
-                        showingCatalog = true
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "square.grid.2x2.fill")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                                .accessibilityHidden(true)
-                            Text(UICopy.t(.otherLog, language))
-                                .font(.body.weight(.semibold))
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("open-record-catalog")
-                }
-                .themedSection()
-
                 UpNextView(baby: baby, now: now)
             }
             .themedList()
@@ -182,7 +168,7 @@ struct TodayView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 8) {
-                    SavedBabyAvatar(id: baby.uuid, size: 32)
+                    SavedBabyAvatar(id: baby.uuid, size: 40)
                     Text(baby.displayName)
                         .font(.headline)
                         .lineLimit(1)

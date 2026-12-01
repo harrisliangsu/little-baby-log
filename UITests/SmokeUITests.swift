@@ -1439,10 +1439,19 @@ final class SmokeUITests: XCTestCase {
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.buttons["summary-sleep"].exists)
-        XCTAssertTrue(reveal("open-record-catalog", swiping: .up))
+        let catalog = app.buttons["open-record-catalog"]
+        let configure = app.buttons["home-cards-config"]
+        XCTAssertTrue(catalog.waitForExistence(timeout: 4) && catalog.isHittable,
+                      "Other records must be reachable from the initial Today viewport")
+        XCTAssertTrue(configure.exists && configure.isHittable)
+        XCTAssertLessThan(catalog.frame.midX, configure.frame.midX)
+        XCTAssertEqual(catalog.frame.midY, configure.frame.midY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(catalog.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(catalog.frame.height, 44)
+        XCTAssertEqual(app.buttons.matching(identifier: "open-record-catalog").count, 1)
         XCTAssertFalse(app.buttons["add-solids"].exists)
         shot("review-02c-other-records-entry")
-        app.buttons["open-record-catalog"].tap()
+        catalog.tap()
         XCTAssertTrue(app.buttons["record-catalog-close"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["catalog-breast"].exists)
         XCTAssertTrue(app.buttons["add-solids"].exists)
@@ -1655,7 +1664,7 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func openCatalogueItem(_ item: String) {
-        XCTAssertTrue(reveal("open-record-catalog", swiping: .up), item)
+        XCTAssertTrue(reveal("open-record-catalog", swiping: .down), item)
         app.buttons["open-record-catalog"].tap()
         let close = app.buttons["record-catalog-close"]
         XCTAssertTrue(close.waitForExistence(timeout: 6), item)
