@@ -1,9 +1,9 @@
 import Foundation
 
 /// A closed, local read capability, never a SQL/predicate string, baby identifier or write request.
-public struct ChatReadPlan: Equatable, Sendable {
-    public enum Operation: String, CaseIterable, Sendable { case list, search, latest, count, total, summary, trend, profile, reminders, nextVaccine }
-    public enum Subject: Equatable, Sendable {
+public struct ChatReadPlan: Codable, Equatable, Sendable {
+    public enum Operation: String, Codable, CaseIterable, Sendable { case list, search, latest, count, total, summary, trend, profile, reminders, nextVaccine }
+    public enum Subject: Codable, Equatable, Sendable {
         case all, feeds, formula, breastMilkBottle, wet, dirty, diaperChange, weight, length, head, kind(EventKind)
 
         init?(key: String) {
@@ -116,13 +116,18 @@ public struct ChatReadPlan: Equatable, Sendable {
         return periods.first { $0.1.contains(where: text.contains) }?.0
     }
 
-    public static func followUp(_ text: String, previous: Self, now: Date = .now, calendar: Calendar = .current) -> Self? {
+    public static func followUpPeriod(_ text: String) -> String? {
         var stripped = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         for prefix in ["那","what about ", "how about ", "and "] where stripped.hasPrefix(prefix) { stripped.removeFirst(prefix.count); break }
         if stripped.hasSuffix("呢") { stripped.removeLast() }
         guard let p = period(stripped),
               periods.contains(where: { $0.1.contains(stripped) }) || stripped == p else { return nil }
-        guard let base = make(previous.operation, previous.subject, p, now, calendar) else { return nil }
+        return p
+    }
+
+    public static func followUp(_ text: String, previous: Self, now: Date = .now, calendar: Calendar = .current) -> Self? {
+        guard let p = followUpPeriod(text),
+              let base = make(previous.operation, previous.subject, p, now, calendar) else { return nil }
         if let old = previous.interval,
            old.start != calendar.startOfDay(for: old.start) || old.end != calendar.startOfDay(for: old.end) {
             // “Yesterday?” keeps the previous clock filter rather than silently querying all day.

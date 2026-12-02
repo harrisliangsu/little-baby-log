@@ -33,7 +33,6 @@ struct AIChatView: View {
     @AppStorage("chatSelectedModel") private var modelKey = ""
     @AppStorage("chatSelectedThinkingDepth") private var depthKey = AIThinkingDepth.automatic.rawValue
     @State private var proposals: [UUID: ChatWritePlan] = [:]
-    @State private var readPlans: [UUID: ChatReadPlan] = [:]
     @State private var sendAnchors: [UUID: Date] = [:]
 
     private var isScoped: Bool { mapping != nil || reminder || summaryTotal != nil }
@@ -428,14 +427,19 @@ struct AIChatView: View {
         }
         let hasWriteIntent = ChatMessageContext.hasWriteIntent(message.text)
         if !isScoped {
-            let previous = thread.messages.prefix(while: { $0.id != message.id }).reversed()
-                .filter { $0.role == .user && $0.isLocalOnly }.compactMap {
-                    readPlans[$0.id] ?? ChatReadPlan.parse($0.text, now: anchor)
-                }.first
-            let plan = ChatReadPlan.parse(message.text, now: anchor)
-                ?? previous.flatMap { ChatReadPlan.followUp(message.text, previous: $0, now: anchor) }
-            if let plan {
+            if let plan = ChatReadPlan.parse(message.text, now: anchor) {
                 finishRead(plan, message: message.id, anchor: anchor)
+                return
+            }
+            if ChatReadPlan.followUpPeriod(message.text) != nil {
+                if let previous = thread.localReadContext(before: message.id),
+                   let plan = ChatReadPlan.followUp(message.text, previous: previous, now: anchor) {
+                    finishRead(plan, message: message.id, anchor: anchor)
+                } else {
+                    desk.completeLocally(baby: babyID, message: message.id, text: language == .zh
+                        ? "你想查哪项记录？可以连同日期一起说，比如「昨天排便几次」。"
+                        : "Which records and date do you mean? For example, “how many bowel movements yesterday?”")
+                }
                 return
             }
             if let plan = ChatWritePlanner.local(message.text, now: anchor) {
@@ -581,8 +585,7 @@ struct AIChatView: View {
         guard baby.uuid == babyID, !baby.isDeleted else { return }
         do {
             let result = try ChatLocalRead.answer(plan, baby: baby, in: context, language: language, now: anchor)
-            readPlans[id] = plan
-            desk.completeLocally(baby: babyID, message: id, text: result)
+            desk.completeLocally(baby: babyID, message: id, text: result, readPlan: plan)
         } catch {
             desk.setDelivery(baby: babyID, id: id, delivery: .failed, failure: .unread)
         }

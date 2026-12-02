@@ -78,6 +78,59 @@ struct ChatLocalReadTests {
         }
     }
 
+    @Test func resumedFollowUpUsesLastValidatedProviderSubjectOrClarifies() throws {
+        let (_, context) = TestSupport.makeContext()
+        let baby = Baby.create(name: "Fixture", birthDate: TestSupport.utc(2025, 1, 1), in: context)
+        let id = try #require(baby.uuid)
+        let earlier = TestSupport.utc(2026, 6, 7, 10)
+        _ = LogEvent.create(kind: .bottle, for: baby, start: earlier, in: context)
+        for offset in [0.0, 60.0] {
+            let dirty = LogEvent.create(kind: .diaper, for: baby, start: earlier.addingTimeInterval(offset), in: context)
+            dirty.diaperKind = .dirty
+        }
+        try context.save()
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = AIChatHistoryFiles(directory: directory)
+        var history = try files.load(for: id)
+        var thread = history.active
+        let feeding = "今天喂奶几次"
+        let feedPlan = try #require(ChatReadPlan.parse(feeding, now: now, calendar: calendar))
+        let bowel = "今天排便多少次"
+        #expect(ChatReadPlan.parse(bowel, now: now, calendar: calendar) == nil)
+        let reply = Data(#"{"action":"read","operation":"count","subject":"dirty","period":"today"}"#.utf8)
+        let bowelPlan = try #require(ChatReadPlan.decodeTool(reply, now: now, calendar: calendar))
+        thread.messages = [
+            AIChatMessage(text: feeding, delivery: .sent, isLocalOnly: true, localReadPlan: feedPlan),
+            AIChatMessage(role: .assistant, text: "Feeding", delivery: .sent, isLocalOnly: true),
+            AIChatMessage(text: bowel, delivery: .sent, isLocalOnly: true, localReadPlan: bowelPlan),
+            AIChatMessage(role: .assistant, text: "Bowel movements", delivery: .sent, isLocalOnly: true)
+        ]
+        _ = history.update(thread)
+        try files.save(history)
+
+        let relaunched = try AIChatHistoryFiles(directory: directory).load(for: id)
+        let (resumed, prompt) = relaunched.active.addingDraft("昨天呢")
+        let previous = try #require(resumed.localReadContext(before: prompt))
+        let follow = try #require(ChatReadPlan.followUp("昨天呢", previous: previous, now: now, calendar: calendar))
+        #expect(follow.subject == .dirty)
+        let output = try ChatLocalRead.answer(follow, baby: baby, in: context, language: .zh, now: now, calendar: calendar)
+        #expect(output.contains("共 2 条记录"))
+        let wrong = try #require(ChatReadPlan.followUp("昨天呢", previous: feedPlan, now: now, calendar: calendar))
+        let wrongOutput = try ChatLocalRead.answer(wrong, baby: baby, in: context, language: .zh, now: now, calendar: calendar)
+        #expect(wrongOutput.contains("共 1 条记录"))
+
+        // Missing read metadata should not cause an older topic to win.
+        var legacy = resumed
+        legacy.messages[2].localReadPlan = nil
+        #expect(legacy.localReadContext(before: prompt) == nil)
+        let noMetadata = try JSONEncoder().encode(legacy)
+        let reopenedLegacy = try JSONDecoder().decode(AIChatThread.self, from: noMetadata)
+        #expect(reopenedLegacy.messages[2].text == bowel)
+        #expect(reopenedLegacy.localReadContext(before: prompt) == nil)
+    }
+
     @Test func nonexistentClockTimeDoesNotNormalizeToAnotherHour() throws {
         var local = Calendar(identifier: .gregorian)
         local.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))

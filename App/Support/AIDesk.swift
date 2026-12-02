@@ -158,11 +158,12 @@ final class AIDesk: ObservableObject {
     }
 
     /// These two messages stay on-device even when the user later continues this conversation with a provider.
-    func completeLocally(baby: UUID, message id: UUID, text: String) {
+    func completeLocally(baby: UUID, message id: UUID, text: String, readPlan: ChatReadPlan? = nil) {
         var thread = thread(for: baby)
         guard let index = thread.messages.firstIndex(where: { $0.id == id }),
               [.draft, .failed, .sending].contains(thread.messages[index].delivery) else { return }
         thread.messages[index].isLocalOnly = true
+        thread.messages[index].localReadPlan = readPlan
         thread.messages[index].delivery = .sent
         thread.messages[index].failure = nil
         thread.messages[index].records = []
