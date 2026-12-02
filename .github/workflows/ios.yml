@@ -30,7 +30,7 @@ jobs:
     name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
     # Use the verified Intel runner for both validation suites.
     runs-on: macos-26-intel
-    timeout-minutes: 115
+    timeout-minutes: 145
     strategy:
       fail-fast: false
       matrix:
@@ -222,7 +222,7 @@ jobs:
 
   # Uploads a build to App Store Connect only. It does not submit for App Store
   # review, Beta App Review, or an external TestFlight group.
-  # This recording UI update has a one-time internal upload from the 1.1.11 main head.
+  # This recording UI update has a one-time internal upload from the 1.1.12 main head.
   # Ordinary main pushes do not release a build.
   testflight-internal:
     name: Internal TestFlight upload
@@ -231,8 +231,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.before == 'a807c99019e16caa1aa7dfce387ab94f3047cc00' &&
-       startsWith(github.event.head_commit.message, '宝宝小记 1.1.12 (14): Recording UI and interactions'))
+       github.event.before == '673d2fde54371b401ba0a5e276144f389f1f917c' &&
+       startsWith(github.event.head_commit.message, '宝宝小记 1.1.13 (15): Record flows and data controls'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:

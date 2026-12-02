@@ -75,6 +75,7 @@ struct SettingsView: View {
     @State private var showImporter = false
     @State private var importDoorIsAssisted = false
     @State private var importRequest: ImportRequest?
+    @State private var pendingImportPreview: ImportRequest?
     @State private var manualTable: ManualImport?
     @State private var assistExcerpt: AssistExcerpt?
     @AppStorage("lastImportBatchID") private var lastImportBatch = ""
@@ -218,15 +219,15 @@ struct SettingsView: View {
             }
             .adoptedAppearance()
         }
-        .sheet(item: $manualTable) { table in
+        .sheet(item: $manualTable, onDismiss: presentPendingImportPreview) { table in
             ImportManualMapSheet(table: table.table) { file, source in
-                importRequest = ImportRequest(file: file, source: source)
+                pendingImportPreview = ImportRequest(file: file, source: source)
             }
             .adoptedAppearance()
         }
-        .sheet(item: $assistExcerpt) { excerpt in
+        .sheet(item: $assistExcerpt, onDismiss: presentPendingImportPreview) { excerpt in
             ImportAssistSheet(excerpt: excerpt.text) { file in
-                importRequest = ImportRequest(file: file, source: Data(excerpt.text.utf8))
+                pendingImportPreview = ImportRequest(file: file, source: Data(excerpt.text.utf8))
             }
             .adoptedAppearance()
         }
@@ -443,6 +444,7 @@ struct SettingsView: View {
                     undoLastImport()
                 }
             }
+            DataClearRecordsEntry(baby: babies.first { $0.uuid?.uuidString == selectedBabyID }, language: language)
         } header: {
             Text(language == .zh ? "你的数据" : "Your data")
         }
@@ -487,6 +489,12 @@ struct SettingsView: View {
     }
 
     // MARK: Export
+
+    private func presentPendingImportPreview() {
+        guard let request = pendingImportPreview else { return }
+        pendingImportPreview = nil
+        importRequest = request
+    }
 
     private func acceptImport(data: Data, filename: String) {
         if importDoorIsAssisted {

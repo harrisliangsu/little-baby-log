@@ -59,6 +59,8 @@ struct CareBoardWidgetView: View {
                 }
             }
         }
+        // Keep separate row Links; padding and other non-Link regions still open a record form.
+        .widgetURL(StartRouting.boardBackground(cards: entry.cards, size: size, babyID: entry.baby?.id)?.url)
         .widgetBackground()
     }
 }

@@ -1,6 +1,7 @@
 #if DEBUG
 import CoreData
 import UIKit
+import UserNotifications
 import os
 import BabyLogKit
 
@@ -23,6 +24,28 @@ enum DebugHooks {
 
     static func prepare() async {
         let arguments = ProcessInfo.processInfo.arguments
+        #if targetEnvironment(simulator)
+        // CI-only: a real UN notification delivered by the simulator, rather than a mock of a delegate method.
+        if arguments.contains("-lblUITestReminderTap"),
+           let babyID = try? PersistenceController.shared.viewContext.fetch(Baby.lblAllByCreation()).first?.uuid,
+           await ReminderScheduler.shared.requestPermissionIfNeeded() == .granted {
+            let center = UNUserNotificationCenter.current()
+            let id = "ui-test.cold-reminder-tap"
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            let content = UNMutableNotificationContent()
+            content.title = "Baby Log routing test"
+            content.body = "Open the wet diaper timeline"
+            content.categoryIdentifier = ReminderCategory.rule
+            content.userInfo = [ReminderUserInfoKey.babyID: babyID.uuidString,
+                                ReminderUserInfoKey.card: HomeCard.wet.rawValue]
+            let request = UNNotificationRequest(identifier: id, content: content,
+                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 18, repeats: false))
+            do {
+                try await center.add(request)
+                UserDefaults.standard.set(true, forKey: "lblTestReminderScheduled")
+            } catch { log.error("Debug test reminder: \(error.localizedDescription, privacy: .private)") }
+        }
+        #endif
         if arguments.contains("-lblInitializeCloudKitSchema") {
             print("LBL: -lblInitializeCloudKitSchema is ignored. Use -lbl-init-cloudkit-schema. The phone's private.sqlite is not opened.")
         }

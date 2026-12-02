@@ -131,6 +131,13 @@ public enum WidgetComposerKind: Equatable, Sendable {
 }
 
 public enum StartRouting {
+    /// A tap outside an individual widget row uses the first *visible* card, never another baby.
+    public static func boardBackground(cards: [HomeCard], size: WidgetSize, babyID: UUID?) -> DeepLink? {
+        guard let babyID else { return nil }
+        guard let first = WidgetBoard.fit(cards, size: size).shown.first else { return .today(babyID: babyID) }
+        return .start(first, babyID: babyID)
+    }
+
     public static func knownBaby(_ link: DeepLink, knownBabyIDs: Set<UUID>) -> Bool {
         guard let id = link.babyID else { return true }
         return knownBabyIDs.contains(id)

@@ -10,6 +10,7 @@ struct TodayView: View {
     @Binding var link: DeepLink?
     private let isTabActive: Bool
 
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
@@ -24,10 +25,10 @@ struct TodayView: View {
     @State private var editor: EditorTarget?
     @State private var nursing: NursingSheetItem?
     @State private var feedChoice = false
-    /// Same widget URL delivered twice (cold start plus a second open) must not stack another sheet.
-    @State private var openedLinkAt: (key: String, date: Date)?
+    @State private var chosenFeedCard: HomeCard?
     @State private var feedback = 0
-    @State private var timelineCard: HomeCard?
+    @Binding var timelineCard: HomeCard?
+    @State private var isVisible = false
     @State private var showingCatalog = false
     @State private var catalogSelection: RecordCatalogSheet.Selection?
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
@@ -46,10 +47,11 @@ struct TodayView: View {
     /// Re-read after writing: FetchedResults under a sheet may still show the previous snapshot.
     @State private var displayedEvents: [LogEvent]?
 
-    init(baby: Baby, day: Date, link: Binding<DeepLink?> = .constant(nil), isTabActive: Bool = true) {
+    init(baby: Baby, day: Date, link: Binding<DeepLink?> = .constant(nil), timelineCard: Binding<HomeCard?> = .constant(nil), isTabActive: Bool = true) {
         _baby = ObservedObject(wrappedValue: baby)
         self.day = day
         self.isTabActive = isTabActive
+        _timelineCard = timelineCard
         _link = link
         _running = FetchRequest(fetchRequest: LogEvent.requestRunning(baby: baby))
         _allEvents = FetchRequest(fetchRequest: LogEvent.requestAll(baby: baby))
@@ -211,13 +213,19 @@ struct TodayView: View {
             }
             .adoptedAppearance()
         }
-        .onAppear { WindowReorder.shared.setActive(allowsReorder, owner: reorderOwner) }
+        .onAppear {
+            isVisible = true
+            WindowReorder.shared.setActive(allowsReorder, owner: reorderOwner)
+        }
         .onChange(of: allowsReorder) { _, active in
             WindowReorder.shared.setActive(active, owner: reorderOwner)
         }
         .onChange(of: layoutJSON) { _, _ in WindowReorder.shared.cancel(owner: reorderOwner) }
         .onChange(of: baby.objectID) { _, _ in WindowReorder.shared.cancel(owner: reorderOwner) }
-        .onDisappear { WindowReorder.shared.setActive(false, owner: reorderOwner) }
+        .onDisappear {
+            isVisible = false
+            WindowReorder.shared.setActive(false, owner: reorderOwner)
+        }
         .sensoryFeedback(.success, trigger: feedback)
         .alert(language == .zh ? "无法更新计时" : "Couldn't update the timer",
                isPresented: Binding(get: { timerWriteError != nil }, set: { if !$0 { timerWriteError = nil } })) {
@@ -225,10 +233,12 @@ struct TodayView: View {
         } message: {
             Text(timerWriteError ?? "")
         }
-        .onChange(of: link, initial: true) { _, newLink in
-            guard let newLink else { return }
+        .task(id: deliverableLink?.url) {
+            // MainTabView retains its hidden tabs. An off-screen Today (or yesterday’s Today
+            // during a midnight resume) must not clear this before its active instance can present.
+            guard !Task.isCancelled, let destination = deliverableLink else { return }
             link = nil
-            open(newLink)
+            open(destination)
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSManagedObjectContextDidSave, object: context)) { _ in
             savedRecords += 1
@@ -257,10 +267,15 @@ struct TodayView: View {
                 .interactiveDismissDisabled(true)
                 .adoptedAppearance()
         }
-        .sheet(isPresented: $feedChoice) {
+        .sheet(isPresented: $feedChoice, onDismiss: {
+            if let card = chosenFeedCard {
+                chosenFeedCard = nil
+                editor = .card(card)
+            }
+        }) {
             FeedingMethodSheet(babyName: baby.displayName) { card in
+                chosenFeedCard = card
                 feedChoice = false
-                DispatchQueue.main.async { editor = .card(card) }
             }
             .adoptedAppearance()
         }
@@ -324,56 +339,30 @@ struct TodayView: View {
 
     // MARK: Actions
 
-    /// `littlebabylog://` links from widgets: the editor for a kind, or the nursing timer.
-    private func open(_ link: DeepLink) {
-        if let kind = StartRouting.composer(for: link) {
-            let key = link.url.absoluteString
-            if let opened = openedLinkAt, opened.key == key, Date().timeIntervalSince(opened.date) < 1.5 {
-                return
-            }
-            openedLinkAt = (key, .now)
-            presentComposer(kind)
-            return
-        }
-        let present: () -> Void
-        switch link {
-        case .today:
-            return
-        case .start:
-            return
-        case .timeline(let card, _):
-            present = { timelineCard = card }
-        case .nursing, .log(.breastfeed, _):
-            present = { startNursing() }
-        case .log(let kind, _):
-            present = { editor = .new(kind) }
-        }
-        if editor != nil || nursing != nil {
-            // Replace whatever sheet is up; SwiftUI can't swap one sheet for another in a single update.
-            editor = nil
-            nursing = nil
-            DispatchQueue.main.async(execute: present)
-        } else {
-            present()
-        }
+    private var deliverableLink: DeepLink? {
+        guard isVisible, isTabActive, timelineCard == nil, scenePhase == .active, Calendar.current.isDateInToday(day),
+              editor == nil, nursing == nil, !feedChoice, !showingCatalog,
+              !showAIDraft, !showHomeCards, reminderCard == nil else { return nil }
+        return link
     }
 
-    private func presentComposer(_ kind: WidgetComposerKind) {
-        let present: () -> Void = {
-            switch kind {
-            case .feedingChoice:
-                feedChoice = true
-            case .editor(let card):
-                editor = .card(card)
+    /// Called only on an active Today, with no other local sheet competing for presentation.
+    private func open(_ link: DeepLink) {
+        switch link {
+        case .today:
+            timelineCard = nil
+        case .start:
+            guard let composer = StartRouting.composer(for: link) else { return }
+            switch composer {
+            case .feedingChoice: feedChoice = true
+            case .editor(let card): editor = .card(card)
             }
-        }
-        if editor != nil || feedChoice || nursing != nil {
-            editor = nil
-            feedChoice = false
-            nursing = nil
-            DispatchQueue.main.async(execute: present)
-        } else {
-            present()
+        case .timeline(let card, _):
+            timelineCard = card
+        case .nursing, .log(.breastfeed, _):
+            startNursing()
+        case .log(let kind, _):
+            editor = .new(kind)
         }
     }
 

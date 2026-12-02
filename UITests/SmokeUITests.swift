@@ -1041,9 +1041,14 @@ final class SmokeUITests: XCTestCase {
         app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
         app.launch()
         createBabyNamed("Record accessories")
+        func revealAccessory(_ control: XCUIElement) {
+            for _ in 0..<3 where !control.isHittable { app.swipeUp() }
+            for _ in 0..<3 where !control.isHittable { app.swipeDown() }
+            XCTAssertTrue(control.isHittable)
+        }
         openCatalogueItem("add-solids")
         let addFood = app.buttons["solids-add"]
-        revealFormControl(addFood)
+        revealAccessory(addFood)
         XCTAssertTrue(addFood.isHittable)
         let addFrame = addFood.frame
         addFood.tap()
@@ -1054,7 +1059,7 @@ final class SmokeUITests: XCTestCase {
         shot("audit-record-add-food-sheet")
         app.buttons["record-name-cancel"].tap()
         XCTAssertTrue(name.waitForNonExistence(timeout: 6))
-        revealFormControl(addFood)
+        revealAccessory(addFood)
         XCTAssertEqual(addFood.frame.midY, addFrame.midY, accuracy: 3)
         addFood.tap()
         XCTAssertTrue(name.waitForExistence(timeout: 6))
@@ -1067,7 +1072,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "solids-item-")).firstMatch.exists)
 
         let end = app.buttons["add-record-end"]
-        revealFormControl(end)
+        revealAccessory(end)
         end.tap()
         let endDone = app.buttons["record-end-done"]
         XCTAssertTrue(endDone.waitForExistence(timeout: 6))
@@ -1076,7 +1081,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(endDone.waitForNonExistence(timeout: 6))
         XCTAssertTrue(tapSave("solids name").waitForNonExistence(timeout: 6))
         openCatalogueItem("add-solids")
-        revealFormControl(addFood)
+        revealAccessory(addFood)
         addFood.tap()
         let recent = app.buttons["record-name-recent-0"]
         XCTAssertTrue(recent.waitForExistence(timeout: 6))
@@ -1088,7 +1093,7 @@ final class SmokeUITests: XCTestCase {
 
         openCatalogueItem("add-medicine")
         let medicine = app.buttons["medicine-select"]
-        revealFormControl(medicine)
+        revealAccessory(medicine)
         medicine.tap()
         XCTAssertTrue(name.waitForExistence(timeout: 6))
         name.tap()
@@ -1750,6 +1755,20 @@ final class SmokeUITests: XCTestCase {
         let importer = app.descendants(matching: .any)["import-ordinary"]
         XCTAssertTrue(importer.waitForExistence(timeout: 4), "import-ordinary")
         shot("review-23-sync-import")
+        let clear = app.buttons["settings-clear-records"]
+        for _ in 0..<5 where !clear.isHittable { app.swipeUp() }
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+        let allRecords = app.buttons["clear-records-all"]
+        let reviewClear = app.buttons["clear-records-review"]
+        XCTAssertTrue(allRecords.waitForExistence(timeout: 8))
+        XCTAssertFalse(reviewClear.isEnabled)
+        allRecords.tap()
+        XCTAssertTrue(reviewClear.isEnabled)
+        shot("review-23b-clear-records-preview")
+        app.navigationBars.buttons["关闭"].tap()
+        XCTAssertTrue(reviewClear.waitForNonExistence(timeout: 5))
+
 
         openWidgetPreview()
         assertWidgetSample("widget-sample-small-1", cards: ["breast"])

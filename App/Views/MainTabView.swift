@@ -23,13 +23,14 @@ struct MainTabView: View {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
     }
     @State private var tab: MainTab = .today
+    @State private var timelineCard: HomeCard?
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
                 NavigationStack {
                     TodayView(
-                        baby: baby, day: day, link: $link,
+                        baby: baby, day: day, link: $link, timelineCard: $timelineCard,
                         isTabActive: tab == .today && !voice.isPresented && !showChat && !showVoiceNotice
                     )
                         .id(day)
@@ -102,7 +103,16 @@ struct MainTabView: View {
             }
         }
         .onChange(of: link, initial: true) { _, newLink in
-            if newLink != nil { tab = .today }
+            guard let newLink else { return }
+            tab = .today
+            // Pop a category drill-down before opening an external sheet on the Today root.
+            // A retained/covered root view is not a valid presentation host.
+            switch newLink {
+            case .timeline(let target, _) where target == timelineCard:
+                link = nil
+            default:
+                timelineCard = nil
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refreshDay() }

@@ -31,25 +31,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let content = response.notification.request.content
-        let action: ReminderResponse.Action
-        switch response.actionIdentifier {
-        case UNNotificationDefaultActionIdentifier: action = .open
-        case ReminderCategory.startLeft: action = .startLeft
-        case ReminderCategory.startRight: action = .startRight
-        case ReminderCategory.snooze: action = .snooze
-        case ReminderCategory.done: action = .done
-        case ReminderCategory.openLog: action = .openLog
-        default: action = .other
-        }
-        let reminder = ReminderResponse(
-            action: action,
-            title: content.title,
-            body: content.body,
-            categoryIdentifier: content.categoryIdentifier,
-            userInfo: ReminderScheduler.stringInfo(content.userInfo)
-        )
-        await ReminderResponder.handle(reminder)
+        let payload = ReminderResponse(response)
+        await ReminderResponder.handle(payload)
     }
 
     func application(
@@ -66,12 +49,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     private static let log = Logger(subsystem: "app.littlebabylog", category: "sharing")
 
-    /// Cold launch from a share invitation link.
+    /// Cold foreground entry can deliver the notification to the connecting scene before SwiftUI mounts.
     func scene(
         _ scene: UIScene,
         willConnectTo session: UISceneSession,
         options connectionOptions: UIScene.ConnectionOptions
     ) {
+        if let response = connectionOptions.notificationResponse {
+            let payload = ReminderResponse(response)
+            // Background actions remain exclusively the notification delegate's responsibility.
+            if payload.action == .open || payload.action == .openLog {
+                Task { @MainActor in await ReminderResponder.handle(payload) }
+            }
+        }
         if let metadata = connectionOptions.cloudKitShareMetadata {
             accept(metadata)
         }

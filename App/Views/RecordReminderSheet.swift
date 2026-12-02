@@ -13,8 +13,15 @@ struct RecordReminderSheet: View {
     @State private var title: String
     @State private var customDelay = RecordReminderDelay(minutes: 30)
     @State private var timing = Timing.halfHour
-    @State private var showAdvanced = false
-    @State private var showTimingChoices = false
+    private enum Panel: String, Identifiable {
+        case timing, custom, advanced
+        var id: String { rawValue }
+    }
+    @State private var panel: Panel?
+    @State private var nextPanel: Panel?
+    @State private var editedDelay = RecordReminderDelay(minutes: 30)
+    @State private var editedTitle = ""
+    @State private var editedAlarm = false
     @State private var useSystemAlarm = false
     @State private var saving = false
     @State private var failure: OneShotRecordReminder.Failure?
@@ -35,14 +42,14 @@ struct RecordReminderSheet: View {
             Form {
                 Section {
                     Button {
-                        showTimingChoices.toggle()
+                        panel = .timing
                     } label: {
                         HStack {
                             Text(language == .zh ? "提醒我" : "Remind me")
                             Spacer()
                             Text(timing.label(language))
                                 .foregroundStyle(.secondary)
-                            Image(systemName: showTimingChoices ? "chevron.up" : "chevron.down")
+                            Image(systemName: "chevron.right")
                                 .font(.footnote.weight(.semibold))
                                 .accessibilityHidden(true)
                         }
@@ -52,12 +59,6 @@ struct RecordReminderSheet: View {
                     .accessibilityLabel(language == .zh ? "提醒我" : "Remind me")
                     .accessibilityIdentifier("record-reminder-timing")
                     .accessibilityValue(timing.label(language))
-                    if showTimingChoices {
-                        timingOptions
-                    }
-                    if timing == .custom {
-                        customTiming
-                    }
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         if let fireDate = delay.fireDate(after: context.date) {
                             let time = fireDate.formatted(date: .abbreviated, time: .shortened)
@@ -73,30 +74,20 @@ struct RecordReminderSheet: View {
                     }
                 }
                 Section {
-                    DisclosureGroup(isExpanded: $showAdvanced) {
-                        TextField(language == .zh ? "提醒内容" : "Reminder message", text: $title)
-                            .accessibilityIdentifier("record-reminder-text")
-                        if OneShotRecordReminder.supportsSystemAlarm {
-                            Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $useSystemAlarm)
-                                .accessibilityIdentifier("record-reminder-alarm")
-                            if useSystemAlarm {
-                                Text(language == .zh
-                                     ? "闹钟可在静音或专注模式下响铃。"
-                                     : "An alarm can sound in Silent mode or Focus.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else {
-                            Text(language == .zh
-                                 ? "系统闹钟需要 iOS 26 或更高版本。"
-                                 : "System alarms require iOS 26 or later.")
-                                .font(.footnote)
+                    Button {
+                        editedTitle = title
+                        editedAlarm = useSystemAlarm
+                        panel = .advanced
+                    } label: {
+                        HStack {
+                            Text(language == .zh ? "高级设置" : "Advanced settings")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
-                    } label: {
-                        Text(language == .zh ? "高级设置" : "Advanced settings")
-                            .accessibilityIdentifier("record-reminder-advanced")
+                        .frame(minHeight: 44)
                     }
+                    .accessibilityIdentifier("record-reminder-advanced")
                 }
                 if let errorText {
                     Section {
@@ -125,14 +116,99 @@ struct RecordReminderSheet: View {
                 }
             }
         }
+        .sheet(item: $panel, onDismiss: {
+            if let nextPanel {
+                self.nextPanel = nil
+                panel = nextPanel
+            }
+        }) { item in
+            NavigationStack {
+                Group {
+                    switch item {
+                    case .timing: timingPage
+                    case .custom: customPage
+                    case .advanced: advancedPage
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(UICopy.t(.cancel, language)) { panel = nil }
+                            .accessibilityIdentifier("record-reminder-panel-cancel")
+                    }
+                }
+            }
+            .adoptedAppearance()
+        }
         .interactiveDismissDisabled(saving)
+    }
+
+    private var timingPage: some View {
+        Form {
+            Section { timingOptions }
+        }
+        .themedList()
+        .navigationTitle(language == .zh ? "提醒时间" : "Reminder time")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var customPage: some View {
+        Form { Section { customTiming } }
+            .themedList()
+            .navigationTitle(language == .zh ? "自定义时长" : "Custom delay")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(UICopy.t(.done, language)) {
+                        customDelay = editedDelay
+                        timing = .custom
+                        panel = nil
+                    }
+                    .disabled(editedDelay.interval == nil)
+                    .accessibilityIdentifier("record-reminder-timing-done")
+                }
+            }
+    }
+
+    private var advancedPage: some View {
+        Form {
+            Section {
+                TextField(language == .zh ? "提醒内容" : "Reminder message", text: $editedTitle)
+                    .accessibilityIdentifier("record-reminder-text")
+                if OneShotRecordReminder.supportsSystemAlarm {
+                    Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $editedAlarm)
+                        .accessibilityIdentifier("record-reminder-alarm")
+                }
+            } footer: {
+                if !OneShotRecordReminder.supportsSystemAlarm {
+                    Text(language == .zh ? "系统闹钟需要 iOS 26 或更高版本。" : "System alarms require iOS 26 or later.")
+                }
+            }
+        }
+        .themedList()
+        .navigationTitle(language == .zh ? "高级设置" : "Advanced settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(UICopy.t(.done, language)) {
+                    title = editedTitle
+                    useSystemAlarm = editedAlarm
+                    panel = nil
+                }
+                    .accessibilityIdentifier("record-reminder-advanced-done")
+            }
+        }
     }
 
     private var timingOptions: some View {
         ForEach(Timing.allCases, id: \.self) { choice in
             Button {
-                timing = choice
-                showTimingChoices = false
+                if choice == .custom {
+                    editedDelay = customDelay
+                    nextPanel = .custom
+                } else {
+                    timing = choice
+                }
+                panel = nil
             } label: {
                 HStack {
                     Text(choice.label(language))
@@ -176,15 +252,15 @@ struct RecordReminderSheet: View {
 
     @ViewBuilder
     private var customTiming: some View {
-        Picker(language == .zh ? "天" : "Days", selection: $customDelay.days) {
+        Picker(language == .zh ? "天" : "Days", selection: $editedDelay.days) {
             ForEach(RecordReminderDelay.dayRange, id: \.self) { Text($0.formatted()).tag($0) }
         }
         .accessibilityIdentifier("record-reminder-days")
-        Picker(language == .zh ? "小时" : "Hours", selection: $customDelay.hours) {
+        Picker(language == .zh ? "小时" : "Hours", selection: $editedDelay.hours) {
             ForEach(RecordReminderDelay.hourRange, id: \.self) { Text($0.formatted()).tag($0) }
         }
         .accessibilityIdentifier("record-reminder-hours")
-        Picker(language == .zh ? "分钟" : "Minutes", selection: $customDelay.minutes) {
+        Picker(language == .zh ? "分钟" : "Minutes", selection: $editedDelay.minutes) {
             ForEach(RecordReminderDelay.minuteRange, id: \.self) { Text($0.formatted()).tag($0) }
         }
         .accessibilityIdentifier("record-reminder-minutes")

@@ -297,6 +297,7 @@ public enum UICopy {
         case "Enter the amount pumped.": return Key.enterPump.zh
         case "Enter at least one measurement.": return Key.enterGrowth.zh
         case "Enter the medicine name.": return Key.enterMedicine.zh
+        case "Enter a valid solids amount.": return "请输入有效的勺数或水量。"
         case "Enter a valid temperature.": return "请输入有效的体温。"
         case "Enter a name.": return "请输入名称。"
         case "Enter a note.": return "请输入备忘内容。"

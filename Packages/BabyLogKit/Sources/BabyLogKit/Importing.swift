@@ -122,6 +122,7 @@ public struct KnownBaby: Equatable, Sendable {
 public struct KnownEvent: Equatable, Sendable {
     public var babyID: UUID
     public var externalID: String?
+    public var nativeRecordID: String? = nil
     public var kind: EventKind
     public var start: Date
     public var end: Date?
@@ -253,6 +254,11 @@ public enum StandardImporter {
         return parseCSV(text)
     }
 
+    /// Distinguish same-name source babies when a file supplies their identities.
+    public static func assignmentKey(_ field: ImportField) -> String {
+        field.babyId.map { "baby-id:" + $0.uuidString.lowercased() } ?? normalizedName(field.babyName)
+    }
+
     public static func plan(
         file: ImportFile,
         babies: [KnownBaby],
@@ -262,9 +268,18 @@ public enum StandardImporter {
     ) -> [PlannedImport] {
         let validBabyIDs = Set(babies.map(\.id))
         let byName = Dictionary(grouping: babies) { normalizedName($0.name) }
-        var externalIDs = Set(events.compactMap { event in
-            event.externalID.map { ExternalKey(babyID: event.babyID, value: $0) }
-        })
+        var sourceIDsByName: [String: Set<UUID>] = [:]
+        for row in file.rows {
+            if let id = row.field.babyId {
+                sourceIDsByName[normalizedName(row.field.babyName), default: []].insert(id)
+            }
+        }
+        var externalIDs = Set<ExternalKey>()
+        for event in events {
+            for id in [event.externalID, event.nativeRecordID].compactMap({ $0 }) {
+                externalIDs.insert(ExternalKey(babyID: event.babyID, value: id))
+            }
+        }
         var indexed = Dictionary(grouping: events) { event in
             EventKey(babyID: event.babyID, kind: event.kind.rawValue, second: second(event.start))
         }
@@ -279,8 +294,8 @@ public enum StandardImporter {
             let field = row.field
             let name = normalizedName(field.babyName)
             let exact = field.babyId.flatMap { validBabyIDs.contains($0) ? $0 : nil }
-            let assigned = assign[name].flatMap { validBabyIDs.contains($0) ? $0 : nil }
-            let matches = byName[name] ?? []
+            let assigned = assign[assignmentKey(field)].flatMap { validBabyIDs.contains($0) ? $0 : nil }
+            let matches = (sourceIDsByName[name]?.count ?? 0) > 1 ? [] : byName[name] ?? []
             guard let babyID = exact ?? assigned ?? (matches.count == 1 ? matches.first?.id : nil) else {
                 return PlannedImport(line: row.line, action: .unmappedBaby, problems: row.problems + [.unmappedBaby], babyID: nil)
             }
@@ -296,7 +311,8 @@ public enum StandardImporter {
                 indexed[EventKey(babyID: babyID, kind: kind.rawValue, second: bucket + Double(offset)), default: []]
                     .contains {
                         // Distinct source identifiers mark independently recorded events.
-                        (field.externalId == nil || $0.externalID == nil || $0.externalID == field.externalId)
+                        let existingID = $0.externalID ?? (field.externalId?.hasPrefix("littlebabylog:") == true ? $0.nativeRecordID : nil)
+                        return (field.externalId == nil || existingID == nil || existingID == field.externalId)
                             && samePayload($0, start: start, field: field)
                     }
             }
@@ -353,7 +369,7 @@ public enum StandardImporter {
         guard let headerLine = lines.first else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
         let header = parseCSVLine(headerLine)
         if matchesAppExport(header) {
-            return parseAppExport(lines.dropFirst())
+            return parseAppExport(lines.dropFirst(), header: header)
         }
         guard matchesStandardCSV(header) else { return ImportFile(rows: [], fileProblems: [.missingHeader]) }
         let dates = DateReader()
@@ -370,7 +386,7 @@ public enum StandardImporter {
     }
 
     static func matchesAppExport(_ header: [String]) -> Bool {
-        header == CSVExporter.columns || header == CSVExporter.legacyColumns
+        header == CSVExporter.columns || header == CSVExporter.measurementColumns || header == CSVExporter.legacyColumns
     }
 
     static func matchesStandardCSV(_ header: [String]) -> Bool {
@@ -378,9 +394,9 @@ public enum StandardImporter {
         return keys.count == header.count && (keys == Set(columns) || keys == Set(legacyColumns))
     }
 
-    /// The original human-readable export contains events, but no stable baby/event IDs.
-    /// Restore supported event fields by name; this is not a complete device backup.
-    private static func parseAppExport(_ rows: ArraySlice<String>) -> ImportFile {
+    /// Current exports carry baby/record IDs. Older headers remain name/payload-based.
+    /// This format contains records, not complete device backups.
+    private static func parseAppExport(_ rows: ArraySlice<String>, header: [String]) -> ImportFile {
         let dates = DateReader()
         let records = rows.enumerated().compactMap { offset, line -> ImportRow? in
             if line.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
@@ -397,8 +413,12 @@ public enum StandardImporter {
                 "medicine": cell(16), "dose": cell(17), "notes": cell(18),
                 "temperatureC": cell(19), "activityName": cell(20),
             ]
+            if header == CSVExporter.columns {
+                fields["babyId"] = cell(21)
+                fields["externalId"] = cell(22)
+            }
             // Undo the export's spreadsheet cell guard only for the app's own columns.
-            for key in ["babyName", "food", "medicine", "dose", "notes", "activityName"] {
+            for key in ["babyName", "food", "medicine", "dose", "notes", "activityName", "externalId"] {
                 if let value = fields[key] as? String, value.first == "'" {
                     let literal = String(value.dropFirst())
                     if CSVExporter.guarded(literal) == value { fields[key] = literal }

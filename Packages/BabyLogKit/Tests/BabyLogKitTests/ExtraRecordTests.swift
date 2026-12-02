@@ -35,11 +35,15 @@ struct ExtraRecordTests {
         #expect(file.fileProblems.isEmpty)
         #expect(file.rows.allSatisfy { !$0.blocksImport })
         #expect(file.rows.compactMap { $0.field.kind } == newKinds)
-        let id = try #require(baby.uuid)
+        // Round-trip to a fresh store; re-importing into the source should add nothing.
+        let (_, destination) = TestSupport.makeContext()
+        let target = Baby.create(name: "Ada", birthDate: start, in: destination)
+        try destination.save()
+        let id = try #require(target.uuid)
         let plan = StandardImporter.plan(file: file, babies: [KnownBaby(id: id, name: "Ada")], events: [], assign: [:])
-        let result = try ImportCommit.apply(file: file, plan: plan, babies: [id: baby], in: context)
+        let result = try ImportCommit.apply(file: file, plan: plan, babies: [id: target], in: destination)
         #expect(result.inserted == 8)
-        let imported = try context.fetch(LogEvent.requestAll(baby: baby)).filter { $0.importBatchID == result.batchID }
+        let imported = try destination.fetch(LogEvent.requestAll(baby: target)).filter { $0.importBatchID == result.batchID }
         #expect(imported.count == 8)
         for row in rows {
             let restored = try #require(imported.first { $0.kind == row.kind })

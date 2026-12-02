@@ -10,7 +10,10 @@ public enum CSVExporter {
         "Medicine", "Dose", "Notes",
     ]
 
-    public static let columns = legacyColumns + ["Temperature (°C)", "Name"]
+    static let measurementColumns = legacyColumns + ["Temperature (°C)", "Name"]
+    public static let columns = measurementColumns + ["Baby ID", "Record ID"]
+
+    static func recordID(_ uuid: UUID) -> String { "littlebabylog:" + uuid.uuidString.lowercased() }
 
     /// RFC 4180 quoting (CRLF line endings); ISO-8601 dates with offset; text fields starting with
     /// `= + - @` (or tab/CR) get a leading `'` (formula injection). Rows are sorted by start date ascending.
@@ -65,6 +68,9 @@ public enum CSVExporter {
                 break
             }
             row[18] = guarded(event.notes ?? "")
+            row[21] = event.baby?.uuid?.uuidString ?? ""
+            // Preserve an imported source ID across exports, including on a second device.
+            row[22] = guarded(event.externalID ?? event.uuid.map(recordID) ?? "")
             lines.append(row.map(field).joined(separator: ","))
         }
         return lines.joined(separator: "\r\n") + "\r\n"

@@ -336,23 +336,43 @@ struct EventEditorView: View {
     }
 
     private var solidsFields: some View {
-        Section {
-            TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
-            optionalEndRow
-            ForEach(currentFoods) { item in
-                accessoryRow(
-                    item.name,
-                    value: item.spoons.map { $0.formatted() + (language == .zh ? " 勺" : " spoons") },
-                    identifier: "solids-item-\(item.id)"
-                ) { openAccessory(.food(item)) }
+        Group {
+            Section {
+                TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
+                optionalEndRow
             }
-            accessoryRow(language == .zh ? "添加食物" : "Add food",
-                         icon: "plus", identifier: "solids-add") {
-                openAccessory(.food(nil))
+            .themedSection()
+            Section {
+                ForEach(currentFoods) { item in
+                    accessoryRow(
+                        item.name,
+                        value: item.spoons.map { $0.formatted() + (language == .zh ? " 勺" : " spoons") },
+                        identifier: "solids-item-\(item.id)"
+                    ) { openAccessory(.food(item)) }
+                }
+                TextField(language == .zh ? "水 ml" : "Water ml", value: $draft.solids.waterML, format: .number)
+                    .keyboardType(.decimalPad)
+                    .accessibilityIdentifier("solids-water")
+                saveError
+            } header: {
+                HStack {
+                    Text(language == .zh ? "食物" : "Foods")
+                    Spacer()
+                    Button {
+                        openAccessory(.food(nil))
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(language == .zh ? "添加食物" : "Add food")
+                    .accessibilityIdentifier("solids-add")
+                }
+                .textCase(nil)
             }
-            TextField(language == .zh ? "水 ml" : "Water ml", value: $draft.solids.waterML, format: .number)
-                .accessibilityIdentifier("solids-water")
-            saveError
+            .themedSection()
         }
     }
 
@@ -871,7 +891,10 @@ private struct InlineAmountEditor: View {
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("formula-amount-label")
             }
-            HStack(spacing: 4) {
+            let amountLayout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 4))
+            amountLayout {
                 TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
                     .font(.system(size: max(40, amountTextSize), weight: .semibold, design: .rounded))
@@ -880,49 +903,51 @@ private struct InlineAmountEditor: View {
                     .focused($focused)
                     .frame(minWidth: 56, minHeight: 56)
                     .accessibilityIdentifier("bottle-amount")
-                Button {
-                    apply(0)
-                    focused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(text.isEmpty)
-                .opacity(text.isEmpty ? 0 : 1)
-                .accessibilityHidden(text.isEmpty)
-                .accessibilityIdentifier("bottle-amount-clear")
-                .accessibilityLabel(language == .zh ? "清空奶量" : "Clear amount")
-                Menu {
-                    ForEach(VolumeUnit.allCases) { choice in
-                        Button {
-                            unit = choice
-                        } label: {
-                            if unit == choice {
-                                Label(choice.label(language), systemImage: "checkmark")
-                            } else {
-                                Text(choice.label(language))
+                HStack(spacing: 4) {
+                    Button {
+                        apply(0)
+                        focused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(text.isEmpty)
+                    .opacity(text.isEmpty ? 0 : 1)
+                    .accessibilityHidden(text.isEmpty)
+                    .accessibilityIdentifier("bottle-amount-clear")
+                    .accessibilityLabel(language == .zh ? "清空奶量" : "Clear amount")
+                    Menu {
+                        ForEach(VolumeUnit.allCases) { choice in
+                            Button {
+                                unit = choice
+                            } label: {
+                                if unit == choice {
+                                    Label(choice.label(language), systemImage: "checkmark")
+                                } else {
+                                    Text(choice.label(language))
+                                }
                             }
+                            .accessibilityIdentifier("bottle-unit-\(choice.rawValue)")
                         }
-                        .accessibilityIdentifier("bottle-unit-\(choice.rawValue)")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(unit.symbol).font(.subheadline.weight(.medium))
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(unit.symbol).font(.subheadline.weight(.medium))
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("bottle-unit")
-                .accessibilityLabel(language == .zh ? "单位：\(unit.symbol)" : "Unit: \(unit.symbol)")
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("bottle-unit")
+                    .accessibilityLabel(language == .zh ? "单位：\(unit.symbol)" : "Unit: \(unit.symbol)")
 
-                if amountLabel != nil {
-                    stepButton(delta: -10, icon: "chevron.down", identifier: "bottle-amount-down")
-                    stepButton(delta: 10, icon: "chevron.up", identifier: "bottle-amount-up")
+                    if amountLabel != nil {
+                        stepButton(delta: -10, icon: "chevron.down", identifier: "bottle-amount-down")
+                        stepButton(delta: 10, icon: "chevron.up", identifier: "bottle-amount-up")
+                    }
                 }
             }
             if !shortcuts.isEmpty {

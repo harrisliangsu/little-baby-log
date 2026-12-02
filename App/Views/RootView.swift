@@ -14,6 +14,7 @@ extension EnvironmentValues {
 }
 
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
@@ -75,17 +76,29 @@ struct RootView: View {
                  : "Save or cancel the open record, recording, or AI action before switching babies or opening a new page.")
         }
         .background(alignment: .topLeading) { AppearanceSchemeProbe() }
+        #if DEBUG && targetEnvironment(simulator)
+        .background {
+            if ProcessInfo.processInfo.arguments.contains("-lblUITestReminderTap") { ReminderScheduledProbe() }
+        }
+        #endif
         .onOpenURL { url in
-            if let link = DeepLink(url: url) { open(link) }
+            if let link = DeepLink(url: url) { DeepLinkRouter.open(link) }
         }
         // A tapped reminder notification asks for Today (see `ReminderResponder`). The link may have been parked
         // before this view existed, so also look when it appears.
         .onReceive(NotificationCenter.default.publisher(for: DeepLinkRouter.didReceiveLink)) { _ in
-            if let link = DeepLinkRouter.take() { open(link) }
+            deliverPendingLink()
         }
-        .task {
-            if let link = DeepLinkRouter.take() { open(link) }
-        }
+        .onChange(of: scenePhase, initial: true) { _, _ in deliverPendingLink() }
+        .onChange(of: selectedBaby?.uuid) { _, _ in deliverPendingLink() }
+    }
+
+    private func deliverPendingLink() {
+        // Launch callbacks may arrive before the window is active or before @FetchRequest has its baby.
+        // Leave the request parked until it can actually be routed; do not consume it during onboarding.
+        guard scenePhase == .active, selectedBaby != nil,
+              let link = DeepLinkRouter.take() else { return }
+        open(link)
     }
 
     private func createBaby(name: String, birthDate: Date) {
@@ -163,3 +176,17 @@ private struct AppearanceSchemeProbe: View {
     RootView()
         .previewEnvironment()
 }
+
+
+#if DEBUG && targetEnvironment(simulator)
+private struct ReminderScheduledProbe: View {
+    @AppStorage("lblTestReminderScheduled") private var scheduled = false
+
+    var body: some View {
+        if scheduled {
+            Color.clear.frame(width: 4, height: 4).accessibilityElement()
+                .accessibilityLabel("Scheduled").accessibilityIdentifier("test-reminder-scheduled")
+        }
+    }
+}
+#endif

@@ -7,15 +7,41 @@ import BabyLogKit
 
 /// What a tapped notification (or one of its buttons) carries, as plain Sendable values.
 struct ReminderResponse: Sendable {
-    enum Action: Sendable {
+    enum Action: Equatable, Sendable {
         case open, startLeft, startRight, snooze, done, openLog, other
     }
 
+    struct Delivery: Hashable, Sendable {
+        var requestID: String
+        var deliveredAt: Date
+        var actionID: String
+    }
+    var delivery: Delivery
     var action: Action
     var title: String
     var body: String
     var categoryIdentifier: String
     var userInfo: [String: String]
+
+    init(_ response: UNNotificationResponse) {
+        let notification = response.notification
+        let content = notification.request.content
+        delivery = Delivery(requestID: notification.request.identifier, deliveredAt: notification.date,
+                            actionID: response.actionIdentifier)
+        switch response.actionIdentifier {
+        case UNNotificationDefaultActionIdentifier: action = .open
+        case ReminderCategory.startLeft: action = .startLeft
+        case ReminderCategory.startRight: action = .startRight
+        case ReminderCategory.snooze: action = .snooze
+        case ReminderCategory.done: action = .done
+        case ReminderCategory.openLog: action = .openLog
+        default: action = .other
+        }
+        title = content.title
+        body = content.body
+        categoryIdentifier = content.categoryIdentifier
+        userInfo = ReminderScheduler.stringInfo(content.userInfo)
+    }
 }
 
 /// A `littlebabylog://` link waiting for the UI, for when a notification tap launches the app: the link can be
@@ -42,14 +68,27 @@ enum DeepLinkRouter {
 enum ReminderResponder {
     private static let log = Logger(subsystem: "app.littlebabylog", category: "reminders")
 
+    private static var recentForegroundDeliveries: [ReminderResponse.Delivery] = []
+
     static func handle(_ response: ReminderResponse) async {
+        if response.action == .open || response.action == .openLog {
+            // A cold foreground tap can be delivered through BOTH the scene and the notification
+            // delegate. Identify the delivered occurrence (not just its repeating request ID).
+            guard !recentForegroundDeliveries.contains(response.delivery) else { return }
+            recentForegroundDeliveries.append(response.delivery)
+            if recentForegroundDeliveries.count > 16 { recentForegroundDeliveries.removeFirst() }
+            let link = ReminderTapRouting.destination(info: response.userInfo, openRecord: response.action == .openLog)
+            DeepLinkRouter.open(link)
+            return
+        }
+        guard response.action != .other else { return }
         // A cold launch for a notification action can reach us before the app's own startup has run.
         AppServices.start()
         let babyID = response.userInfo[ReminderUserInfoKey.babyID].flatMap(UUID.init(uuidString:))
 
         switch response.action {
         case .open, .openLog:
-            DeepLinkRouter.open(Self.link(for: response, babyID: babyID))
+            break
         case .done:
             await acknowledge(response)
         case .startLeft:
@@ -84,13 +123,6 @@ enum ReminderResponder {
         }
         await AppServices.syncNow(.intent)
         keepAliveForSync()
-    }
-
-    private static func link(for response: ReminderResponse, babyID: UUID?) -> DeepLink {
-        if let raw = response.userInfo[ReminderUserInfoKey.card], let card = HomeCard(rawValue: raw) {
-            return .timeline(card, babyID: babyID)
-        }
-        return .today(babyID: babyID)
     }
 
     /// Marks the rule done on this device so the next fire is recomputed. Does not invent a log entry.
