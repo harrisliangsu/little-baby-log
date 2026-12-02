@@ -1,5 +1,6 @@
 import BabyLogKit
 import SwiftUI
+import UIKit
 
 /// The row opens its timeline; the plus has a separate 44-point hit target.
 struct CareCardRow: View {
@@ -17,6 +18,9 @@ struct CareCardRow: View {
     @AppStorage(Prefs.volumeUnit) private var volume: VolumeUnit = Prefs.defaultVolumeUnit
     @AppStorage("recordTemperatureUnit") private var temperatureUnit = "celsius"
     @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
+
+    // Button tint must not wash out normal label text in the light appearance.
+    private var supportingText: Color { theme.isNight ? AppTheme.nightSecondaryText : Color(uiColor: .secondaryLabel) }
 
     var body: some View {
         let face = card.isCore ? CardFaces.make(
@@ -36,7 +40,7 @@ struct CareCardRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(theme.secondary)
+                        .foregroundStyle(supportingText)
                     latest(face)
                     if let today { totals(today) }
                     if let rolling { totals(rolling) }
@@ -70,14 +74,14 @@ struct CareCardRow: View {
         let time = Text(face.primary)
             .font(.headline.weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(face.primary == Copy.none(language) ? theme.secondary : AnyShapeStyle(theme.primaryText))
+            .foregroundStyle(face.primary == Copy.none(language) ? supportingText : theme.primaryText)
             .accessibilityIdentifier("home-card-time-\(card.rawValue)")
         if let measurement = face.measurement {
             let value = Text(measurement)
                 .font(.subheadline)
                 .lineLimit(card == .memo ? 1 : nil)
                 .monospacedDigit()
-                .foregroundStyle(theme.secondary)
+                .foregroundStyle(supportingText)
                 .accessibilityIdentifier("home-card-measurement-\(card.rawValue)")
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) { time; value }
@@ -102,7 +106,7 @@ struct CareCardRow: View {
     private func totals(_ value: String) -> some View {
         Text(value)
             .font(.caption)
-            .foregroundStyle(theme.secondary)
+            .foregroundStyle(supportingText)
             .monospacedDigit()
     }
 

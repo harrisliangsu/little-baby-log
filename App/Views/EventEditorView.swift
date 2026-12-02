@@ -806,6 +806,7 @@ private struct InlineAmountEditor: View {
     let amountLabel: String?
     let onInput: () -> Void
     @Environment(\.uiLanguage) private var language
+    @ScaledMetric(relativeTo: .largeTitle) private var amountTextSize: CGFloat = 40
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -819,7 +820,7 @@ private struct InlineAmountEditor: View {
             HStack(spacing: 4) {
                 TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
-                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                    .font(.system(size: max(40, amountTextSize), weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .focused($focused)
