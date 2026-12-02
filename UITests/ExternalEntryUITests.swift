@@ -6,7 +6,7 @@ final class ExternalEntryUITests: XCTestCase {
     func testDeliveredReminderBannerColdLaunchShowsScopedTimelineWithoutCrash() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-lbl-ui-reset", "-lblSeedHistory", "-lbl-language", "zh-Hans", "-lblUITestReminderTap"]
+        app.launchArguments = ["-lbl-ui-reset", "-lblSeedHistory", "-lbl-language", "zh-Hans", "-cloudSyncEnabled", "NO", "-lblUITestReminderTap"]
         app.launch()
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -18,6 +18,7 @@ final class ExternalEntryUITests: XCTestCase {
         XCTAssertTrue(scheduled.waitForExistence(timeout: 15), "A real local notification must be scheduled before termination")
         XCUIDevice.shared.press(.home)
         app.terminate()
+        app.launchArguments = [] // SpringBoard should open the existing store, not repeat setup.
         let title = springboard.staticTexts["Baby Log routing test"].firstMatch
         let banner = springboard.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Baby Log routing test")
@@ -25,7 +26,7 @@ final class ExternalEntryUITests: XCTestCase {
         XCTAssertTrue(banner.waitForExistence(timeout: 30), "The system must actually deliver the banner")
         if title.exists && title.isHittable { title.tap() } else { banner.tap() }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
-        XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.navigationBars["小便"].exists)
         XCTAssertFalse(app.buttons["save-entry"].exists)
         let image = XCTAttachment(screenshot: app.screenshot())

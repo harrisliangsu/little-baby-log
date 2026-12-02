@@ -4,7 +4,7 @@ import BabyLogKit
 
 struct MainTabView: View {
     let baby: Baby
-    /// A deep link to act on. Any link brings Today forward; Today consumes it.
+    /// A deep link to act on. The tab owns history navigation; Today presents record editors.
     @Binding var link: DeepLink?
 
     @Environment(\.scenePhase) private var scenePhase
@@ -34,6 +34,10 @@ struct MainTabView: View {
                         isTabActive: tab == .today && !voice.isPresented && !showChat && !showVoiceNotice
                     )
                         .id(day)
+                        .navigationDestination(item: $timelineCard) { card in
+                            CategoryTimelineView(baby: baby, card: card)
+                                .toolbar(.visible, for: .navigationBar)
+                        }
                 }
                 .modifier(DockPage(active: tab == .today))
 
@@ -105,12 +109,14 @@ struct MainTabView: View {
         .onChange(of: link, initial: true) { _, newLink in
             guard let newLink else { return }
             tab = .today
-            // Pop a category drill-down before opening an external sheet on the Today root.
-            // A retained/covered root view is not a valid presentation host.
             switch newLink {
-            case .timeline(let target, _) where target == timelineCard:
+            case .timeline(let target, _):
+                // A reminder may arrive before Today has appeared. Navigate on the same
+                // stable stack that owns the destination instead of waiting for its root view.
+                timelineCard = target
                 link = nil
             default:
+                // Pop the drill-down before Today tries to present a sheet on its root.
                 timelineCard = nil
             }
         }

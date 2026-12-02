@@ -283,10 +283,6 @@ struct TodayView: View {
             BreastTimerView(event: item.event, suggestedSide: item.suggestedSide)
                 .adoptedAppearance()
         }
-        .navigationDestination(item: $timelineCard) { card in
-            CategoryTimelineView(baby: baby, card: card)
-                .toolbar(.visible, for: .navigationBar)
-        }
 
     }
 
@@ -343,6 +339,8 @@ struct TodayView: View {
         guard isVisible, isTabActive, timelineCard == nil, scenePhase == .active, Calendar.current.isDateInToday(day),
               editor == nil, nursing == nil, !feedChoice, !showingCatalog,
               !showAIDraft, !showHomeCards, reminderCard == nil else { return nil }
+        // The navigation stack consumes timeline links; the two views must not race.
+        if let link, case .timeline = link { return nil }
         return link
     }
 
@@ -357,8 +355,8 @@ struct TodayView: View {
             case .feedingChoice: feedChoice = true
             case .editor(let card): editor = .card(card)
             }
-        case .timeline(let card, _):
-            timelineCard = card
+        case .timeline:
+            break // Owned by MainTabView's navigation stack.
         case .nursing, .log(.breastfeed, _):
             startNursing()
         case .log(let kind, _):

@@ -78,6 +78,13 @@ enum ReminderResponder {
             recentForegroundDeliveries.append(response.delivery)
             if recentForegroundDeliveries.count > 16 { recentForegroundDeliveries.removeFirst() }
             let link = ReminderTapRouting.destination(info: response.userInfo, openRecord: response.action == .openLog)
+            #if DEBUG && targetEnvironment(simulator)
+            switch link {
+            case .timeline: log.notice("Foreground reminder routed to a timeline")
+            case .start: log.notice("Foreground reminder routed to a record draft")
+            default: log.notice("Foreground reminder routed to Today without a scoped destination")
+            }
+            #endif
             DeepLinkRouter.open(link)
             return
         }
