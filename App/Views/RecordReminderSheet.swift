@@ -37,12 +37,16 @@ struct RecordReminderSheet: View {
                     Button {
                         showTimingChoices = true
                     } label: {
-                        LabeledContent(language == .zh ? "提醒我" : "Remind me") {
+                        HStack {
+                            Text(language == .zh ? "提醒我" : "Remind me")
+                            Spacer()
                             Label(timing.label(language), systemImage: "chevron.up.chevron.down")
+                                .foregroundStyle(.secondary)
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
+                    .accessibilityLabel(language == .zh ? "提醒我" : "Remind me")
                     .accessibilityIdentifier("record-reminder-timing")
                     .accessibilityValue(timing.label(language))
                     if timing == .custom {

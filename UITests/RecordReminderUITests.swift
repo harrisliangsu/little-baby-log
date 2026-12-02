@@ -48,7 +48,8 @@ final class RecordReminderUITests: XCTestCase {
         shot("audit-record-reminder-sheet")
         timing.tap()
         app.buttons["1 小时后"].tap()
-        XCTAssertTrue(timing.label.contains("1 小时后") || (timing.value as? String)?.contains("1 小时后") == true)
+        let selectedOneHour = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1 小时后"), object: timing)
+        XCTAssertEqual(XCTWaiter.wait(for: [selectedOneHour], timeout: 5), .completed, "The chosen reminder delay should update")
         advanced.tap()
         XCTAssertTrue(text.waitForExistence(timeout: 4))
         XCTAssertEqual(text.value as? String, "奶粉提醒")
@@ -88,16 +89,21 @@ final class RecordReminderUITests: XCTestCase {
         guard fixedTemplate.waitForExistence(timeout: 5) else { return XCTFail("Reminder templates did not expand") }
         fixedTemplate.tap()
         let editor = app.navigationBars["添加提醒"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.buttons["保存"].isEnabled)
+        let saveRule = app.buttons["care-rule-save"]
+        guard saveRule.waitForExistence(timeout: 5) else {
+            shot("audit-reminder-editor-not-present")
+            return XCTFail("Daily reminder editor did not remain open")
+        }
+        XCTAssertTrue(editor.exists)
+        XCTAssertTrue(saveRule.isEnabled)
         let editorAdvanced = app.buttons["care-rule-advanced"]
         let trigger = app.descendants(matching: .any)["care-rule-trigger"]
         XCTAssertFalse(trigger.exists)
         editorAdvanced.tap()
         XCTAssertTrue(trigger.waitForExistence(timeout: 4))
         shot("audit-reminder-editor-advanced")
-        editor.buttons["取消"].tap()
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        app.buttons["care-rule-cancel"].tap()
+        XCTAssertTrue(saveRule.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["还没有提醒"].exists, "Canceling the template does not create a rule")
 
         for _ in 0..<2 where !advanced.isHittable { app.swipeUp() }

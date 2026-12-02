@@ -13,13 +13,19 @@ struct CareRulesBabySection: View {
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
 
     @State private var settings: BabyReminderSettings
-    @State private var editing: CareRule?
-    @State private var draft: CareRule?
+    @State private var editor: EditorRoute?
+    @State private var pendingAIDraft: CareRule?
     @ObservedObject private var scheduler = ReminderScheduler.shared
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
     @State private var showAIDraft = false
     @State private var showAdvanced = false
     @State private var showTemplates = false
+
+    private struct EditorRoute: Identifiable {
+        let rule: CareRule
+        let isNew: Bool
+        var id: UUID { rule.id }
+    }
 
     private let store = ReminderSettingsStore()
 
@@ -44,6 +50,27 @@ struct CareRulesBabySection: View {
     var body: some View {
         Group {
             rulesSection
+                .sheet(item: $editor) { route in
+                    CareRuleEditor(rule: route.rule, language: language, isNew: route.isNew) { saved in
+                        if route.isNew {
+                            settings.rules.append(saved)
+                        } else if let index = settings.rules.firstIndex(where: { $0.id == saved.id }) {
+                            settings.rules[index] = saved
+                        }
+                    } onDelete: { id in
+                        settings.rules.removeAll { $0.id == id }
+                    }
+                    .adoptedAppearance()
+                }
+                .sheet(isPresented: $showAIDraft, onDismiss: presentPendingAIDraft) {
+                    if let baby = (try? context.fetch(Baby.lblAllByCreation()))?.first(where: { $0.uuid == babyID }) {
+                        AIChatView(baby: baby, reminder: true, onReminder: { rule in
+                            pendingAIDraft = rule
+                            showAIDraft = false
+                        })
+                            .adoptedAppearance()
+                    }
+                }
             napSection
             advancedSection
         }
@@ -73,30 +100,16 @@ struct CareRulesBabySection: View {
                 }
             }
         }
-        .sheet(item: $editing) { rule in
-            CareRuleEditor(rule: rule, language: language) { saved in
-                if let index = settings.rules.firstIndex(where: { $0.id == saved.id }) {
-                    settings.rules[index] = saved
-                }
-            } onDelete: { id in
-                settings.rules.removeAll { $0.id == id }
-            }
-            .adoptedAppearance()
-        }
-        .sheet(isPresented: $showAIDraft) {
-            if let baby = (try? context.fetch(Baby.lblAllByCreation()))?.first(where: { $0.uuid == babyID }) {
-                AIChatView(baby: baby, reminder: true, onReminder: { rule in
-                    draft = rule
-                })
-                .adoptedAppearance()
-            }
-        }
-        .sheet(item: $draft) { rule in
-            CareRuleEditor(rule: rule, language: language, isNew: true) { saved in
-                settings.rules.append(saved)
-            } onDelete: { _ in }
-            .adoptedAppearance()
-        }
+    }
+
+    private func presentNewReminder(_ rule: CareRule) {
+        editor = EditorRoute(rule: rule, isNew: true)
+    }
+
+    private func presentPendingAIDraft() {
+        guard let pendingAIDraft else { return }
+        self.pendingAIDraft = nil
+        presentNewReminder(pendingAIDraft)
     }
 
     private var rulesSection: some View {
@@ -108,7 +121,7 @@ struct CareRulesBabySection: View {
             ForEach(settings.rules) { rule in
                 HStack {
                     Button {
-                        editing = rule
+                        editor = EditorRoute(rule: rule, isNew: false)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(ruleName(rule)).foregroundStyle(theme.primary)
@@ -150,16 +163,13 @@ struct CareRulesBabySection: View {
             .accessibilityIdentifier("care-reminders-add")
             if showTemplates {
                 Button(language == .zh ? "每 3 小时喂奶" : "Feed every 3 hours") {
-                    showTemplates = false
-                    draft = CareRuleTemplate.feedInterval(minutes: 180, anchor: .start, text: language == .zh ? "喂奶" : "Feed")
+                    presentNewReminder(CareRuleTemplate.feedInterval(minutes: 180, anchor: .start, text: language == .zh ? "喂奶" : "Feed"))
                 }
                 Button(language == .zh ? "每天固定时间" : "Every day at a set time") {
-                    showTemplates = false
-                    draft = CareRuleTemplate.daily(minutesOfDay: 9 * 60, text: language == .zh ? "提醒" : "Reminder")
+                    presentNewReminder(CareRuleTemplate.daily(minutesOfDay: 9 * 60, text: language == .zh ? "提醒" : "Reminder"))
                 }
                 Button(language == .zh ? "喂奶后 30 分钟提醒我喝水" : "30 min after a feed, remind me to drink") {
-                    showTemplates = false
-                    draft = CareRuleTemplate.caregiverAfterFeed(delayMinutes: 30, text: language == .zh ? "照顾者喝水" : "Caregiver: drink water")
+                    presentNewReminder(CareRuleTemplate.caregiverAfterFeed(delayMinutes: 30, text: language == .zh ? "照顾者喝水" : "Caregiver: drink water"))
                 }
             }
         } header: {
@@ -187,7 +197,7 @@ struct CareRulesBabySection: View {
                     Toggle(language == .zh ? "也提醒夜间睡觉" : "Also remind for bedtime", isOn: $settings.napWindow.includeBedtime)
                 }
                 Button {
-                    draft = CareRuleTemplate.feedInterval(text: language == .zh ? "喂奶" : "Feed")
+                    presentNewReminder(CareRuleTemplate.feedInterval(text: language == .zh ? "喂奶" : "Feed"))
                 } label: {
                     Label(language == .zh ? "自定义提醒" : "Custom reminder", systemImage: "slider.horizontal.3")
                 }
@@ -315,6 +325,7 @@ private struct CareRuleEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(language == .zh ? "取消" : "Cancel") { dismiss() }
+                        .accessibilityIdentifier("care-rule-cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(language == .zh ? "保存" : "Save") {
@@ -322,6 +333,7 @@ private struct CareRuleEditor: View {
                         dismiss()
                     }
                     .disabled(needsRecordOrFixedTime)
+                    .accessibilityIdentifier("care-rule-save")
                 }
                 if !isNew {
                     ToolbarItem(placement: .bottomBar) {
