@@ -11,9 +11,47 @@ public enum HomeCard: String, Codable, CaseIterable, Identifiable, Sendable {
     case diaperChange
     case sleep
 
+    case breastBottle
+    case solids
+    case pump
+    case growth
+    case medicine
+    case temperature
+    case water
+    case supplement
+    case vaccine
+    case memo
+    case bath
+    case outing
+    case custom
+
     public var id: String { rawValue }
 
-    public static let defaultOrder: [HomeCard] = allCases
+    /// Only the original cards form a new baby's starting set and the widget board.
+    public static let defaultOrder: [HomeCard] = [.breast, .formula, .wet, .dirty, .diaperChange, .sleep]
+
+    public var isCore: Bool { Self.defaultOrder.contains(self) }
+
+    public var eventKind: EventKind {
+        switch self {
+        case .breast: return .breastfeed
+        case .formula, .breastBottle: return .bottle
+        case .wet, .dirty, .diaperChange: return .diaper
+        case .sleep: return .sleep
+        case .solids: return .solids
+        case .pump: return .pump
+        case .growth: return .growth
+        case .medicine: return .medicine
+        case .temperature: return .temperature
+        case .water: return .water
+        case .supplement: return .supplement
+        case .vaccine: return .vaccine
+        case .memo: return .memo
+        case .bath: return .bath
+        case .outing: return .outing
+        case .custom: return .custom
+        }
+    }
 }
 
 public enum FeedPreference: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -76,7 +114,7 @@ public struct BabyHomeLayout: Codable, Equatable, Sendable {
     /// Functions that are not in the record area. History is untouched; the card only moves sections.
     public var otherCards: [HomeCard] {
         let selected = Set(recordCards)
-        return HomeCard.defaultOrder.filter { !selected.contains($0) }
+        return HomeCard.allCases.filter { !selected.contains($0) }
     }
 
     public func isDetailed(_ card: HomeCard) -> Bool {

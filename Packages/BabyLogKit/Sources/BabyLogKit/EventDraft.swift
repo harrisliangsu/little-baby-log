@@ -88,8 +88,11 @@ public struct EventDraft: Equatable {
         case .diaperChange:
             self.init(kind: .diaper, now: now)
             diaperKind = .dry
-        case .sleep:
-            self.init(kind: .sleep, now: now)
+        case .breastBottle:
+            self.init(kind: .bottle, now: now)
+            bottleContent = .breastMilk
+        default:
+            self.init(kind: card.eventKind, now: now)
         }
     }
 

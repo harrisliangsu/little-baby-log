@@ -1,14 +1,18 @@
 import Foundation
 
-/// What one home card says. Basic is the latest core fact and how long ago it was.
-/// Detail adds today's real totals for that type only. It never invents a zero.
+/// Home cards give the last recorded time its own visual treatment. A measurement is
+/// optional, even if an older imported record carries a real timestamp but no amount.
 public struct CardFace: Equatable, Sendable {
     public var primary: String
+    public var measurement: String?
     public var detail: String?
+    public var rollingDetail: String?
 
-    public init(primary: String, detail: String? = nil) {
+    public init(primary: String, measurement: String? = nil, detail: String? = nil, rollingDetail: String? = nil) {
         self.primary = primary
+        self.measurement = measurement
         self.detail = detail
+        self.rollingDetail = rollingDetail
     }
 }
 
@@ -21,102 +25,47 @@ public enum CardFaces {
         volume: VolumeUnit,
         now: Date
     ) -> CardFace {
+        func age(_ date: Date?) -> String {
+            date.map { Copy.ago($0, now: now, language) } ?? Copy.none(language)
+        }
+        func amount(_ value: Double?) -> String? {
+            guard let value, value.isFinite, value > 0 else { return nil }
+            return Copy.amount(value, unit: volume, language)
+        }
+        func duration(_ value: TimeInterval?) -> String? {
+            guard let value, value.isFinite, value > 0 else { return nil }
+            return Copy.duration(value, language)
+        }
+        func total(_ count: Int, value: String? = nil) -> String? {
+            guard detailed, count > 0 || value != nil else { return nil }
+            return [count > 0 ? Copy.count(count, language) : nil, value].compactMap { $0 }.joined(separator: " · ")
+        }
         switch card {
         case .formula:
-            return formula(care, detailed: detailed, language: language, volume: volume, now: now)
+            return CardFace(primary: age(care.lastFormulaAt), measurement: amount(care.lastFormulaML),
+                            detail: total(care.today.formulaCount, value: amount(care.today.formulaML)),
+                            rollingDetail: total(care.last24Hours.formulaCount, value: amount(care.last24Hours.formulaML)))
         case .breast:
-            return breast(care, detailed: detailed, language: language, now: now)
+            return CardFace(primary: age(care.lastBreastAt), measurement: duration(care.lastBreastSeconds),
+                            detail: total(care.today.breastCount), rollingDetail: total(care.last24Hours.breastCount))
         case .wet:
-            return stamp(care.lastWetAt, todayCount: care.today.wetCount, detailed: detailed, language: language, now: now)
+            return CardFace(primary: age(care.lastWetAt), detail: total(care.today.wetCount),
+                            rollingDetail: total(care.last24Hours.wetCount))
         case .dirty:
-            let base = stamp(care.lastDirtyAt, todayCount: care.today.dirtyCount, detailed: detailed, language: language, now: now)
-            let supporting = [care.lastStoolDetail?.localizedSummary(language), base.detail].compactMap { $0 }
-            return CardFace(primary: base.primary, detail: supporting.isEmpty ? nil : supporting.joined(separator: " · "))
+            return CardFace(primary: age(care.lastDirtyAt), measurement: care.lastStoolDetail?.localizedSummary(language),
+                            detail: total(care.today.dirtyCount), rollingDetail: total(care.last24Hours.dirtyCount))
         case .diaperChange:
-            return stamp(care.lastDiaperChangeAt, todayCount: care.today.diaperChangeCount, detailed: detailed, language: language, now: now)
+            return CardFace(primary: age(care.lastDiaperChangeAt), detail: total(care.today.diaperChangeCount),
+                            rollingDetail: total(care.last24Hours.diaperChangeCount))
         case .sleep:
-            return sleep(care, detailed: detailed, language: language, now: now)
+            let elapsed = care.lastSleepAt.flatMap { duration(now.timeIntervalSince($0)) }
+            return CardFace(primary: care.sleepRunning ? (elapsed ?? age(care.lastSleepAt)) : age(care.lastSleepAt),
+                            measurement: care.sleepRunning ? Copy.sleeping(language) : duration(care.lastSleepSeconds),
+                            detail: total(care.today.sleepCount, value: duration(care.today.sleepSeconds)),
+                            rollingDetail: total(care.last24Hours.sleepCount, value: duration(care.last24Hours.sleepSeconds)))
+        default:
+            return CardFace(primary: Copy.none(language))
         }
-    }
-
-    private static func formula(
-        _ care: CareRollup,
-        detailed: Bool,
-        language: ResolvedLanguage,
-        volume: VolumeUnit,
-        now: Date
-    ) -> CardFace {
-        let primary: String
-        if let at = care.lastFormulaAt, let ml = care.lastFormulaML, ml > 0 {
-            primary = joined(Copy.amount(ml, unit: volume, language), Copy.ago(at, now: now, language))
-        } else {
-            primary = Copy.none(language)
-        }
-        var extra: String?
-        if detailed, care.today.formulaCount > 0 {
-            extra = joined(Copy.count(care.today.formulaCount, language), Copy.amount(care.today.formulaML, unit: volume, language))
-        }
-        return CardFace(primary: primary, detail: extra)
-    }
-
-    private static func breast(
-        _ care: CareRollup,
-        detailed: Bool,
-        language: ResolvedLanguage,
-        now: Date
-    ) -> CardFace {
-        let primary: String
-        if let at = care.lastBreastAt {
-            if let seconds = care.lastBreastSeconds, seconds > 0 {
-                primary = joined(Copy.duration(seconds, language), Copy.ago(at, now: now, language))
-            } else {
-                primary = Copy.ago(at, now: now, language)
-            }
-        } else {
-            primary = Copy.none(language)
-        }
-        let extra = detailed && care.today.breastCount > 0 ? Copy.count(care.today.breastCount, language) : nil
-        return CardFace(primary: primary, detail: extra)
-    }
-
-    private static func stamp(
-        _ at: Date?,
-        todayCount: Int,
-        detailed: Bool,
-        language: ResolvedLanguage,
-        now: Date
-    ) -> CardFace {
-        let primary = at.map { Copy.ago($0, now: now, language) } ?? Copy.none(language)
-        let extra = detailed && todayCount > 0 ? Copy.count(todayCount, language) : nil
-        return CardFace(primary: primary, detail: extra)
-    }
-
-    private static func sleep(
-        _ care: CareRollup,
-        detailed: Bool,
-        language: ResolvedLanguage,
-        now: Date
-    ) -> CardFace {
-        let primary: String
-        if care.sleepRunning, let at = care.lastSleepAt {
-            primary = joined(Copy.sleeping(language), Copy.duration(now.timeIntervalSince(at), language))
-        } else if let at = care.lastSleepAt {
-            primary = Copy.ago(at, now: now, language)
-        } else {
-            primary = Copy.none(language)
-        }
-        var parts: [String] = []
-        if detailed, care.today.sleepCount > 0 {
-            parts.append(Copy.count(care.today.sleepCount, language))
-        }
-        if detailed, care.today.sleepSeconds > 0 {
-            parts.append(Copy.duration(care.today.sleepSeconds, language))
-        }
-        return CardFace(primary: primary, detail: parts.isEmpty ? nil : parts.joined(separator: " · "))
-    }
-
-    private static func joined(_ first: String, _ second: String) -> String {
-        "\(first) · \(second)"
     }
 }
 

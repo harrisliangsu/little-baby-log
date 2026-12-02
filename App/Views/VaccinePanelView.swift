@@ -113,17 +113,24 @@ struct VaccinePanelView: View {
             Section {
                 Button(action: showCityEditor) {
                     HStack(alignment: .center, spacing: 12) {
-                        Image(systemName: "location.circle").imageScale(.large)
+                        Image(systemName: "location")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(theme.accent)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(t("接种城市", "Vaccination city")).font(.caption)
+                            Text(t("接种城市", "Vaccination city"))
+                                .font(.caption)
+                                .foregroundStyle(theme.secondary)
                             Text(cityDisplay)
                                 .font(.headline)
                         }
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.secondary)
+                            .accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -291,7 +298,8 @@ struct VaccinePanelView: View {
     private func tableCell(_ text: String, _ column: TableColumn, reference: Bool, heading: Bool = false) -> some View {
         Text(text)
             .font(heading ? .caption.weight(.semibold) : (column == .vaccine ? .footnote.weight(.semibold) : .footnote))
-            .foregroundStyle(heading ? theme.secondary : theme.primary)
+            .foregroundStyle(heading || column == .funding ? theme.secondary : theme.primary)
+            .monospacedDigit()
             .fixedSize(horizontal: false, vertical: true)
             .frame(width: columnWidth(column, reference: reference), alignment: .leading)
     }
@@ -312,7 +320,7 @@ struct VaccinePanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.left.and.right").accessibilityHidden(true)
-                Text(t("左右滑动看全部字段，点一行看详情", "Swipe for all columns. Tap a row for details."))
+                Text(t("左右滑动看全部字段", "Swipe for all columns"))
             }
             .font(.caption)
             .foregroundStyle(theme.secondary)
@@ -388,6 +396,7 @@ struct VaccinePanelView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(row.vaccine))
+        .accessibilityHint(t("打开接种详情", "Opens vaccination details"))
         .accessibilityValue(Text([
             "\(tableHeading(.date, reference: reference)): \(date)",
             "\(tableHeading(.dose, reference: reference)): \(row.dose)",

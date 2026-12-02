@@ -22,7 +22,7 @@ struct AppTheme: Equatable {
     /// A step brighter, for controls sitting on a surface (segmented picker, side tiles at rest).
     static let nightRaised = Color(red: 0.125, green: 0.095, blue: 0.075)
     static let nightPrimaryText = Color(red: 0.83, green: 0.60, blue: 0.43)
-    static let nightSecondaryText = Color(red: 0.58, green: 0.41, blue: 0.30)
+    static let nightSecondaryText = Color(red: 0.65, green: 0.48, blue: 0.36)
     static let nightTertiaryText = Color(red: 0.40, green: 0.28, blue: 0.21)
     /// Deep warm red-amber.
     static let nightAccent = Color(red: 0.80, green: 0.31, blue: 0.19)

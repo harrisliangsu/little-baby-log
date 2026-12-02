@@ -3,7 +3,7 @@ import CoreData
 import BabyLogKit
 
 /// Which functions sit in the log area. Cards in that list are the large shortcuts.
-/// Functions left out stay on Today as smaller rows, even when they already have records.
+/// Functions left out remain available from the other-records sheet. Pinning never changes history.
 struct HomeCardsSettingsView: View {
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID = ""
@@ -21,7 +21,7 @@ struct HomeCardsSettingsView: View {
     var body: some View {
         Form {
             if let baby, let id = baby.uuid {
-                editor(baby, id: id)
+                editor(id: id)
             }
         }
         .themedList()
@@ -30,7 +30,7 @@ struct HomeCardsSettingsView: View {
     }
 
     @ViewBuilder
-    private func editor(_ baby: Baby, id: UUID) -> some View {
+    private func editor(id: UUID) -> some View {
         let layout = HomeLayoutStore.load(babyID: id, from: layoutData)
         Section {
             Picker(Copy.feedStyle(language), selection: preference(id, layout)) {
@@ -49,12 +49,22 @@ struct HomeCardsSettingsView: View {
         Section {
             Toggle(language == .zh ? "详细" : "Detail", isOn: details(id, layout))
                 .accessibilityIdentifier("record-details")
-            ForEach(HomeCard.allCases) { card in
-                Toggle(Copy.card(card, language), isOn: visible(id, layout, card))
-                    .accessibilityIdentifier("home-card-\(card.rawValue)")
+            ForEach(HomeCard.defaultOrder) { card in
+                cardToggle(card, id: id, layout: layout)
             }
         } header: {
-            Text(Copy.homeCards(language))
+            Text(language == .zh ? "常用记录" : "Common records")
+        } footer: {
+            Text(language == .zh ? "开启后显示在首页。" : "Turn on a card to show it on Today.")
+        }
+        .themedSection()
+
+        Section {
+            ForEach(HomeCard.allCases.filter { !$0.isCore }) { card in
+                cardToggle(card, id: id, layout: layout)
+            }
+        } header: {
+            Text(language == .zh ? "其他记录" : "Other records")
         }
         .themedSection()
 
@@ -85,6 +95,18 @@ struct HomeCardsSettingsView: View {
             Text(language == .zh ? "首页顺序" : "Home order")
         }
         .themedSection()
+    }
+
+    private func cardToggle(_ card: HomeCard, id: UUID, layout: BabyHomeLayout) -> some View {
+        Toggle(isOn: visible(id, layout, card)) {
+            Label {
+                Text(Copy.card(card, language))
+            } icon: {
+                KindIcon(kind: card.eventKind, size: 24)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityIdentifier("home-card-\(card.rawValue)")
     }
 
     private func reorder(_ card: HomeCard, up: Bool, layout: BabyHomeLayout, id: UUID) {

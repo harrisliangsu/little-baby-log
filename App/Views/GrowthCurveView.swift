@@ -8,6 +8,7 @@ struct GrowthCurveView: View {
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 270
     @AppStorage(Prefs.unitSystem) private var units: UnitSystem = Prefs.defaultUnitSystem
 
     @State private var metric: GrowthMetric = .length
@@ -107,19 +108,19 @@ struct GrowthCurveView: View {
         }
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(metric.label(language)) · \(unit)")
-                    .font(.headline)
-                    .foregroundStyle(theme.primary)
-                Spacer(minLength: 4)
-                Picker(language == .zh ? "生长标准" : "Growth standard", selection: $standard) {
-                    ForEach(GrowthReferenceStandard.allCases) { item in
-                        Text(item.label(language)).tag(item)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    curveHeading
+                    Spacer(minLength: 0)
+                    standardPicker
                 }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("growth-standard")
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    curveHeading
+                    standardPicker
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if !chartRows.isEmpty {
                 chart(chartRows, lines: lines, maxAge: xmax)
@@ -163,6 +164,24 @@ struct GrowthCurveView: View {
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 
+    private var curveHeading: some View {
+        Text("\(metric.label(language)) · \(unit)")
+            .font(.headline)
+            .foregroundStyle(theme.primary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var standardPicker: some View {
+        Picker(language == .zh ? "生长标准" : "Growth standard", selection: $standard) {
+            ForEach(GrowthReferenceStandard.allCases) { item in
+                Text(item.label(language)).tag(item)
+            }
+        }
+        .pickerStyle(.menu)
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("growth-standard")
+    }
+
     private func chart(_ rows: [Measurement], lines: [ReferenceLine], maxAge: Double) -> some View {
         let lastReferenceAge = lines.flatMap(\.points).map(\.ageMonths).max()
         let values = rows.map { plotted($0.value) } + lines.flatMap { $0.points.map { plotted($0.metricValue) } }
@@ -195,7 +214,7 @@ struct GrowthCurveView: View {
                 AxisValueLabel()
             }
         }
-        .frame(height: 270)
+        .frame(height: chartHeight)
         .accessibilityIdentifier("growth-chart")
     }
 
@@ -251,6 +270,7 @@ struct GrowthCurveView: View {
             Text(language == .zh ? "生长记录" : "Measurements")
                 .font(.headline)
                 .foregroundStyle(theme.primary)
+                .accessibilityAddTraits(.isHeader)
             if rows.isEmpty {
                 Text(language == .zh ? "没有这项测量。" : "No entries for this measurement.")
                     .font(.subheadline)
@@ -263,6 +283,7 @@ struct GrowthCurveView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.date.formatted(date: .abbreviated, time: .omitted))
+                                    .font(.subheadline)
                                 if let age = item.ageMonths {
                                     let formatted = age.formatted(.number.precision(.fractionLength(0...1)))
                                     Text(language == .zh ? "\(formatted) 月龄" : "\(formatted) months")
@@ -275,6 +296,7 @@ struct GrowthCurveView: View {
                                 .font(.headline.monospacedDigit())
                             Image(systemName: "chevron.right").font(.caption)
                                 .foregroundStyle(theme.secondary)
+                                .accessibilityHidden(true)
                         }
                         .foregroundStyle(theme.primary)
                         .frame(minHeight: 44)

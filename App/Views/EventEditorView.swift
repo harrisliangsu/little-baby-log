@@ -199,8 +199,8 @@ struct EventEditorView: View {
             Button { save() } label: {
                 Text(isNewActivityTimer
                      ? (language == .zh ? "开始计时" : "Start timer") : UICopy.t(.save, language))
-                    .font(.title3.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 48)
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("save-entry")
@@ -287,6 +287,8 @@ struct EventEditorView: View {
 
     private var bottleFields: some View {
         Section {
+            TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
+            optionalEndRow
             InlineAmountEditor(
                 milliliters: $draft.amountML,
                 unit: $volumeUnit,
@@ -298,9 +300,7 @@ struct EventEditorView: View {
             ) {
                 editedBottleAmount = true
             }
-            TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
-            optionalEndRow
-            if target.homeCard != .formula, target.id != "new-expressed-milk" {
+            if target.homeCard != .formula, target.homeCard != .breastBottle, target.id != "new-expressed-milk" {
                 Picker(UICopy.t(.contents, language), selection: $draft.bottleContent) {
                     ForEach(BottleContent.allCases) { content in
                         Text(UICopy.bottle(content, language)).tag(content)
@@ -513,8 +513,10 @@ struct EventEditorView: View {
                 draft = RecordDefaults.newDraft(kind: .diaper, diaper: .dirty, events: events, now: .now)
             case .diaperChange:
                 draft = RecordDefaults.newDraft(kind: .diaper, diaper: .dry, events: events, now: .now)
-            case .sleep:
-                draft = RecordDefaults.newDraft(kind: .sleep, events: events, now: .now)
+            case .breastBottle:
+                draft = RecordDefaults.newDraft(kind: .bottle, bottle: .breastMilk, events: events, now: .now, formulaBaby: baby)
+            default:
+                draft = RecordDefaults.newDraft(kind: card.eventKind, events: events, now: .now, formulaBaby: baby)
             }
         }
     }
@@ -757,21 +759,26 @@ struct TimeValueRow: View {
     let title: String
     @Binding var date: Date
     @Environment(\.uiLanguage) private var language
+    @Environment(\.appTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("time-heading")
-            HStack(spacing: 8) {
+            InlineTimeWheel(date: $date)
+                .frame(maxWidth: .infinity)
+                .frame(height: typeSize.isAccessibilitySize ? 196 : 154)
+                .clipped()
+                .background(theme.primaryText.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("time-wheel")
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+            layout {
                 shortcut(.now, UICopy.t(.now, language), "time-now")
                 shortcut(.tenMinutes, language == .zh ? "10分钟前" : "10 min ago", "time-10")
                 shortcut(.twentyMinutes, language == .zh ? "20分钟前" : "20 min ago", "time-20")
             }
-            InlineTimeWheel(date: $date)
-                .frame(maxWidth: .infinity)
-                .frame(height: 196)
-                .accessibilityIdentifier("time-wheel")
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
@@ -782,10 +789,11 @@ struct TimeValueRow: View {
             date = choice.date(from: .now)
         } label: {
             Text(title)
-                .font(.subheadline.weight(.semibold))
+                .font(.footnote.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.borderless)
         .accessibilityIdentifier(identifier)
     }
 }
@@ -798,6 +806,7 @@ private struct InlineAmountEditor: View {
     let amountLabel: String?
     let onInput: () -> Void
     @Environment(\.uiLanguage) private var language
+    @ScaledMetric(relativeTo: .largeTitle) private var amountTextSize: CGFloat = 40
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -811,7 +820,8 @@ private struct InlineAmountEditor: View {
             HStack(spacing: 4) {
                 TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
-                    .font(.system(size: 40, weight: .semibold))
+                    .font(.system(size: max(40, amountTextSize), weight: .semibold, design: .rounded))
+                    .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .focused($focused)
                     .frame(minWidth: 56, minHeight: 56)
@@ -847,7 +857,7 @@ private struct InlineAmountEditor: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(unit.symbol).font(.title3)
+                        Text(unit.symbol).font(.subheadline.weight(.medium))
                         Image(systemName: "chevron.down").font(.caption2)
                     }
                     .frame(minWidth: 44, minHeight: 44)

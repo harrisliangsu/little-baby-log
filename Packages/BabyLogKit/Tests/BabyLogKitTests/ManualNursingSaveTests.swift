@@ -34,7 +34,7 @@ struct ManualNursingSaveTests {
         #expect(stored[0].duration(at: now) == 60)
         let care = CareRollup.make(events: stored, now: now)
         let face = CardFaces.make(card: .breast, care: care, detailed: false, language: .zh, volume: .milliliters, now: now)
-        #expect(face.primary.contains("1分钟"))
+        #expect(face.measurement?.contains("1分钟") == true)
         #expect(face.primary != Copy.none(.zh))
     }
 
@@ -85,7 +85,7 @@ struct ManualNursingSaveTests {
         let care = CareRollup.make(events: stored, now: now)
         let face = CardFaces.make(card: .breast, care: care, detailed: false, language: .zh, volume: .milliliters, now: now)
         #expect(care.lastBreastSeconds == 60)
-        #expect(face.primary.contains("1分钟"))
+        #expect(face.measurement?.contains("1分钟") == true)
         #expect(!face.primary.contains(Copy.none(.zh)))
     }
 

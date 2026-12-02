@@ -11,6 +11,7 @@ struct TodayView: View {
     private let isTabActive: Bool
 
     @Environment(\.managedObjectContext) private var context
+    @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @AppStorage(HomeLayoutStore.storageKey) private var layoutJSON = ""
 
@@ -33,6 +34,7 @@ struct TodayView: View {
     @State private var showAIDraft = false
     @State private var showHomeCards = false
     @State private var reorderOwner = UUID()
+    @ObservedObject private var reorder = WindowReorder.shared
     @State private var reminderCard: HomeCard?
     @State private var timerWriteError: String?
     /// Relative labels refresh on a timer. The list itself is not a TimelineView:
@@ -41,8 +43,8 @@ struct TodayView: View {
     @State private var now = Date()
     /// Bumps when the store saves, so the cards re-read the context the form just wrote.
     @State private var savedRecords = 0
-    /// Rollup taken from that re-read. The list was still showing the snapshot from before the sheet closed.
-    @State private var displayedCare: CareRollup?
+    /// Re-read after writing: FetchedResults under a sheet may still show the previous snapshot.
+    @State private var displayedEvents: [LogEvent]?
 
     init(baby: Baby, day: Date, link: Binding<DeepLink?> = .constant(nil), isTabActive: Bool = true) {
         _baby = ObservedObject(wrappedValue: baby)
@@ -63,20 +65,22 @@ struct TodayView: View {
         running.first(where: { $0.kind == .breastfeed })
     }
 
-    /// The form's own refetch already saw the new row. `FetchedResults` under a sheet can keep the previous snapshot.
-    private var loggedEvents: [LogEvent] {
-        _ = savedRecords
-        return (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? Array(allEvents)
-    }
-
     private var allowsReorder: Bool {
         isTabActive && editor == nil && nursing == nil && !feedChoice
             && timelineCard == nil && !showingCatalog && !showAIDraft && !showHomeCards && reminderCard == nil
     }
 
     var body: some View {
-        let care = displayedCare ?? CareRollup.make(events: loggedEvents, now: now)
+        let events = displayedEvents ?? Array(allEvents)
+        let care = CareRollup.make(events: events, now: now)
+        let recordCards = layout.recordCards
+        let projection = reorder.projection(for: reorderOwner)
         List {
+                babyHeader
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+
                 if !running.isEmpty {
                     Section {
                         ForEach(running, id: \.objectID) { event in
@@ -91,14 +95,17 @@ struct TodayView: View {
                 }
 
                 Section {
-                    ForEach(layout.recordCards) { card in
+                    ForEach(projection?.order ?? recordCards) { card in
                         ReorderableRecordCard(
                             card: card,
                             detailed: layout.isDetailed(card),
                             care: care,
+                            activityEvents: card.isCore ? [] : events,
                             now: now,
                             savedRecords: savedRecords,
-                            siblings: layout.recordCards,
+                            owner: reorderOwner,
+                            lifted: projection?.source == card && projection?.hasLiftedPreview == true,
+                            siblings: recordCards,
                             onOpen: { timelineCard = card },
                             onAdd: { add(card) },
                             move: { source, target in
@@ -116,6 +123,18 @@ struct TodayView: View {
                         }
                         .accessibilityAction(named: Text(language == .zh ? "设提醒" : "Set reminder")) {
                             reminderCard = card
+                        }
+                        .accessibilityActions {
+                            if recordCards.first != card {
+                                Button(language == .zh ? "上移" : "Move up") {
+                                    saveLayout(layout.moving(card, up: true))
+                                }
+                            }
+                            if recordCards.last != card {
+                                Button(language == .zh ? "下移" : "Move down") {
+                                    saveLayout(layout.moving(card, up: false))
+                                }
+                            }
                         }
                     }
                 } header: {
@@ -164,43 +183,7 @@ struct TodayView: View {
             SaveTraceProbe(babyID: SaveTrace.babyID(baby.uuid), contextID: SaveTrace.contextID(context))
         }
         .navigationBarTitleDisplayMode(.inline)
-        .systemBarChrome()
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 8) {
-                    SavedBabyAvatar(id: baby.uuid, size: 40)
-                    Text(baby.displayName)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("today-baby-title")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                BabySwitcherMenu()
-            }
-            if aiEnabled, AIRuntime.access().maySend {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        guard AIRuntime.access().maySend else { return }
-                        showAIDraft = true
-                    } label: {
-                        Image(systemName: "bubble.left.fill")
-                            .font(.system(size: 19, weight: .medium))
-                            .overlay(alignment: .topTrailing) {
-                                Image(systemName: "sparkle")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .offset(x: 4, y: -4)
-                            }
-                            .foregroundStyle(Color.accentColor)
-                            .padding(4)
-                    }
-                    .accessibilityLabel(language == .zh ? "AI 对话" : "AI chat")
-                    .accessibilityIdentifier("ai-record-draft")
-                }
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showAIDraft) {
             AIChatView(baby: baby)
                 .adoptedAppearance()
@@ -232,6 +215,8 @@ struct TodayView: View {
         .onChange(of: allowsReorder) { _, active in
             WindowReorder.shared.setActive(active, owner: reorderOwner)
         }
+        .onChange(of: layoutJSON) { _, _ in WindowReorder.shared.cancel(owner: reorderOwner) }
+        .onChange(of: baby.objectID) { _, _ in WindowReorder.shared.cancel(owner: reorderOwner) }
         .onDisappear { WindowReorder.shared.setActive(false, owner: reorderOwner) }
         .sensoryFeedback(.success, trigger: feedback)
         .alert(language == .zh ? "无法更新计时" : "Couldn't update the timer",
@@ -248,10 +233,21 @@ struct TodayView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSManagedObjectContextDidSave, object: context)) { _ in
             savedRecords += 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSManagedObjectContext.didMergeChangesObjectIDsNotification, object: context)) { _ in
+            // History, widgets and the other editors save through a separate writer.
+            savedRecords += 1
+        }
+        .onChange(of: isTabActive) { _, active in
+            if active { savedRecords += 1 }
+        }
         .onChange(of: savedRecords) { _, _ in
-            let rows = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? []
-            let fresh = CareRollup.make(events: rows, now: .now)
-            displayedCare = fresh
+            let rows = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? Array(allEvents)
+            // A foreground sheet may suspend the list's publisher. Re-anchor to the
+            // save time before filtering out records that are actually in the future.
+            let savedAt = Date.now
+            now = savedAt
+            displayedEvents = rows
+            let fresh = CareRollup.make(events: rows, now: savedAt)
             let formula = fresh.lastFormulaML.map { String(Int($0)) } ?? "nil"
             let breast = fresh.lastBreastSeconds.map { String(Int($0)) } ?? "nil"
             SaveTrace.shared.record("todayFetch rows=\(rows.count) formula=\(formula) breast=\(breast)")
@@ -274,8 +270,56 @@ struct TodayView: View {
         }
         .navigationDestination(item: $timelineCard) { card in
             CategoryTimelineView(baby: baby, card: card)
+                .toolbar(.visible, for: .navigationBar)
         }
 
+    }
+
+    private var babyHeader: some View {
+        HStack(spacing: 12) {
+            SavedBabyAvatar(id: baby.uuid, size: 60)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(baby.displayName)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(theme.primaryText)
+                    .lineLimit(2)
+                if let birthday = baby.birthDate {
+                    Text(BabyProfileAge.description(birthDate: birthday, language: language))
+                        .font(.footnote)
+                        .foregroundStyle(theme.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("today-baby-title")
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            BabySwitcherMenu()
+                .buttonStyle(.borderless)
+            if aiEnabled, AIRuntime.access().maySend {
+                Button {
+                    guard AIRuntime.access().maySend else { return }
+                    showAIDraft = true
+                } label: {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 19, weight: .medium))
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 10, weight: .semibold))
+                                .offset(x: 4, y: -4)
+                        }
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 44, height: 44)
+                        .background(theme.surface, in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(language == .zh ? "AI 对话" : "AI chat")
+                .accessibilityIdentifier("ai-record-draft")
+            }
+        }
+        .frame(minHeight: 64)
     }
 
     // MARK: Actions
@@ -432,12 +476,15 @@ struct TodayView: View {
 }
 
 private struct ReorderableRecordCard: View {
-    @ObservedObject private var reorder = WindowReorder.shared
+    private let reorder = WindowReorder.shared
     let card: HomeCard
     let detailed: Bool
     let care: CareRollup
+    let activityEvents: [LogEvent]
     let now: Date
     let savedRecords: Int
+    let owner: UUID
+    let lifted: Bool
     let siblings: [HomeCard]
     let onOpen: () -> Void
     let onAdd: () -> Void
@@ -446,10 +493,10 @@ private struct ReorderableRecordCard: View {
     var body: some View {
         CareCardRow(
             card: card,
-            prominent: true,
             detailed: detailed,
             care: care,
             now: now,
+            activityEvents: activityEvents,
             onOpen: {
                 guard !reorder.blocksActivation(of: card) else { return }
                 onOpen()
@@ -459,14 +506,14 @@ private struct ReorderableRecordCard: View {
                 onAdd()
             }
         )
-        // Keep the original slot for hit-testing; a non-interactive window
-        // preview floats above sibling rows and follows the drag.
-        .opacity(reorder.liftedCard == card ? 0.20 : 1)
+        // This is the placeholder in the draft slot. A window snapshot follows the touch.
+        .opacity(lifted ? 0.20 : 1)
         .id("\(card.id)-\(savedRecords)")
         .background {
-            CardReorderInstaller(card: card, siblings: siblings, move: move)
+            CardReorderInstaller(card: card, owner: owner, siblings: siblings, move: move)
         }
-        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+        .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
+        .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
     }
 }
@@ -474,8 +521,21 @@ private struct ReorderableRecordCard: View {
 /// Sees the long-press drag from the window, because a row-level drag never receives the XCTest touch.
 private final class WindowReorder: NSObject, ObservableObject, UIGestureRecognizerDelegate {
     static let shared = WindowReorder()
-    @Published private(set) var liftedCard: HomeCard?
+    struct Projection {
+        let owner: UUID
+        let source: HomeCard
+        let order: [HomeCard]
+        let hasLiftedPreview: Bool
+    }
+
+    @Published private var projection: Projection?
+    private var draft: HomeCardDrag?
+    private var dropMove: ((HomeCard, HomeCard) -> Void)?
     private var preview: LiftedRecordPreview?
+
+    func projection(for owner: UUID) -> Projection? {
+        projection?.owner == owner ? projection : nil
+    }
 
     private override init() {
         super.init()
@@ -488,20 +548,25 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
     @objc private func applicationWillResignActive(_ note: Notification) {
         clearDrag()
     }
-    var siblings: [HomeCard] = []
-    var move: (HomeCard, HomeCard) -> Void = { _, _ in }
+    private struct RowKey: Hashable {
+        let owner: UUID
+        let card: HomeCard
+    }
+
     private final class RowReference {
         weak var view: ReorderInstallView?
         init(_ view: ReorderInstallView) { self.view = view }
     }
 
-    private var rows: [HomeCard: RowReference] = [:]
+    private var rows: [RowKey: RowReference] = [:]
 
     func register(_ row: ReorderInstallView) {
+        guard let owner = row.owner else { return }
+        let key = RowKey(owner: owner, card: row.card)
         if row.window != nil {
-            rows[row.card] = RowReference(row)
-        } else if rows[row.card]?.view === row {
-            rows[row.card] = nil
+            rows[key] = RowReference(row)
+        } else if rows[key]?.view === row {
+            rows[key] = nil
         }
     }
 
@@ -541,6 +606,10 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
         }
     }
 
+    func cancel(owner: UUID) {
+        if activeOwner == owner { clearDrag() }
+    }
+
     func install(on window: UIWindow) {
         let key = ObjectIdentifier(window)
         guard installed.insert(key).inserted else { return }
@@ -575,19 +644,15 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
         if point != .zero { last = point }
         switch gesture.state {
         case .began:
-            start = point
-            last = point
-            source = card(at: start, in: window)
-            if let source {
-                holdScroll(at: start, in: window)
-                showPreview(for: source, in: window)
-            }
+            begin(at: point, in: window)
         case .changed:
             preview?.follow(last)
+            updateDraft(at: last, animated: true)
         case .ended:
-            recordRelease()
-            let drop = point == .zero ? last : point
-            commit(drop: drop, in: window)
+            updateDraft(at: point == .zero ? last : point, animated: false)
+            let finalMove = draft.flatMap { drag in drag.destination.map { (drag.source, $0) } }
+            let save = dropMove
+            if let (from, to) = finalMove { save?(from, to) }
             clearDrag()
         case .cancelled, .failed:
             clearDrag()
@@ -596,35 +661,64 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
         }
     }
 
-    private func showPreview(for card: HomeCard, in window: UIWindow) {
-        guard let frame = rows[card]?.view?.visibleFrame(in: window),
-              let lifted = LiftedRecordPreview(frame: frame, start: start, in: window) else { return }
-        preview = lifted
-        window.addSubview(lifted)
-        liftedCard = card
-        lifted.raise()
+    private func begin(at point: CGPoint, in window: UIWindow) {
+        guard let owner = activeOwner, let card = card(at: point, in: window),
+              let row = rows[RowKey(owner: owner, card: card)]?.view,
+              let frame = row.visibleFrame(in: window) else { return }
+
+        let order = row.siblings
+        let midpoints = order.reduce(into: [HomeCard: CGFloat]()) { result, sibling in
+            if let slot = rows[RowKey(owner: owner, card: sibling)]?.view?.visibleFrame(in: window) {
+                result[sibling] = slot.midY
+            }
+        }
+        guard let drag = HomeCardDrag(source: card, order: order, midpoints: midpoints, startingY: point.y) else {
+            return
+        }
+
+        start = point
+        last = point
+        source = card
+        draft = drag
+        dropMove = row.move
+        holdScroll(at: start, in: window)
+
+        // Snapshot before fading/repositioning the real row.
+        if let lifted = LiftedRecordPreview(frame: frame, start: start, in: window) {
+            preview = lifted
+            window.addSubview(lifted)
+            lifted.raise()
+        }
+        publish(drag, owner: owner, animated: false)
+    }
+
+    private func updateDraft(at point: CGPoint, animated: Bool) {
+        guard var drag = draft, let owner = activeOwner, drag.update(to: point.y) else { return }
+        draft = drag
+        // End-state geometry can arrive on .ended only. Persist it without a
+        // last-moment intermediate layout; any held touch previews on .changed.
+        if animated { publish(drag, owner: owner, animated: true) }
+    }
+
+    private func publish(_ drag: HomeCardDrag, owner: UUID, animated: Bool) {
+        let projected = Projection(owner: owner, source: drag.source, order: drag.order, hasLiftedPreview: preview != nil)
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            withAnimation(.easeInOut(duration: 0.20)) { projection = projected }
+        } else {
+            projection = projected
+        }
     }
 
     private func clearDrag() {
         recordRelease()
         source = nil
+        draft = nil
+        dropMove = nil
         preview?.layer.removeAllAnimations()
         preview?.removeFromSuperview()
         preview = nil
-        if liftedCard != nil { liftedCard = nil }
+        if projection != nil { projection = nil }
         releaseScroll()
-    }
-
-    private func commit(drop: CGPoint, in window: UIWindow?) {
-        guard let source else { return }
-        defer { self.source = nil }
-        let movedUp = drop.y < start.y - 24
-        let movedDown = drop.y > start.y + 24
-        guard movedUp || movedDown else { return }
-        let target = card(at: drop, in: window) ?? neighbor(of: source, movingUp: movedUp)
-        if let target, target != source {
-            move(source, target)
-        }
     }
 
     private func holdScroll(at point: CGPoint, in window: UIWindow?) {
@@ -646,20 +740,14 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
         scroll = nil
     }
 
-    private func neighbor(of card: HomeCard, movingUp: Bool) -> HomeCard? {
-        guard let index = siblings.firstIndex(of: card) else { return nil }
-        let next = movingUp ? index - 1 : index + 1
-        guard siblings.indices.contains(next) else { return nil }
-        return siblings[next]
-    }
-
     /// The card under the finger: our row frame first, then a summary button in the window.
     private func card(at point: CGPoint, in window: UIWindow?) -> HomeCard? {
-        guard let window else { return nil }
+        guard let window, let owner = activeOwner else { return nil }
         // List scrolling can move a row without relaying a layout change to its representable.
         let hits = rows.compactMap { entry -> (card: HomeCard, area: CGFloat)? in
-            guard let frame = entry.value.view?.visibleFrame(in: window), frame.contains(point) else { return nil }
-            return (entry.key, frame.width * frame.height)
+            guard entry.key.owner == owner,
+                  let frame = entry.value.view?.visibleFrame(in: window), frame.contains(point) else { return nil }
+            return (entry.key.card, frame.width * frame.height)
         }
         if let nearest = hits.min(by: { $0.area < $1.area }) { return nearest.card }
         var view = window.hitTest(point, with: nil)
@@ -737,17 +825,20 @@ private final class LiftedRecordPreview: UIView {
 
 private struct CardReorderInstaller: UIViewRepresentable {
     let card: HomeCard
+    let owner: UUID
     let siblings: [HomeCard]
     let move: (HomeCard, HomeCard) -> Void
 
     func makeUIView(context: Context) -> ReorderInstallView {
         let view = ReorderInstallView()
         view.card = card
+        view.owner = owner
         return view
     }
 
     func updateUIView(_ uiView: ReorderInstallView, context: Context) {
         uiView.card = card
+        uiView.owner = owner
         uiView.siblings = siblings
         uiView.move = move
         uiView.publish()
@@ -760,6 +851,7 @@ private struct CardReorderInstaller: UIViewRepresentable {
 
 private final class ReorderInstallView: UIView {
     var card: HomeCard = .sleep
+    var owner: UUID?
     var siblings: [HomeCard] = []
     var move: (HomeCard, HomeCard) -> Void = { _, _ in }
 
@@ -783,8 +875,6 @@ private final class ReorderInstallView: UIView {
     }
 
     func publish() {
-        WindowReorder.shared.siblings = siblings
-        WindowReorder.shared.move = move
         WindowReorder.shared.register(self)
         if let window { WindowReorder.shared.install(on: window) }
     }

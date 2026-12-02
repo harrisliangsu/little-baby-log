@@ -2,20 +2,7 @@ import XCTest
 
 final class RecordReminderUITests: XCTestCase {
     func testRecordBellOpensContextualReminderWithoutSavingDraft() {
-        let app = XCUIApplication()
-        app.launchArguments += ["-lbl-ui-reset"]
-        app.launch()
-
-        let name = app.textFields["baby-name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 8))
-        name.tap()
-        name.typeText("Beibei")
-        let start = app.buttons["start-tracking"]
-        let startReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: start)
-        XCTAssertEqual(XCTWaiter.wait(for: [startReady], timeout: 8), .completed)
-        if !start.isHittable { app.swipeDown() }
-        start.tap()
-
+        let app = launchTracker()
         let addFormula = app.buttons["add-formula"]
         XCTAssertTrue(addFormula.waitForExistence(timeout: 8))
         let summary = app.buttons["summary-formula"]
@@ -33,7 +20,11 @@ final class RecordReminderUITests: XCTestCase {
         add(swipeShot)
         reminder.tap()
         let swipeText = app.textFields["record-reminder-text"]
-        XCTAssertTrue(swipeText.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["record-reminder-save"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["record-reminder-save"].isEnabled)
+        XCTAssertFalse(swipeText.exists)
+        app.buttons["record-reminder-advanced"].tap()
+        XCTAssertTrue(swipeText.waitForExistence(timeout: 4))
         XCTAssertEqual(swipeText.value as? String, "奶粉提醒")
         app.buttons["record-reminder-cancel"].tap()
         XCTAssertTrue(swipeText.waitForNonExistence(timeout: 5))
@@ -48,13 +39,28 @@ final class RecordReminderUITests: XCTestCase {
         XCTAssertTrue(bell.waitForExistence(timeout: 4))
         bell.tap()
         let text = app.textFields["record-reminder-text"]
-        XCTAssertTrue(text.waitForExistence(timeout: 5))
-        XCTAssertEqual(text.value as? String, "奶粉提醒")
+        let advanced = app.buttons["record-reminder-advanced"]
+        let timing = app.buttons["record-reminder-timing"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 5))
+        XCTAssertTrue(timing.exists)
+        XCTAssertFalse(text.exists)
         XCTAssertTrue(app.descendants(matching: .any)["record-reminder-fire-time"].exists)
-        let reminderShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        reminderShot.name = "audit-record-reminder-sheet"
-        reminderShot.lifetime = .keepAlways
-        add(reminderShot)
+        shot("audit-record-reminder-sheet")
+        timing.tap()
+        let hour = app.buttons["record-reminder-option-hour"]
+        guard hour.waitForExistence(timeout: 8) else { return XCTFail("Reminder delay choices did not expand") }
+        shot("audit-record-reminder-delay-choices")
+        hour.tap()
+        XCTAssertTrue(hour.waitForNonExistence(timeout: 8))
+        let selectedOneHour = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ OR label CONTAINS %@", "1 小时后", "1 小时后"), object: timing)
+        XCTAssertEqual(XCTWaiter.wait(for: [selectedOneHour], timeout: 8), .completed, "The chosen reminder delay should update")
+        advanced.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        XCTAssertEqual(text.value as? String, "奶粉提醒")
+        if #available(iOS 26, *) {
+            XCTAssertTrue(app.switches["record-reminder-alarm"].exists)
+        }
+        shot("audit-record-reminder-advanced")
 
         app.buttons["record-reminder-cancel"].tap()
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
@@ -62,5 +68,77 @@ final class RecordReminderUITests: XCTestCase {
         app.navigationBars.buttons["取消"].tap()
         XCTAssertTrue(addFormula.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["summary-formula"].label.contains("还没有"))
+    }
+
+    func testReminderSettingsKeepsTemplatesAndAdvancedOptionsBehindEntries() {
+        let app = launchTracker()
+        let settings = app.buttons.matching(NSPredicate(format: "label == %@", "设置")).firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+
+        let link = app.descendants(matching: .any)["settings-reminders"]
+        for _ in 0..<3 where !link.isHittable { app.swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+
+        let addReminder = app.buttons["care-reminders-add"]
+        let custom = app.buttons["care-reminders-custom"]
+        let advanced = app.buttons["care-reminders-advanced"]
+        XCTAssertTrue(addReminder.waitForExistence(timeout: 5))
+        XCTAssertFalse(custom.exists)
+        shot("audit-reminder-settings-simple")
+
+        addReminder.tap()
+        let fixedTemplate = app.buttons["每天固定时间"]
+        guard fixedTemplate.waitForExistence(timeout: 5) else { return XCTFail("Reminder templates did not expand") }
+        fixedTemplate.tap()
+        let editor = app.navigationBars["添加提醒"]
+        let saveRule = app.buttons["care-rule-save"]
+        guard saveRule.waitForExistence(timeout: 12) else {
+            shot("audit-reminder-editor-not-present")
+            return XCTFail("Daily reminder editor did not remain open")
+        }
+        XCTAssertTrue(editor.exists)
+        XCTAssertTrue(saveRule.isEnabled)
+        shot("audit-reminder-editor-simple")
+        let editorAdvanced = app.buttons["care-rule-advanced"]
+        let trigger = app.descendants(matching: .any)["care-rule-trigger"]
+        XCTAssertFalse(trigger.exists)
+        editorAdvanced.tap()
+        XCTAssertTrue(trigger.waitForExistence(timeout: 4))
+        shot("audit-reminder-editor-advanced")
+        app.buttons["care-rule-cancel"].tap()
+        XCTAssertTrue(saveRule.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["还没有提醒"].exists, "Canceling the template does not create a rule")
+
+        for _ in 0..<2 where !advanced.isHittable { app.swipeUp() }
+        advanced.tap()
+        XCTAssertTrue(custom.waitForExistence(timeout: 4))
+        shot("audit-reminder-settings-advanced")
+    }
+
+    private func launchTracker() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-lbl-ui-reset"]
+        app.launch()
+
+        let name = app.textFields["baby-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap()
+        name.typeText("Beibei")
+        let start = app.buttons["start-tracking"]
+        let startReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: start)
+        XCTAssertEqual(XCTWaiter.wait(for: [startReady], timeout: 8), .completed)
+        if !start.isHittable { app.swipeDown() }
+        start.tap()
+
+        return app
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

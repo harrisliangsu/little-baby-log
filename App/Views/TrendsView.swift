@@ -16,66 +16,34 @@ struct TrendsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                NavigationLink {
-                    GrowthCurveView(baby: baby)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "chart.xyaxis.line")
-                            .font(.title3)
-                            .foregroundStyle(theme.color(for: .growth))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(language == .zh ? "生长曲线" : "Growth charts")
-                                .font(.headline)
-                            Text(language == .zh ? "查看身高、体重和头围" : "Length, weight, and head measurements")
-                                .font(.subheadline)
-                                .foregroundStyle(theme.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.secondary)
-                            .accessibilityHidden(true)
+                VStack(spacing: 0) {
+                    NavigationLink {
+                        GrowthCurveView(baby: baby)
+                    } label: {
+                        destinationRow(language == .zh ? "生长曲线" : "Growth chart",
+                                       subtitle: language == .zh ? "身高、体重、头围" : "Length, weight, head circumference",
+                                       symbol: "chart.xyaxis.line")
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("growth-curve-link")
+
+                    Divider().padding(.leading, 38)
+
+                    NavigationLink {
+                        VaccinePanelDestination(baby: baby)
+                    } label: {
+                        destinationRow(language == .zh ? "疫苗面板" : "Vaccinations",
+                                       subtitle: language == .zh ? "接种参考与已接种记录" : "Schedule and recorded doses",
+                                       symbol: "syringe")
+                    }
+                    .accessibilityIdentifier("vaccine-panel-link")
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("growth-curve-link")
+                .padding(.horizontal, 12)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
 
-                NavigationLink {
-                    VaccinePanelDestination(baby: baby)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "syringe")
-                            .font(.title3)
-                            .foregroundStyle(theme.accent)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(language == .zh ? "疫苗面板" : "Vaccinations").font(.headline)
-                            Text(language == .zh ? "接种记录与当地免疫参考" : "Recorded doses and local guidance")
-                                .font(.subheadline).foregroundStyle(theme.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                            .foregroundStyle(theme.secondary).accessibilityHidden(true)
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    .accessibilityElement(children: .combine)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("vaccine-panel-link")
-
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(language == .zh ? "照护趋势" : "Care trends")
-                        .font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                }
+                Text(language == .zh ? "照护趋势" : "Care trends")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
 
                 Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
                     Text(UICopy.t(.days7, language)).tag(7)
@@ -102,6 +70,28 @@ struct TrendsView: View {
             now = Date()
         }
     }
+    private func destinationRow(_ title: String, subtitle: String, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(theme.accent)
+                .frame(minWidth: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.primary)
+                Text(subtitle).font(.caption).foregroundStyle(theme.secondary)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
 }
 
 private struct VaccinePanelDestination: View {
@@ -215,6 +205,8 @@ private struct TrendsContent: View {
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 182
     @AppStorage(Prefs.volumeUnit) private var volumeUnit = Prefs.defaultVolumeUnit
 
     init(baby: Baby, days: Int, now: Date, metric: Binding<TrendMetric>) {
@@ -237,7 +229,7 @@ private struct TrendsContent: View {
         let complete = recorded.filter { !$0.isToday }
 
         VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 220 : 105), spacing: 6)], spacing: 6) {
                 ForEach(TrendMetric.allCases) { option in
                     metricTile(option)
                 }
@@ -288,18 +280,20 @@ private struct TrendsContent: View {
             Text(metric.title(language))
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Text(metric.definition(language))
-                .font(.subheadline)
-                .foregroundStyle(theme.secondary)
             if let average {
-                Text(language == .zh
-                     ? "已记录日均 \(formatted(average, metric: metric)) · \(complete.count) 天"
-                     : "Logged-day average: \(formatted(average, metric: metric)) · \(complete.count) days")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("trends-average")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(formatted(average, metric: metric))
+                        .font(.title2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(theme.primary)
+                    Text(language == .zh ? "已记录日均 · \(complete.count) 天" : "Logged-day average · \(complete.count) days")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("trends-average")
             } else if !recorded.isEmpty {
                 Text(language == .zh ? "今天不计入日均" : "Today is excluded from the average")
-                    .font(.subheadline)
+                    .font(.caption)
                     .foregroundStyle(theme.secondary)
             }
 
@@ -308,17 +302,24 @@ private struct TrendsContent: View {
                 if let day = selected ?? recorded.last {
                     historyLink(day)
                 }
-                Text(language == .zh
-                     ? "空白表示未记录该项。日均只计算有该项记录的往日。"
-                     : "Blank days have no entries for this metric. The average uses previous days with entries.")
-                    .font(.footnote)
-                    .foregroundStyle(theme.secondary)
             } else {
                 Label(language == .zh ? "这段时间没有此项目的记录" : "No entries for this metric", systemImage: "chart.bar")
                     .font(.subheadline)
                     .foregroundStyle(theme.secondary)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             }
+            DisclosureGroup(language == .zh ? "统计说明" : "How this is counted") {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(metric.definition(language))
+                    Text(language == .zh
+                         ? "空白表示未记录该项。日均只计算有该项记录的往日。"
+                         : "Blank days have no entries for this metric. The average uses previous days with entries.")
+                }
+                .font(.footnote)
+                .foregroundStyle(theme.secondary)
+                .padding(.top, 5)
+            }
+            .font(.footnote)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -399,7 +400,7 @@ private struct TrendsContent: View {
             }
         }
         .environment(\.locale, Locale(identifier: language == .zh ? "zh-Hans" : "en"))
-        .frame(height: 178)
+        .frame(height: chartHeight)
     }
 
     private func value(_ point: DailyTrendPoint) -> Double {
