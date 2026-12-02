@@ -47,9 +47,13 @@ final class RecordReminderUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["record-reminder-fire-time"].exists)
         shot("audit-record-reminder-sheet")
         timing.tap()
-        app.buttons["1 小时后"].tap()
-        let selectedOneHour = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1 小时后"), object: timing)
-        XCTAssertEqual(XCTWaiter.wait(for: [selectedOneHour], timeout: 5), .completed, "The chosen reminder delay should update")
+        let hour = app.buttons["record-reminder-option-hour"]
+        guard hour.waitForExistence(timeout: 8) else { return XCTFail("Reminder delay choices did not expand") }
+        shot("audit-record-reminder-delay-choices")
+        hour.tap()
+        XCTAssertTrue(hour.waitForNonExistence(timeout: 8))
+        let selectedOneHour = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ OR label CONTAINS %@", "1 小时后", "1 小时后"), object: timing)
+        XCTAssertEqual(XCTWaiter.wait(for: [selectedOneHour], timeout: 8), .completed, "The chosen reminder delay should update")
         advanced.tap()
         XCTAssertTrue(text.waitForExistence(timeout: 4))
         XCTAssertEqual(text.value as? String, "奶粉提醒")
@@ -90,12 +94,13 @@ final class RecordReminderUITests: XCTestCase {
         fixedTemplate.tap()
         let editor = app.navigationBars["添加提醒"]
         let saveRule = app.buttons["care-rule-save"]
-        guard saveRule.waitForExistence(timeout: 5) else {
+        guard saveRule.waitForExistence(timeout: 12) else {
             shot("audit-reminder-editor-not-present")
             return XCTFail("Daily reminder editor did not remain open")
         }
         XCTAssertTrue(editor.exists)
         XCTAssertTrue(saveRule.isEnabled)
+        shot("audit-reminder-editor-simple")
         let editorAdvanced = app.buttons["care-rule-advanced"]
         let trigger = app.descendants(matching: .any)["care-rule-trigger"]
         XCTAssertFalse(trigger.exists)

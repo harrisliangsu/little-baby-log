@@ -7,13 +7,13 @@ struct CareRulesBabySection: View {
     let babyName: String
     let showName: Bool
     @Binding var permission: ReminderScheduler.Permission
+    let presentEditor: (CareRuleEditPresentation) -> Void
 
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
 
     @State private var settings: BabyReminderSettings
-    @State private var editor: EditorRoute?
     @State private var pendingAIDraft: CareRule?
     @ObservedObject private var scheduler = ReminderScheduler.shared
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
@@ -21,19 +21,14 @@ struct CareRulesBabySection: View {
     @State private var showAdvanced = false
     @State private var showTemplates = false
 
-    private struct EditorRoute: Identifiable {
-        let rule: CareRule
-        let isNew: Bool
-        var id: UUID { rule.id }
-    }
-
     private let store = ReminderSettingsStore()
 
-    init(babyID: UUID, babyName: String, showName: Bool, permission: Binding<ReminderScheduler.Permission>) {
+    init(babyID: UUID, babyName: String, showName: Bool, permission: Binding<ReminderScheduler.Permission>, presentEditor: @escaping (CareRuleEditPresentation) -> Void) {
         self.babyID = babyID
         self.babyName = babyName
         self.showName = showName
         self._permission = permission
+        self.presentEditor = presentEditor
         var initial = ReminderSettingsStore().settings(for: babyID)
         let adopted = initial.adoptingRules()
         if adopted != initial {
@@ -50,18 +45,6 @@ struct CareRulesBabySection: View {
     var body: some View {
         Group {
             rulesSection
-                .sheet(item: $editor) { route in
-                    CareRuleEditor(rule: route.rule, language: language, isNew: route.isNew) { saved in
-                        if route.isNew {
-                            settings.rules.append(saved)
-                        } else if let index = settings.rules.firstIndex(where: { $0.id == saved.id }) {
-                            settings.rules[index] = saved
-                        }
-                    } onDelete: { id in
-                        settings.rules.removeAll { $0.id == id }
-                    }
-                    .adoptedAppearance()
-                }
                 .sheet(isPresented: $showAIDraft, onDismiss: presentPendingAIDraft) {
                     if let baby = (try? context.fetch(Baby.lblAllByCreation()))?.first(where: { $0.uuid == babyID }) {
                         AIChatView(baby: baby, reminder: true, onReminder: { rule in
@@ -103,7 +86,19 @@ struct CareRulesBabySection: View {
     }
 
     private func presentNewReminder(_ rule: CareRule) {
-        editor = EditorRoute(rule: rule, isNew: true)
+        editReminder(rule, isNew: true)
+    }
+
+    private func editReminder(_ rule: CareRule, isNew: Bool) {
+        presentEditor(CareRuleEditPresentation(rule: rule, isNew: isNew, onSave: { saved in
+            if isNew {
+                settings.rules.append(saved)
+            } else if let index = settings.rules.firstIndex(where: { $0.id == saved.id }) {
+                settings.rules[index] = saved
+            }
+        }, onDelete: { id in
+            settings.rules.removeAll { $0.id == id }
+        }))
     }
 
     private func presentPendingAIDraft() {
@@ -121,7 +116,7 @@ struct CareRulesBabySection: View {
             ForEach(settings.rules) { rule in
                 HStack {
                     Button {
-                        editor = EditorRoute(rule: rule, isNew: false)
+                        editReminder(rule, isNew: false)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(ruleName(rule)).foregroundStyle(theme.primary)
@@ -268,7 +263,15 @@ struct CareRulesBabySection: View {
     }
 }
 
-private struct CareRuleEditor: View {
+struct CareRuleEditPresentation: Identifiable {
+    let rule: CareRule
+    let isNew: Bool
+    let onSave: (CareRule) -> Void
+    let onDelete: (UUID) -> Void
+    var id: UUID { rule.id }
+}
+
+struct CareRuleEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var rule: CareRule
     let language: ResolvedLanguage

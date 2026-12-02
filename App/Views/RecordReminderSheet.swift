@@ -35,13 +35,16 @@ struct RecordReminderSheet: View {
             Form {
                 Section {
                     Button {
-                        showTimingChoices = true
+                        showTimingChoices.toggle()
                     } label: {
                         HStack {
                             Text(language == .zh ? "提醒我" : "Remind me")
                             Spacer()
-                            Label(timing.label(language), systemImage: "chevron.up.chevron.down")
+                            Text(timing.label(language))
                                 .foregroundStyle(.secondary)
+                            Image(systemName: showTimingChoices ? "chevron.up" : "chevron.down")
+                                .font(.footnote.weight(.semibold))
+                                .accessibilityHidden(true)
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -49,6 +52,9 @@ struct RecordReminderSheet: View {
                     .accessibilityLabel(language == .zh ? "提醒我" : "Remind me")
                     .accessibilityIdentifier("record-reminder-timing")
                     .accessibilityValue(timing.label(language))
+                    if showTimingChoices {
+                        timingOptions
+                    }
                     if timing == .custom {
                         customTiming
                     }
@@ -104,13 +110,6 @@ struct RecordReminderSheet: View {
                 }
             }
             .disabled(saving)
-            .confirmationDialog(language == .zh ? "提醒时间" : "Reminder time",
-                                isPresented: $showTimingChoices, titleVisibility: .visible) {
-                ForEach(Timing.allCases, id: \.self) { choice in
-                    Button(choice.label(language)) { timing = choice }
-                }
-                Button(UICopy.t(.cancel, language), role: .cancel) {}
-            }
             .navigationTitle(language == .zh ? "设置提醒" : "Set reminder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -129,7 +128,29 @@ struct RecordReminderSheet: View {
         .interactiveDismissDisabled(saving)
     }
 
-    private enum Timing: Hashable, CaseIterable {
+    private var timingOptions: some View {
+        ForEach(Timing.allCases, id: \.self) { choice in
+            Button {
+                timing = choice
+                showTimingChoices = false
+            } label: {
+                HStack {
+                    Text(choice.label(language))
+                    Spacer()
+                    if timing == choice {
+                        Image(systemName: "checkmark").accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(timing == choice ? [.isSelected] : [])
+            .accessibilityIdentifier("record-reminder-option-\(choice.rawValue)")
+        }
+    }
+
+    private enum Timing: String, CaseIterable {
         case quarterHour, halfHour, hour, twoHours, custom
 
         func label(_ language: ResolvedLanguage) -> String {

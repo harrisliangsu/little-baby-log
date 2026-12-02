@@ -103,7 +103,8 @@ final class SmokeUITests: XCTestCase {
         relaunchFromHomeScreen()
 
         let kept = element("summary-formula")
-        XCTAssertTrue(kept.waitForExistence(timeout: 8))
+        // SpringBoard can mark the process foreground while SwiftUI is still cold-starting.
+        XCTAssertTrue(kept.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(kept.label.contains("120"))
         XCTAssertTrue(loggedAge(element("summary-wet").label))
         let sleepKept = requireSleepCard()

@@ -12,6 +12,7 @@ struct RemindersSettingsView: View {
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
 
+    @State private var editor: CareRuleEditPresentation?
     @State private var permission: ReminderScheduler.Permission = .notDetermined
 
     private var language: ResolvedLanguage {
@@ -29,7 +30,8 @@ struct RemindersSettingsView: View {
                         babyID: id,
                         babyName: baby.displayName,
                         showName: babies.count > 1,
-                        permission: $permission
+                        permission: $permission,
+                        presentEditor: { editor = $0 }
                     )
                 }
             }
@@ -39,6 +41,12 @@ struct RemindersSettingsView: View {
             }
         }
         .themedList()
+        // Keep the presenter outside the lazy Form rows so their lifecycle can't dismiss the editor.
+        .sheet(item: $editor) { route in
+            CareRuleEditor(rule: route.rule, language: language, isNew: route.isNew,
+                           onSave: route.onSave, onDelete: route.onDelete)
+                .adoptedAppearance()
+        }
         .navigationTitle(Copy.reminders(language))
         .navigationBarTitleDisplayMode(.inline)
         .task {
