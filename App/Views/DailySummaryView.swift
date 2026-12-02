@@ -64,7 +64,9 @@ struct DailySummaryView: View {
 
     private func card(_ day: HistoryDay, now: Date) -> some View {
         let age = baby.birthDate.flatMap { birthday -> String? in
-            guard Calendar.current.startOfDay(for: birthday) <= day.id else { return nil }
+            let birthdayStart = Calendar.current.startOfDay(for: birthday)
+            guard birthdayStart <= day.id else { return nil }
+            if birthdayStart == day.id { return language == .zh ? "出生当天" : "Birth day" }
             return BabyProfileAge.description(birthDate: birthday, language: language, now: day.id)
         }
         return DailySummaryCard(day: day, now: now, title: dateTitle(day.id), age: age) {
@@ -105,9 +107,14 @@ private struct DailySummaryCard: View {
         VStack(alignment: .leading, spacing: 5) {
             Button(action: open) {
                 HStack(spacing: 7) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.primaryText)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.primaryText)
+                        if let age, dynamicTypeSize.isAccessibilitySize {
+                            Text(age).font(.caption).foregroundStyle(theme.secondary)
+                        }
+                    }
                     Spacer(minLength: 0)
                     if let age, !dynamicTypeSize.isAccessibilitySize {
                         Text(age)

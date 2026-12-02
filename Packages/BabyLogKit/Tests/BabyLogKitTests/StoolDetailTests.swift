@@ -36,7 +36,9 @@ struct StoolDetailTests {
             #expect(description.summary(for: saved, language: .zh) == "量中等 · 糊状 · 黄色")
             let rollup = CareRollup.make(events: [saved], now: time)
             let card = CardFaces.make(card: .dirty, care: rollup, detailed: false, language: .en, volume: .milliliters, now: time)
-            #expect(card.detail == "Medium · Pasty · Yellow")
+            #expect(card.primary == Copy.ago(time, now: time, .en))
+            #expect(card.measurement == "Medium · Pasty · Yellow")
+            #expect(card.detail == nil)
         }
         draft.diaperKind = .wet
         draft.apply(to: record)

@@ -1444,6 +1444,27 @@ final class SmokeUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
+        // Edit from History, then return to Today without reopening a Today editor.
+        day.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !event.isHittable { app.swipeUp() }
+        XCTAssertTrue(event.isHittable)
+        event.tap()
+        let editedAmount = app.textFields["bottle-amount"]
+        XCTAssertTrue(editedAmount.waitForExistence(timeout: 5))
+        revealFormControl(editedAmount)
+        replaceAmount(editedAmount, with: "150")
+        XCTAssertTrue(tapSave("history formula edit").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        tab("今天").tap()
+        let latestAmount = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "150"),
+            object: element("summary-formula")
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [latestAmount], timeout: 6), .completed)
+
         tab("趋势").tap()
         XCTAssertFalse(app.staticTexts["今日记录"].exists)
         let bottle = app.buttons["trends-metric-bottle"]

@@ -138,7 +138,7 @@ struct CareRulesBabySection: View {
                     draft = CareRuleTemplate.daily(minutesOfDay: 9 * 60, text: language == .zh ? "提醒" : "Reminder")
                 }
                 Button(language == .zh ? "喂奶后 30 分钟提醒我喝水" : "30 min after a feed, remind me to drink") {
-                    draft = CareRuleTemplate.caregiverAfterFeed(delayMinutes: 30, text: language == .zh ? "喝水" : "Drink water")
+                    draft = CareRuleTemplate.caregiverAfterFeed(delayMinutes: 30, text: language == .zh ? "照顾者喝水" : "Caregiver: drink water")
                 }
             } label: {
                 Label(language == .zh ? "添加提醒" : "Add reminder", systemImage: "plus.circle")

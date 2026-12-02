@@ -9,6 +9,7 @@ struct RecordReminderSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    private let defaultTitle: String
     @State private var title: String
     @State private var customDelay = RecordReminderDelay(minutes: 30)
     @State private var timing = Timing.halfHour
@@ -23,7 +24,9 @@ struct RecordReminderSheet: View {
         self.language = language
         self.babyID = babyID
         self.card = card
-        _title = State(initialValue: language == .zh ? "\(recordName)提醒" : "\(recordName) reminder")
+        let suggestedTitle = language == .zh ? "\(recordName)提醒" : "\(recordName) reminder"
+        self.defaultTitle = suggestedTitle
+        _title = State(initialValue: suggestedTitle)
     }
 
     var body: some View {
@@ -103,7 +106,7 @@ struct RecordReminderSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(UICopy.t(.save, language)) { save() }
-                        .disabled(saving || cleanTitle.isEmpty || delay.interval == nil)
+                        .disabled(saving || delay.interval == nil)
                         .accessibilityIdentifier("record-reminder-save")
                 }
             }
@@ -156,11 +159,11 @@ struct RecordReminderSheet: View {
     private var cleanTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func save() {
-        guard !saving, !cleanTitle.isEmpty, delay.interval != nil else { return }
+        guard !saving, delay.interval != nil else { return }
         saving = true
         failure = nil
         unknownFailure = false
-        let text = cleanTitle
+        let text = cleanTitle.isEmpty ? defaultTitle : cleanTitle
         let selectedDelay = delay
         let selectedAlarm = useSystemAlarm
         Task { @MainActor in

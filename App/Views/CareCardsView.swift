@@ -15,6 +15,7 @@ struct CareCardRow: View {
     @Environment(\.uiLanguage) private var language
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Prefs.volumeUnit) private var volume: VolumeUnit = Prefs.defaultVolumeUnit
+    @AppStorage("recordTemperatureUnit") private var temperatureUnit = "celsius"
     @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
 
     var body: some View {
@@ -74,6 +75,7 @@ struct CareCardRow: View {
         if let measurement = face.measurement {
             let value = Text(measurement)
                 .font(.subheadline)
+                .lineLimit(card == .memo ? 1 : nil)
                 .monospacedDigit()
                 .foregroundStyle(theme.secondary)
                 .accessibilityIdentifier("home-card-measurement-\(card.rawValue)")
@@ -117,6 +119,18 @@ struct CareCardRow: View {
         switch card {
         case .breastBottle, .water:
             value = row.amountML > 0 ? Copy.amount(row.amountML, unit: volume, language) : ""
+        case .temperature:
+            if row.temperatureC.isFinite, row.temperatureC > 0 {
+                let fahrenheit = temperatureUnit == "fahrenheit"
+                let display = fahrenheit ? row.temperatureC * 9 / 5 + 32 : row.temperatureC
+                let precision = display.formatted(.number.precision(.fractionLength(0...2)))
+                value = precision + (fahrenheit ? " °F" : " °C")
+            } else {
+                value = ""
+            }
+        case .memo:
+            value = row.notes?.split(whereSeparator: \.isNewline).first
+                .map { String($0.prefix(120)) } ?? ""
         case .pump:
             let total = row.leftML + row.rightML
             value = total > 0 ? Copy.amount(total, unit: volume, language) : ""

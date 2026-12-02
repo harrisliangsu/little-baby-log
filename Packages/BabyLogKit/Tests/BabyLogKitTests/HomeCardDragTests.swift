@@ -8,14 +8,19 @@ struct HomeCardDragTests {
             source: .formula, order: original.recordCards,
             midpoints: [.breast: 60, .formula: 130, .wet: 210, .sleep: 295], startingY: 135
         ))
-        #expect(!drag.update(to: 150))
+        let moved1 = drag.update(to: 150)
+        #expect(!moved1)
         #expect(drag.order == original.recordCards)
-        #expect(drag.update(to: 208))
+        let moved2 = drag.update(to: 208)
+        #expect(moved2)
         #expect(drag.order == [.breast, .wet, .formula, .sleep])
-        #expect(drag.update(to: 310))
+        let moved3 = drag.update(to: 310)
+        #expect(moved3)
         #expect(drag.order == [.breast, .wet, .sleep, .formula])
-        #expect(!drag.update(to: 306))
-        #expect(drag.update(to: 240))
+        let moved4 = drag.update(to: 306)
+        #expect(!moved4)
+        let moved5 = drag.update(to: 240)
+        #expect(moved5)
         #expect(drag.order == [.breast, .wet, .formula, .sleep])
         // Persistence is separate; discarding this draft leaves the layout unchanged.
         #expect(original.cards == [.breast, .formula, .wet, .sleep])
@@ -29,12 +34,16 @@ struct HomeCardDragTests {
             source: .sleep, order: [.breast, .formula, .wet, .sleep],
             midpoints: [.formula: 94, .wet: 170, .sleep: 255], startingY: 264
         ))
-        #expect(drag.update(to: 130))
+        let moved6 = drag.update(to: 130)
+        #expect(moved6)
         #expect(drag.order == [.breast, .formula, .sleep, .wet])
-        #expect(drag.update(to: 75))
+        let moved7 = drag.update(to: 75)
+        #expect(moved7)
         #expect(drag.order == [.breast, .sleep, .formula, .wet])
-        #expect(!drag.update(to: 10)) // The offscreen breast row cannot win.
-        #expect(drag.update(to: 264))
+        let moved8 = drag.update(to: 10)
+        #expect(!moved8) // The offscreen breast row cannot win.
+        let moved9 = drag.update(to: 264)
+        #expect(moved9)
         #expect(drag.destination == nil)
         #expect(drag.order == drag.originalOrder)
     }

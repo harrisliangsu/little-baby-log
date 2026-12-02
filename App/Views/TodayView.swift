@@ -104,7 +104,7 @@ struct TodayView: View {
                             now: now,
                             savedRecords: savedRecords,
                             owner: reorderOwner,
-                            lifted: projection?.source == card,
+                            lifted: projection?.source == card && projection?.hasLiftedPreview == true,
                             siblings: recordCards,
                             onOpen: { timelineCard = card },
                             onAdd: { add(card) },
@@ -232,6 +232,13 @@ struct TodayView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSManagedObjectContextDidSave, object: context)) { _ in
             savedRecords += 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSManagedObjectContext.didMergeChangesObjectIDsNotification, object: context)) { _ in
+            // History, widgets and the other editors save through a separate writer.
+            savedRecords += 1
+        }
+        .onChange(of: isTabActive) { _, active in
+            if active { savedRecords += 1 }
         }
         .onChange(of: savedRecords) { _, _ in
             let rows = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? Array(allEvents)
@@ -514,6 +521,7 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
         let owner: UUID
         let source: HomeCard
         let order: [HomeCard]
+        let hasLiftedPreview: Bool
     }
 
     @Published private var projection: Projection?
@@ -677,7 +685,7 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
             window.addSubview(lifted)
             lifted.raise()
         }
-        if preview != nil { publish(drag, owner: owner, animated: false) }
+        publish(drag, owner: owner, animated: false)
     }
 
     private func updateDraft(at point: CGPoint, animated: Bool) {
@@ -685,11 +693,11 @@ private final class WindowReorder: NSObject, ObservableObject, UIGestureRecogniz
         draft = drag
         // End-state geometry can arrive on .ended only. Persist it without a
         // last-moment intermediate layout; any held touch previews on .changed.
-        if preview != nil && animated { publish(drag, owner: owner, animated: true) }
+        if animated { publish(drag, owner: owner, animated: true) }
     }
 
     private func publish(_ drag: HomeCardDrag, owner: UUID, animated: Bool) {
-        let projected = Projection(owner: owner, source: drag.source, order: drag.order)
+        let projected = Projection(owner: owner, source: drag.source, order: drag.order, hasLiftedPreview: preview != nil)
         if animated && !UIAccessibility.isReduceMotionEnabled {
             withAnimation(.easeInOut(duration: 0.20)) { projection = projected }
         } else {
