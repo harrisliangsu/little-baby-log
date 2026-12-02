@@ -315,7 +315,10 @@ struct BabyFormView: View {
             try context.performIsolatedWrite { writer in
                 writer.delete(try writer.savedRecord(id, as: Baby.self))
             }
-            if let uuid { try? BabyAvatarStore.remove(id: uuid) }
+            if let uuid {
+                try AIDesk.shared.removeHistory(for: uuid)
+                try? BabyAvatarStore.remove(id: uuid)
+            }
             dismiss()
         } catch {
             persistenceError = error.localizedDescription

@@ -51,7 +51,10 @@ struct BabyFormSheet: View {
     }
 }
 
+enum SettingsChatDataMode { case importFile, exportFile }
+
 struct SettingsView: View {
+    var chatDataMode: SettingsChatDataMode? = nil
     @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
@@ -90,85 +93,14 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                settingsLink(language == .zh ? "宝宝" : "Baby", "figure.and.child.holdinghands", "settings-module-baby") {
-                    Form { babiesSection }
-                        .themedList()
-                        .navigationTitle(language == .zh ? "宝宝" : "Baby")
-                        .navigationDestination(item: $editingBabyID) { id in
-                            BabyEditPage(id: id)
-                        }
-                        .sheet(item: $babySheet) { sheet in
-                            BabyFormSheet(sheet: sheet)
-                                .adoptedAppearance()
-                        }
-                }
-                settingsLink(language == .zh ? "记录" : "Records", "list.bullet.rectangle", "settings-module-records") {
-                    Form {
-                        NavigationLink {
-                            HomeCardsSettingsView()
-                        } label: {
-                            Label(Copy.homeCards(language), systemImage: "square.grid.2x2.fill")
-                        }
-                        .accessibilityIdentifier("settings-home-cards")
-                        unitsSection
-                        nursingTimerSection
-                    }
-                    .themedList()
-                    .navigationTitle(language == .zh ? "记录" : "Records")
-                }
-                settingsLink(Copy.reminders(language), "bell", "settings-reminders") {
-                    RemindersSettingsView()
-                }
-            } header: {
-                Text(language == .zh ? "日常照护" : "Daily care")
+            if let chatDataMode {
+                chatDataSection(chatDataMode)
+            } else {
+                settingsSections
             }
-            .themedSection()
-
-            Section {
-                settingsLink(language == .zh ? "外观" : "Appearance", "circle.lefthalf.filled", "settings-module-appearance") {
-                    AppearanceSettingsView()
-                }
-                settingsLink(language == .zh ? "AI 与语音" : "Assistant", "sparkles", "settings-assistant") {
-                    AISettingsView()
-                }
-                settingsLink(language == .zh ? "小组件" : "Widgets", "rectangle.3.group", "settings-module-widgets") {
-                    Form { widgetsSection }
-                        .themedList()
-                        .navigationTitle(language == .zh ? "小组件" : "Widgets")
-                }
-                settingsLink(language == .zh ? "语言" : "Language", "globe", "settings-module-language") {
-                    Form { languageSection }
-                        .themedList()
-                        .navigationTitle(Copy.languageSection(language))
-                }
-            } header: {
-                Text(language == .zh ? "使用偏好" : "Preferences")
-            }
-            .themedSection()
-
-            Section {
-                settingsLink(language == .zh ? "数据与同步" : "Data and sync", "arrow.triangle.2.circlepath", "settings-module-data") {
-                    Form {
-                        syncSection
-                        caregiversSection
-                        dataSection
-                    }
-                    .themedList()
-                    .navigationTitle(language == .zh ? "数据与同步" : "Data and sync")
-                }
-                settingsLink(language == .zh ? "关于" : "About", "info.circle", "settings-module-about") {
-                    Form { aboutSection }
-                        .themedList()
-                        .navigationTitle(language == .zh ? "关于" : "About")
-                }
-            } header: {
-                Text(language == .zh ? "管理与支持" : "Management and support")
-            }
-            .themedSection()
         }
         .themedList()
-        .navigationTitle(Copy.settings(language))
+        .navigationTitle(chatDataTitle)
         .systemBarChrome()
         .sheet(isPresented: $showWidgetPreview) {
             WidgetPreviewSheet()
@@ -231,6 +163,115 @@ struct SettingsView: View {
             }
             .adoptedAppearance()
         }
+    }
+
+    private var chatDataTitle: String {
+        switch chatDataMode {
+        case .importFile: return language == .zh ? "导入记录" : "Import records"
+        case .exportFile: return language == .zh ? "导出记录" : "Export records"
+        case nil: return Copy.settings(language)
+        }
+    }
+
+    @ViewBuilder
+    private var settingsSections: some View {
+        Section {
+            settingsLink(language == .zh ? "宝宝" : "Baby", "figure.and.child.holdinghands", "settings-module-baby") {
+                Form { babiesSection }
+                    .themedList()
+                    .navigationTitle(language == .zh ? "宝宝" : "Baby")
+                    .navigationDestination(item: $editingBabyID) { id in
+                        BabyEditPage(id: id)
+                    }
+                    .sheet(item: $babySheet) { sheet in
+                        BabyFormSheet(sheet: sheet)
+                            .adoptedAppearance()
+                    }
+            }
+            settingsLink(language == .zh ? "记录" : "Records", "list.bullet.rectangle", "settings-module-records") {
+                Form {
+                    NavigationLink {
+                        HomeCardsSettingsView()
+                    } label: {
+                        Label(Copy.homeCards(language), systemImage: "square.grid.2x2.fill")
+                    }
+                    .accessibilityIdentifier("settings-home-cards")
+                    unitsSection
+                    nursingTimerSection
+                }
+                .themedList()
+                .navigationTitle(language == .zh ? "记录" : "Records")
+            }
+            settingsLink(Copy.reminders(language), "bell", "settings-reminders") {
+                RemindersSettingsView()
+            }
+        } header: {
+            Text(language == .zh ? "日常照护" : "Daily care")
+        }
+        .themedSection()
+
+        Section {
+            settingsLink(language == .zh ? "外观" : "Appearance", "circle.lefthalf.filled", "settings-module-appearance") {
+                AppearanceSettingsView()
+            }
+            settingsLink(language == .zh ? "AI 与语音" : "Assistant", "sparkles", "settings-assistant") {
+                AISettingsView()
+            }
+            settingsLink(language == .zh ? "小组件" : "Widgets", "rectangle.3.group", "settings-module-widgets") {
+                Form { widgetsSection }
+                    .themedList()
+                    .navigationTitle(language == .zh ? "小组件" : "Widgets")
+            }
+            settingsLink(language == .zh ? "语言" : "Language", "globe", "settings-module-language") {
+                Form { languageSection }
+                    .themedList()
+                    .navigationTitle(Copy.languageSection(language))
+            }
+        } header: {
+            Text(language == .zh ? "使用偏好" : "Preferences")
+        }
+        .themedSection()
+
+        Section {
+            settingsLink(language == .zh ? "数据与同步" : "Data and sync", "arrow.triangle.2.circlepath", "settings-module-data") {
+                Form {
+                    syncSection
+                    caregiversSection
+                    dataSection
+                }
+                .themedList()
+                .navigationTitle(language == .zh ? "数据与同步" : "Data and sync")
+            }
+            settingsLink(language == .zh ? "关于" : "About", "info.circle", "settings-module-about") {
+                Form { aboutSection }
+                    .themedList()
+                    .navigationTitle(language == .zh ? "关于" : "About")
+            }
+        } header: {
+            Text(language == .zh ? "管理与支持" : "Management and support")
+        }
+        .themedSection()
+    }
+
+    private func chatDataSection(_ mode: SettingsChatDataMode) -> some View {
+        Section {
+            switch mode {
+            case .importFile:
+                Button {
+                    importDoorIsAssisted = false
+                    showImporter = true
+                } label: {
+                    Label(language == .zh ? "选取文件" : "Choose a file", systemImage: "square.and.arrow.down")
+                }
+                .accessibilityIdentifier("import-ordinary")
+                Text(ImportIntake.ordinaryFormats).font(.footnote).foregroundStyle(.secondary)
+            case .exportFile:
+                Button { exportCSV() } label: {
+                    Label(language == .zh ? "导出全部数据 (CSV)" : "Export all data (CSV)", systemImage: "square.and.arrow.up")
+                }
+            }
+        }
+        .themedSection()
     }
 
     private func settingsLink<Destination: View>(_ title: String, _ symbol: String, _ identifier: String, @ViewBuilder destination: () -> Destination) -> some View {

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import BabyLogKit
 
 struct AIPendingSend: Equatable {
@@ -11,21 +12,97 @@ struct AIPendingSend: Equatable {
 final class AIDesk: ObservableObject {
     static weak var current: AIDesk?
 
-    @Published private(set) var threads: [UUID: AIChatThread] = [:]
+    /// Shared by app windows to avoid independent writers racing the same archive.
+    static let shared = AIDesk()
+    private let files: AIChatHistoryFiles?
+    @Published private var histories: [UUID: AIChatHistory] = [:]
+    @Published private var inaccessible: Set<UUID> = []
+    var historyUnavailable: Bool { !inaccessible.isEmpty }
+    func historyUnavailable(for baby: UUID) -> Bool { inaccessible.contains(baby) }
+
+    init(persistsHistory: Bool = true) {
+        files = persistsHistory ? AIChatHistoryFiles(directory: URL.applicationSupportDirectory
+            .appendingPathComponent("PrivateChatHistory", isDirectory: true)) : nil
+    }
+
+    /// Failure to unlock/read/validate an existing file is NOT treated as a new empty history.
+    func loadHistory(for baby: UUID) {
+        if let history = histories[baby] {
+            if inaccessible.contains(baby) { _ = persist(history) }
+            return
+        }
+        do {
+            let history = try files?.load(for: baby) ?? AIChatHistory(babyID: baby)
+            histories[baby] = history
+            if inaccessible.contains(baby) { inaccessible.remove(baby) }
+        } catch {
+            if !inaccessible.contains(baby) { inaccessible.insert(baby) }
+        }
+    }
+
+    @discardableResult private func persist(_ history: AIChatHistory) -> Bool {
+        do {
+            try files?.save(history)
+            if inaccessible.contains(history.babyID) { inaccessible.remove(history.babyID) }
+            return true
+        } catch {
+            if !inaccessible.contains(history.babyID) { inaccessible.insert(history.babyID) }
+            return false
+        }
+    }
+
+    func sessions(for baby: UUID) -> [AIChatThread] {
+        (histories[baby]?.sessions ?? []).sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func isSending(baby: UUID, message: UUID, session: UUID) -> Bool {
+        histories[baby]?.isSending(message: message, session: session) == true
+    }
+
+    func createConversation(for baby: UUID) { changeSelection(baby) { $0.create() } }
+    func selectConversation(_ id: UUID, for baby: UUID) { changeSelection(baby) { $0.select(id) } }
+    func renameConversation(_ id: UUID, for baby: UUID, to title: String) {
+        changeSelection(baby) { $0.rename(id, to: title) }
+    }
+    func deleteConversation(_ id: UUID, for baby: UUID) { changeSelection(baby) { $0.remove(id) } }
+
+    private func changeSelection(_ baby: UUID, _ mutate: (inout AIChatHistory) -> Void) {
+        loadHistory(for: baby)
+        guard var history = histories[baby] else { return }
+        let previous = history.activeID
+        mutate(&history)
+        guard persist(history) else { return }
+        if previous != history.activeID { clearPending(for: baby) }
+        histories[baby] = history
+    }
+
+    private func clearPending(for baby: UUID) {
+        pendingForms.discardAll(for: baby)
+        if pendingSend?.baby == baby { pendingSend = nil }
+    }
+
+    func removeHistory(for baby: UUID) throws {
+        try files?.remove(for: baby)
+        clearPending(for: baby)
+        histories.removeValue(forKey: baby)
+        inaccessible.remove(baby)
+        seeded = seeded.filter { !$0.hasPrefix(baby.uuidString + "|") }
+    }
     @Published private var verification: [UUID: AIVerifyRecord] = [:]
     private var verificationRequests: [UUID: UUID] = [:]
     @Published var pendingSend: AIPendingSend?
     @Published private(set) var pendingForms = ScopedDraftQueue<EventDraft>()
 
     func thread(for baby: UUID) -> AIChatThread {
-        AIChatStore.thread(baby, in: threads)
+        histories[baby]?.active ?? AIChatHistory(babyID: baby).active
     }
 
     @discardableResult
     func addDraft(baby: UUID, text: String) -> UUID {
-        var thread = thread(for: baby)
+        loadHistory(for: baby)
+        let thread = thread(for: baby)
         let (next, id) = thread.addingDraft(text)
-        threads[baby] = next
+        replaceThread(next)
         return id
     }
 
@@ -33,23 +110,25 @@ final class AIDesk: ObservableObject {
         var thread = thread(for: baby)
         guard let index = thread.messages.firstIndex(where: { $0.id == id }) else { return }
         thread.messages[index].text = text
-        threads[baby] = thread
+        replaceThread(thread)
     }
 
     func replaceText(baby: UUID, id: UUID, text: String) {
-        threads[baby] = thread(for: baby).replacingText(id, text)
+        replaceThread(thread(for: baby).replacingText(id, text))
     }
 
     func cancel(baby: UUID, id: UUID) {
-        threads[baby] = thread(for: baby).cancelling(id)
+        replaceThread(thread(for: baby).cancelling(id))
     }
 
     func finish(baby: UUID, id: UUID, records: [VoiceItemDraft]) {
-        threads[baby] = thread(for: baby).finishing(id, records: records)
+        replaceThread(thread(for: baby).finishing(id, records: records))
     }
 
     func replaceThread(_ thread: AIChatThread) {
-        threads[thread.babyID] = thread
+        guard var history = histories[thread.babyID], history.update(thread) else { return }
+        histories[thread.babyID] = history
+        persist(history)
     }
 
     @discardableResult
@@ -75,7 +154,20 @@ final class AIDesk: ObservableObject {
     func appendReply(baby: UUID, text: String) {
         var thread = thread(for: baby)
         thread.messages.append(AIChatMessage(role: .assistant, text: text, delivery: .sent))
-        threads[baby] = thread
+        replaceThread(thread)
+    }
+
+    /// These two messages stay on-device even when the user later continues this conversation with a provider.
+    func completeLocally(baby: UUID, message id: UUID, text: String) {
+        var thread = thread(for: baby)
+        guard let index = thread.messages.firstIndex(where: { $0.id == id }),
+              [.draft, .failed, .sending].contains(thread.messages[index].delivery) else { return }
+        thread.messages[index].isLocalOnly = true
+        thread.messages[index].delivery = .sent
+        thread.messages[index].failure = nil
+        thread.messages[index].records = []
+        thread.messages.append(AIChatMessage(role: .assistant, text: text, delivery: .sent, isLocalOnly: true))
+        replaceThread(thread)
     }
 
     @Published private var seeded: Set<String> = []
@@ -86,7 +178,7 @@ final class AIDesk: ObservableObject {
         thread.messages[index].delivery = delivery
         thread.messages[index].failure = delivery == .failed ? failure : nil
         if delivery != .sent { thread.messages[index].records = [] }
-        threads[baby] = thread
+        replaceThread(thread)
     }
 
 
@@ -120,7 +212,7 @@ final class AIDesk: ObservableObject {
     }
 
     func markRejected(_ configuration: AIProviderConfiguration) {
-        guard AIConfigurationCatalog.load().active == configuration,
+        guard AIConfigurationCatalog.load().items.contains(configuration),
               let token = verificationToken(for: configuration) else { return }
         // Do not allow a concurrent probe to replace a rejection from a normal request.
         verificationRequests[configuration.id] = nil

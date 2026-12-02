@@ -205,8 +205,7 @@ struct EventEditorView: View {
                 .adoptedAppearance()
             }
             Button { save() } label: {
-                Text(isNewActivityTimer
-                     ? (language == .zh ? "开始计时" : "Start timer") : UICopy.t(.save, language))
+                Text(primaryActionTitle)
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
@@ -217,6 +216,12 @@ struct EventEditorView: View {
             }
         }
         .interactiveDismissDisabled()
+    }
+
+    private var primaryActionTitle: String {
+        if isNewActivityTimer { return language == .zh ? "开始计时" : "Start timer" }
+        if case .edit = target { return language == .zh ? "保存修改" : "Save changes" }
+        return language == .zh ? "记录" : "Log"
     }
 
     // MARK: Fields by kind

@@ -17,6 +17,11 @@ struct AIConsentSheet: View {
             List {
                 LabeledContent(language == .zh ? "供应商" : "Provider", value: preview.provider.displayName)
                 LabeledContent(language == .zh ? "地址" : "Host", value: preview.host)
+                if let selection = preview.selection {
+                    LabeledContent(language == .zh ? "模型" : "Model", value: selection.model)
+                    LabeledContent(language == .zh ? "思考深度" : "Thinking depth",
+                                   value: selection.depth.title(chinese: language == .zh))
+                }
                 if preview.removedBabyNames {
                     Text(language == .zh ? "宝宝姓名已替换。" : "Baby names were replaced.")
                         .font(.footnote)
