@@ -43,6 +43,7 @@ public struct ImportField: Equatable, Sendable {
     public var notes: String
     public var temperatureC: Double = 0
     public var activityName: String = ""
+    public var vaccineDoseID: String? = nil
 
     /// Protects the writer and views even when a row comes from a legacy adapter,
     /// rather than the standard decoder. These are generous storage limits.
@@ -386,7 +387,8 @@ public enum StandardImporter {
     }
 
     static func matchesAppExport(_ header: [String]) -> Bool {
-        header == CSVExporter.columns || header == CSVExporter.measurementColumns || header == CSVExporter.legacyColumns
+        header == CSVExporter.columns || header == CSVExporter.identityColumns
+            || header == CSVExporter.measurementColumns || header == CSVExporter.legacyColumns
     }
 
     static func matchesStandardCSV(_ header: [String]) -> Bool {
@@ -413,12 +415,13 @@ public enum StandardImporter {
                 "medicine": cell(16), "dose": cell(17), "notes": cell(18),
                 "temperatureC": cell(19), "activityName": cell(20),
             ]
-            if header == CSVExporter.columns {
+            if header == CSVExporter.columns { fields["vaccineDoseID"] = cell(23) }
+            if header == CSVExporter.columns || header == CSVExporter.identityColumns {
                 fields["babyId"] = cell(21)
                 fields["externalId"] = cell(22)
             }
             // Undo the export's spreadsheet cell guard only for the app's own columns.
-            for key in ["babyName", "food", "medicine", "dose", "notes", "activityName", "externalId"] {
+            for key in ["babyName", "food", "medicine", "dose", "notes", "activityName", "externalId", "vaccineDoseID"] {
                 if let value = fields[key] as? String, value.first == "'" {
                     let literal = String(value.dropFirst())
                     if CSVExporter.guarded(literal) == value { fields[key] = literal }
@@ -428,7 +431,15 @@ public enum StandardImporter {
                 let value = cell(column)
                 fields[key] = Double(value).map { String($0 * 60) } ?? value
             }
-            return parseFields(fields, line: offset + 2, dates: dates)
+            var row = parseFields(fields, line: offset + 2, dates: dates)
+            // Restore only an explicit schedule link from the native export. Older files and
+            // free-text names never imply a completed dose.
+            if header == CSVExporter.columns, row.field.kind == .vaccine {
+                if let doseID = fields["vaccineDoseID"] as? String, !doseID.isEmpty {
+                    row.field.vaccineDoseID = doseID
+                }
+            }
+            return row
         }
         return ImportFile(rows: records, fileProblems: [])
     }

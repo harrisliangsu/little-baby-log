@@ -11,7 +11,8 @@ public enum CSVExporter {
     ]
 
     static let measurementColumns = legacyColumns + ["Temperature (°C)", "Name"]
-    public static let columns = measurementColumns + ["Baby ID", "Record ID"]
+    static let identityColumns = measurementColumns + ["Baby ID", "Record ID"]
+    public static let columns = identityColumns + ["Vaccine Dose ID"]
 
     static func recordID(_ uuid: UUID) -> String { "littlebabylog:" + uuid.uuidString.lowercased() }
 
@@ -71,6 +72,7 @@ public enum CSVExporter {
             row[21] = event.baby?.uuid?.uuidString ?? ""
             // Preserve an imported source ID across exports, including on a second device.
             row[22] = guarded(event.externalID ?? event.uuid.map(recordID) ?? "")
+            row[23] = guarded(event.vaccineDoseID ?? "")
             lines.append(row.map(field).joined(separator: ","))
         }
         return lines.joined(separator: "\r\n") + "\r\n"
