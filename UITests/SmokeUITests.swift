@@ -1581,7 +1581,8 @@ final class SmokeUITests: XCTestCase {
     }
 
     func testReviewSurfacesLeaveScreenshots() throws {
-        app.launchArguments += ["-lbl-ui-reset"]
+        // Clear preview deliberately excludes CloudKit-backed stores. Keep this fixture local.
+        app.launchArguments += ["-lbl-ui-reset", "-cloudSyncEnabled", "NO"]
         app.launch()
         let name = app.textFields["baby-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
@@ -1761,7 +1762,8 @@ final class SmokeUITests: XCTestCase {
         clear.tap()
         let allRecords = app.buttons["clear-records-all"]
         let reviewClear = app.buttons["clear-records-review"]
-        XCTAssertTrue(allRecords.waitForExistence(timeout: 8))
+        XCTAssertTrue(allRecords.waitForExistence(timeout: 8), app.staticTexts["clear-records-status"].exists
+                      ? app.staticTexts["clear-records-status"].label : "Expected synthetic records in the clear preview")
         XCTAssertFalse(reviewClear.isEnabled)
         allRecords.tap()
         XCTAssertTrue(reviewClear.isEnabled)

@@ -6,7 +6,7 @@ final class RecordClearUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans", "-lblSeedHistory",
-                                "-interfaceStyle", "liquidGlass"]
+                                "-interfaceStyle", "liquidGlass", "-cloudSyncEnabled", "NO"]
         app.launch()
         let settings = app.buttons["dock-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
