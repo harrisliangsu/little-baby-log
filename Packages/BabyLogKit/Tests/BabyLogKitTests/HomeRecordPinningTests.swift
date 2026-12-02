@@ -11,7 +11,8 @@ struct HomeRecordPinningTests {
         #expect(Set(loaded.otherCards).union(loaded.recordCards) == Set(HomeCard.allCases))
         #expect(Set(loaded.otherCards).isDisjoint(with: loaded.recordCards))
         #expect(BabyHomeLayout().recordCards == HomeCard.defaultOrder)
-        #expect(BabyHomeLayout().recordCards.allSatisfy(\.isCore))
+        let coreOnly = BabyHomeLayout().recordCards.allSatisfy { $0.isCore }
+        #expect(coreOnly)
     }
 
     @Test func everyRecordKindCanBePinnedAndStartsTheMatchingEditor() throws {
