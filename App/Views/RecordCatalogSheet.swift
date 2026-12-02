@@ -24,12 +24,14 @@ struct RecordCatalogSheet: View {
                     if hiddenCards.contains(.breast) { card(.breast, kind: .breastfeed) }
                     choose(copy("亲喂计时", "Nursing timer"), kind: .breastfeed,
                            id: "catalog-nursing-timer", action: .nursingTimer)
-                    choose(copy("母乳瓶喂", "Expressed milk"), kind: .bottle,
-                           id: "catalog-breast-bottle", action: .breastBottle)
+                    if hiddenCards.contains(.breastBottle) {
+                        choose(Copy.card(.breastBottle, language), kind: .bottle,
+                               id: "catalog-breast-bottle", action: .breastBottle)
+                    }
                     if hiddenCards.contains(.formula) { card(.formula, kind: .bottle) }
-                    event(.pump)
-                    event(.solids)
-                    event(.water)
+                    if hiddenCards.contains(.pump) { event(.pump) }
+                    if hiddenCards.contains(.solids) { event(.solids) }
+                    if hiddenCards.contains(.water) { event(.water) }
                 }
                 .themedSection()
                 if hiddenCards.contains(where: { [.sleep, .wet, .dirty, .diaperChange].contains($0) }) {
@@ -41,22 +43,28 @@ struct RecordCatalogSheet: View {
                     }
                     .themedSection()
                 }
-                Section(copy("健康与生长", "Health and growth")) {
-                    event(.temperature)
-                    choose(copy("身长／身高、体重、头围", "Length / height, weight, head"), kind: .growth,
-                           id: "add-growth", action: .kind(.growth))
-                    event(.supplement)
-                    event(.medicine)
-                    event(.vaccine)
+                if hasAny([.temperature, .growth, .supplement, .medicine, .vaccine]) {
+                    Section(copy("健康与生长", "Health and growth")) {
+                        if hiddenCards.contains(.temperature) { event(.temperature) }
+                        if hiddenCards.contains(.growth) {
+                            choose(Copy.card(.growth, language), kind: .growth,
+                                   id: "add-growth", action: .kind(.growth))
+                        }
+                        if hiddenCards.contains(.supplement) { event(.supplement) }
+                        if hiddenCards.contains(.medicine) { event(.medicine) }
+                        if hiddenCards.contains(.vaccine) { event(.vaccine) }
+                    }
+                    .themedSection()
                 }
-                .themedSection()
-                Section(copy("日常", "Daily activities")) {
-                    event(.bath)
-                    event(.outing)
-                    event(.memo)
-                    event(.custom)
+                if hasAny([.bath, .outing, .memo, .custom]) {
+                    Section(copy("日常", "Daily activities")) {
+                        if hiddenCards.contains(.bath) { event(.bath) }
+                        if hiddenCards.contains(.outing) { event(.outing) }
+                        if hiddenCards.contains(.memo) { event(.memo) }
+                        if hiddenCards.contains(.custom) { event(.custom) }
+                    }
+                    .themedSection()
                 }
-                .themedSection()
             }
             .themedList()
             .navigationTitle(copy("其他记录", "Other records"))
@@ -69,6 +77,10 @@ struct RecordCatalogSheet: View {
             }
         }
         .presentationDetents([.large])
+    }
+
+    private func hasAny(_ cards: [HomeCard]) -> Bool {
+        cards.contains { hiddenCards.contains($0) }
     }
 
     private func event(_ kind: EventKind) -> some View {

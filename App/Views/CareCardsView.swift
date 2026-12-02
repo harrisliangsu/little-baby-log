@@ -1,85 +1,139 @@
 import BabyLogKit
 import SwiftUI
 
-/// One function. The body opens its timeline. Plus opens a new form. They do not share a hit target.
+/// The row opens its timeline; the plus has a separate 44-point hit target.
 struct CareCardRow: View {
     let card: HomeCard
-    var prominent: Bool
     var detailed: Bool
     var care: CareRollup
     var now: Date
+    let activityEvents: [LogEvent]
     let onOpen: () -> Void
     let onAdd: () -> Void
 
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Prefs.volumeUnit) private var volume: VolumeUnit = Prefs.defaultVolumeUnit
+    @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
 
     var body: some View {
-        let face = CardFaces.make(
-            card: card,
-            care: care,
-            detailed: detailed,
-            language: language,
-            volume: volume,
-            now: now
-        )
+        let face = card.isCore ? CardFaces.make(
+            card: card, care: care, detailed: detailed, language: language, volume: volume, now: now
+        ) : activityFace
         let title = Copy.card(card, language)
-        let iconSide: CGFloat = prominent ? 44 : 28
-        let plusSide: CGFloat = prominent ? 56 : 44
-        HStack(alignment: .center, spacing: prominent ? 12 : 8) {
-            RecordGlyph(name: RecordIcons.name(kind: symbolKind, diaper: symbolDiaper), color: .white)
-                .frame(width: iconSide * 0.56, height: iconSide * 0.56)
+        let today = face.detail.map { language == .zh ? "今天  \($0)" : "Today  \($0)" }
+        let rolling = face.rollingDetail.map { language == .zh ? "近24小时  \($0)" : "Last 24h  \($0)" }
+        HStack(spacing: 10) {
+            RecordGlyph(name: RecordIcons.name(kind: card.eventKind, diaper: symbolDiaper), color: theme.onColor)
+                .frame(width: 19, height: 19)
                 .clipped()
-                .frame(width: iconSide, height: iconSide)
+                .frame(width: 32, height: 32)
                 .background(Circle().fill(tint))
                 .accessibilityIdentifier("icon-\(card.rawValue)")
             Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: prominent ? 4 : 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(prominent ? .title3.weight(.semibold) : .subheadline.weight(.semibold))
-                        .foregroundStyle(theme.primaryText)
-                    Text(face.primary)
-                        .font(prominent ? .title3 : .subheadline)
-                        .foregroundStyle(Color(uiColor: .label).opacity(0.76))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
-                    if let detail = face.detail {
-                        Text(detail)
-                            .font(prominent ? .body : .footnote)
-                            .foregroundStyle(Color(uiColor: .label).opacity(0.76))
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.7)
-                    }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.secondary)
+                    latest(face)
+                    if let today { totals(today) }
+                    if let rolling { totals(rolling) }
                 }
-                .frame(maxWidth: .infinity, minHeight: prominent ? 72 : 48, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier(summaryID)
+            .accessibilityLabel([title, face.primary, face.measurement, today, rolling].compactMap { $0 }.joined(separator: ", "))
             Button(action: onAdd) {
                 Image(systemName: "plus.circle.fill")
-                    .font(prominent ? .largeTitle : .title2)
-                    .frame(width: plusSide, height: plusSide)
+                    .font(.system(size: 25, weight: .medium))
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier(addID)
             .accessibilityLabel(language == .zh ? "添加\(title)" : "Add \(title)")
         }
-        .padding(.vertical, prominent ? 12 : 6)
-        .padding(.horizontal, prominent ? 14 : 10)
+        .padding(.vertical, 7)
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: prominent ? 18 : 12, style: .continuous))
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private var symbolKind: EventKind {
-        switch card {
-        case .breast: return .breastfeed
-        case .formula: return .bottle
-        case .wet, .dirty, .diaperChange: return .diaper
-        case .sleep: return .sleep
+    @ViewBuilder
+    private func latest(_ face: CardFace) -> some View {
+        let time = Text(face.primary)
+            .font(.headline.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(face.primary == Copy.none(language) ? theme.secondary : AnyShapeStyle(theme.primaryText))
+            .accessibilityIdentifier("home-card-time-\(card.rawValue)")
+        if let measurement = face.measurement {
+            let value = Text(measurement)
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(theme.secondary)
+                .accessibilityIdentifier("home-card-measurement-\(card.rawValue)")
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) { time; value }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        time
+                        value
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 2) {
+                        time
+                        value.lineLimit(2)
+                    }
+                }
+            }
+        } else {
+            time
         }
+    }
+
+    private func totals(_ value: String) -> some View {
+        Text(value)
+            .font(.caption)
+            .foregroundStyle(theme.secondary)
+            .monospacedDigit()
+    }
+
+    private var activityFace: CardFace {
+        let horizon = now.addingTimeInterval(60)
+        let rows = activityEvents.filter {
+            guard let time = $0.startDate, time <= horizon else { return false }
+            return HomeCardMatch.matches($0, card: card)
+        }
+        guard let row = rows.max(by: { ($0.startDate ?? .distantPast) < ($1.startDate ?? .distantPast) }),
+              let time = row.startDate else { return CardFace(primary: Copy.none(language)) }
+        let describer = EventDescriber(volumeUnit: volume, unitSystem: unitSystem)
+        let value: String
+        switch card {
+        case .breastBottle, .water:
+            value = row.amountML > 0 ? Copy.amount(row.amountML, unit: volume, language) : ""
+        case .pump:
+            let total = row.leftML + row.rightML
+            value = total > 0 ? Copy.amount(total, unit: volume, language) : ""
+        default:
+            value = describer.summary(for: row, now: now, language: language)
+        }
+        func count(from start: Date) -> String? {
+            guard detailed else { return nil }
+            let count = rows.count { ($0.startDate ?? .distantPast) >= start }
+            return count > 0 ? Copy.count(count, language) : nil
+        }
+        return CardFace(
+            primary: Copy.ago(time, now: now, language),
+            measurement: value.isEmpty ? nil : value,
+            detail: count(from: Calendar.current.startOfDay(for: now)),
+            rollingDetail: count(from: now.addingTimeInterval(-86_400))
+        )
     }
 
     private var symbolDiaper: DiaperKind? {
@@ -91,46 +145,15 @@ struct CareCardRow: View {
         }
     }
 
-    private var symbol: String {
-        switch card {
-        case .breast: return EventKind.breastfeed.symbolName
-        case .formula: return EventKind.bottle.symbolName
-        case .wet: return DiaperKind.wet.symbolName
-        case .dirty: return DiaperKind.dirty.symbolName
-        case .diaperChange: return DiaperKind.dry.symbolName
-        case .sleep: return EventKind.sleep.symbolName
-        }
-    }
-
     private var tint: Color {
-        switch card {
-        case .breast: return EventKind.breastfeed.color
-        case .formula: return EventKind.bottle.color
-        case .dirty: return .brown
-        case .wet, .diaperChange: return EventKind.diaper.color
-        case .sleep: return EventKind.sleep.color
-        }
+        card == .dirty ? .brown : theme.color(for: card.eventKind)
     }
 
     private var addID: String {
-        switch card {
-        case .breast: return "add-breast"
-        case .formula: return "add-formula"
-        case .wet: return "add-wet"
-        case .dirty: return "add-dirty"
-        case .diaperChange: return "add-diaper-change"
-        case .sleep: return "add-sleep"
-        }
+        card == .diaperChange ? "add-diaper-change" : "add-\(card.rawValue)"
     }
 
     private var summaryID: String {
-        switch card {
-        case .breast: return "summary-breast"
-        case .formula: return "summary-formula"
-        case .wet: return "summary-wet"
-        case .dirty: return "summary-dirty"
-        case .diaperChange: return "summary-change"
-        case .sleep: return "summary-sleep"
-        }
+        card == .diaperChange ? "summary-change" : "summary-\(card.rawValue)"
     }
 }

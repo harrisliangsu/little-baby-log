@@ -28,7 +28,7 @@ struct DailySummaryView: View {
                 .accessibilityIdentifier("daily-summary-empty")
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 14) {
+                    LazyVStack(spacing: 10) {
                         ForEach(days) { day in
                             if Calendar.current.isDate(day.id, inSameDayAs: now) {
                                 TimelineView(.everyMinute) { timeline in
@@ -63,7 +63,11 @@ struct DailySummaryView: View {
     }
 
     private func card(_ day: HistoryDay, now: Date) -> some View {
-        DailySummaryCard(day: day, now: now, title: dateTitle(day.id)) {
+        let age = baby.birthDate.flatMap { birthday -> String? in
+            guard Calendar.current.startOfDay(for: birthday) <= day.id else { return nil }
+            return BabyProfileAge.description(birthDate: birthday, language: language, now: day.id)
+        }
+        return DailySummaryCard(day: day, now: now, title: dateTitle(day.id), age: age) {
             selectedDay = DaySelection(id: day.id)
         }
     }
@@ -82,6 +86,7 @@ private struct DailySummaryCard: View {
     let day: HistoryDay
     let now: Date
     let title: String
+    let age: String?
     let open: () -> Void
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
@@ -97,23 +102,21 @@ private struct DailySummaryCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             Button(action: open) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if Calendar.current.isDate(day.id, inSameDayAs: now) {
-                            Text(Copy.today(language))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.accent)
-                        }
-                        Text(title)
-                            .font(.headline)
-                            .foregroundStyle(theme.primaryText)
+                HStack(spacing: 7) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                    Spacer(minLength: 0)
+                    if let age, !dynamicTypeSize.isAccessibilitySize {
+                        Text(age)
+                            .font(.caption)
+                            .foregroundStyle(theme.secondary)
                     }
-                    Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(theme.accent)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.secondary)
                         .accessibilityHidden(true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -123,40 +126,66 @@ private struct DailySummaryCard: View {
             .accessibilityIdentifier("daily-summary-day")
             .accessibilityHint(language == .zh ? "打开当天记录" : "Open records for this day")
 
-            Divider()
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 260 : 138), spacing: 12)], alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
                 ForEach(metrics) { metric in
-                    metricTile(metric)
+                    metricRow(metric)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.bottom, 10)
         }
-        .padding(14)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 12)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func metricTile(_ metric: Metric) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            KindIcon(kind: metric.kind, size: 30)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(metric.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .label).opacity(0.76))
-                Text(metric.value)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.primaryText)
-                    .monospacedDigit()
-                if let detail = metric.detail {
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(Color(uiColor: .label).opacity(0.76))
+    private func metricRow(_ metric: Metric) -> some View {
+        let label = Text(metric.title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(theme.secondary)
+        let value = Text(metric.value)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(theme.primaryText)
+            .monospacedDigit()
+        let detail = metric.detail.map { text in
+            Text(text).font(.caption).foregroundStyle(theme.secondary).monospacedDigit()
+        }
+        return HStack(alignment: .top, spacing: 7) {
+            KindIcon(kind: metric.kind, diaper: diaperIcon(metric.id), size: 15)
+                .padding(.top, 2)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    label
+                    value
+                    if let detail { detail }
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        label.frame(minWidth: language == .zh ? 52 : 104, alignment: .leading)
+                        value
+                        if let detail { detail }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 2) {
+                        label
+                        value
+                        if let detail { detail }
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([metric.title, metric.value, metric.detail].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("daily-summary-metric-\(metric.id)")
+    }
+
+    private func diaperIcon(_ id: String) -> DiaperKind? {
+        switch id {
+        case "pee": return .wet
+        case "stool": return .dirty
+        case "diaper-change": return .dry
+        default: return nil
+        }
     }
 
     private var metrics: [Metric] {
@@ -171,8 +200,12 @@ private struct DailySummaryCard: View {
         let bottles = startsHere.filter { $0.kind == .bottle }
         let formula = bottles.filter { ($0.bottleContent ?? .formula) == .formula }
         let nonFormula = bottles.filter { ($0.bottleContent ?? .formula) != .formula }
-        let water = startsHere.filter { $0.kind == .solids }.compactMap {
-            SolidsDetail.reading(foodName: $0.foodName, json: $0.solidsDetail).waterML
+        let water = startsHere.compactMap { event -> Double? in
+            switch event.kind {
+            case .water: return event.amountML
+            case .solids: return SolidsDetail.reading(foodName: event.foodName, json: event.solidsDetail).waterML
+            default: return nil
+            }
         }.filter { $0.isFinite && $0 > 0 }
         let pumpCount = counts[.pump, default: 0]
         let growthCount = counts[.growth, default: 0]
@@ -202,7 +235,7 @@ private struct DailySummaryCard: View {
             add(.diaper, zh ? "换尿布" : "Diaper changes", Copy.count(summary.diaperChangeCount, language), id: "diaper-change")
         }
         if !water.isEmpty {
-            add(.solids, zh ? "辅食记录中的水量" : "Water logged with solids", Copy.amount(water.reduce(0, +), unit: volumeUnit, language), Copy.count(water.count, language), id: "water")
+            add(.water, zh ? "喝水" : "Water", Copy.amount(water.reduce(0, +), unit: volumeUnit, language), Copy.count(water.count, language), id: "water")
         }
         if summary.solidsCount > 0 {
             add(.solids, zh ? "辅食" : "Solids", Copy.count(summary.solidsCount, language))
@@ -215,6 +248,10 @@ private struct DailySummaryCard: View {
         }
         if growthCount > 0 {
             add(.growth, zh ? "生长" : "Growth", Copy.count(growthCount, language))
+        }
+        for kind in [EventKind.temperature, .supplement, .vaccine, .bath, .outing, .memo, .custom] {
+            let count = counts[kind, default: 0]
+            if count > 0 { add(kind, UICopy.kind(kind, language), Copy.count(count, language)) }
         }
         if tiles.isEmpty {
             // Preserve access to data even if a legacy row has no recognized detail.

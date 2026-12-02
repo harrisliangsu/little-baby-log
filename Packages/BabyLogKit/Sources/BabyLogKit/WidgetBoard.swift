@@ -31,7 +31,7 @@ public struct RecentCare: Codable, Equatable, Sendable {
         var rows: [RecentCare] = []
         for event in events {
             guard rows.count < 6 else { break }
-            guard let start = event.startDate, start <= horizon, let card = HomeCardMatch.card(for: event) else { continue }
+            guard let start = event.startDate, start <= horizon, let card = HomeCardMatch.card(for: event), card.isCore else { continue }
             var row = RecentCare(card: card, at: event.endDate ?? start)
             switch card {
             case .formula:
@@ -42,6 +42,8 @@ public struct RecentCare: Codable, Equatable, Sendable {
                 if let end = event.endDate { row.duration = max(0, end.timeIntervalSince(start)) }
             case .wet, .dirty, .diaperChange:
                 row.times = 1
+            default:
+                continue
             }
             rows.append(row)
         }
@@ -136,12 +138,7 @@ public enum StartRouting {
 
     public static func composer(for link: DeepLink) -> WidgetComposerKind? {
         guard case .start(let card, _) = link else { return nil }
-        switch card {
-        case .breast, .formula:
-            return .editor(card)
-        case .wet, .dirty, .diaperChange, .sleep:
-            return .editor(card)
-        }
+        return .editor(card)
     }
 }
 
@@ -152,7 +149,7 @@ public enum WidgetBoard {
     }
 
     public static func fit(_ cards: [HomeCard], size: WidgetSize) -> (shown: [HomeCard], hidden: Int) {
-        let ordered = unique(cards)
+        let ordered = unique(cards.filter(\.isCore))
         let shown = Array(ordered.prefix(size.itemLimit))
         return (shown, ordered.count - shown.count)
     }
@@ -183,7 +180,7 @@ public enum WidgetBoard {
         volume: VolumeUnit,
         now: Date
     ) -> WidgetFace {
-        let ordered = unique(cards)
+        let ordered = unique(cards.filter(\.isCore))
         let fitted = fit(ordered, size: size)
         let items = fitted.shown.map { item($0, care: care, language: language, volume: volume, now: now) }
         let lines = size == .large ? recentLines(recent, cards: fitted.shown, language: language, volume: volume, now: now) : []
@@ -264,6 +261,9 @@ public enum WidgetBoard {
             todayExtra = today.sleepSeconds > 0 ? Copy.duration(today.sleepSeconds, language) : nil
             dayCount = day.sleepCount
             dayExtra = day.sleepSeconds > 0 ? Copy.duration(day.sleepSeconds, language) : nil
+        default:
+            // App-only cards are excluded before building widget faces.
+            (sinceDate, lastValue, todayCount, todayExtra, dayCount, dayExtra) = countItem(nil, 0, 0, language: language)
         }
 
         return WidgetFaceItem(

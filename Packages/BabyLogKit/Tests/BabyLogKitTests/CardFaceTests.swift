@@ -6,15 +6,15 @@ import Testing
 struct CardFaceTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func basicFormulaIsAmountAndAgeWithoutTodaysTotal() {
+    @Test func basicFormulaPrioritizesAgeAndKeepsAmountSeparate() {
         var care = CareRollup()
         care.lastFormulaAt = now.addingTimeInterval(-30)
         care.lastFormulaML = 120
         care.today.formulaCount = 2
         care.today.formulaML = 200
         let face = CardFaces.make(card: .formula, care: care, detailed: false, language: .zh, volume: .milliliters, now: now)
-        #expect(face.primary.contains("120"))
-        #expect(face.primary.contains("刚刚"))
+        #expect(face.measurement == "120 ml")
+        #expect(face.primary == "刚刚")
         #expect(face.detail == nil)
         #expect(!face.primary.contains("2次"))
         #expect(!face.primary.contains("今日"))
@@ -29,8 +29,21 @@ struct CardFaceTests {
         let face = CardFaces.make(card: .formula, care: care, detailed: true, language: .zh, volume: .milliliters, now: now)
         #expect(face.detail?.contains("2次") == true)
         #expect(face.detail?.contains("200") == true)
-        #expect(face.primary.contains("120"))
+        #expect(face.measurement == "120 ml")
         #expect(!(face.detail ?? "").contains("今日"))
+    }
+
+    @Test func formulaWithoutAnAmountStillShowsItsTime() {
+        var care = CareRollup()
+        care.lastFormulaAt = now.addingTimeInterval(-1800)
+        care.lastFormulaML = 0
+        care.last24Hours.formulaCount = 2
+        care.last24Hours.formulaML = 180
+        let face = CardFaces.make(card: .formula, care: care, detailed: true, language: .zh, volume: .milliliters, now: now)
+        #expect(face.primary == "30分钟前")
+        #expect(face.measurement == nil)
+        #expect(face.detail == nil)
+        #expect(face.rollingDetail == "2次 · 180 ml")
     }
 
     @Test func emptyDetailDoesNotInventAZero() {
@@ -58,7 +71,7 @@ struct CardFaceTests {
         care.today.sleepCount = 1
         care.today.sleepSeconds = 20 * 60
         let face = CardFaces.make(card: .sleep, care: care, detailed: true, language: .zh, volume: .milliliters, now: now)
-        #expect(face.primary.contains("睡眠中"))
+        #expect(face.measurement == "睡眠中")
         #expect(face.primary.contains("20分钟"))
         #expect(face.detail?.contains("1次") == true)
     }
@@ -69,7 +82,7 @@ struct CardFaceTests {
         care.lastBreastSeconds = 900
         care.today.breastCount = 1
         let face = CardFaces.make(card: .breast, care: care, detailed: true, language: .zh, volume: .milliliters, now: now)
-        #expect(face.primary.contains("15分钟"))
+        #expect(face.measurement == "15分钟")
         #expect(!face.primary.contains("ml"))
         #expect(face.detail == "1次")
     }
@@ -197,7 +210,7 @@ struct HomeCardPartitionTests {
         #expect(layout.cards == [.formula, .sleep])
         #expect(layout.detailCards.isEmpty)
         #expect(layout.recordCards == [.formula, .sleep])
-        #expect(layout.otherCards == [.breast, .wet, .dirty, .diaperChange])
+        #expect(layout.otherCards.filter(\.isCore) == [.breast, .wet, .dirty, .diaperChange])
         #expect(Set(layout.recordCards).isDisjoint(with: Set(layout.otherCards)))
     }
 

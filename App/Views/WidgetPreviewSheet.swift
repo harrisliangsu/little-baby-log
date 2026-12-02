@@ -74,7 +74,7 @@ struct WidgetPreviewSheet: View {
 
     /// Point sizes are the tighter iPhone Home Screen widget bounds, not a lock-screen family.
     private func densitySample(count: Int, size: WidgetSize, width: CGFloat, height: CGFloat, identifier: String) -> some View {
-        let cards = Array(HomeCard.allCases.prefix(count))
+        let cards = Array(HomeCard.defaultOrder.prefix(count))
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var care = CareRollup()
         care.lastFormulaAt = now.addingTimeInterval(-90)

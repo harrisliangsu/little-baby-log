@@ -48,6 +48,12 @@ final class SmokeUITests: XCTestCase {
         logNursing()
 
         XCTAssertTrue(formula.label.contains("120"))
+        let formulaParts = formula.label.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertGreaterThanOrEqual(formulaParts.count, 3)
+        if formulaParts.count >= 3 {
+            XCTAssertTrue(loggedAge(formulaParts[1]), "Last recorded time precedes the amount")
+            XCTAssertTrue(formulaParts[2].contains("120"))
+        }
         XCTAssertFalse(formula.label.contains("今日"))
         XCTAssertTrue(loggedAge(element("summary-wet").label), "wet card stayed \(element("summary-wet").label) \(saveTrace)")
         XCTAssertTrue(loggedAge(element("summary-dirty").label), "dirty card stayed \(element("summary-dirty").label) \(saveTrace)")
@@ -1416,7 +1422,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["history-add-record"].waitForExistence(timeout: 5))
         let day = app.buttons.matching(identifier: "daily-summary-day").firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 6))
-        XCTAssertTrue(element("daily-summary-metric-bottle").label.contains("120"))
+        let volume = element("daily-summary-metric-bottle")
+        XCTAssertTrue(volume.waitForExistence(timeout: 5))
+        XCTAssertTrue(volume.label.contains("120"))
+        XCTAssertTrue(volume.label.contains("1次"))
+        XCTAssertLessThan(volume.frame.height, 38, "Default-size day metric is one compact data row")
         shot("audit-history-daily-summary")
         day.tap()
 

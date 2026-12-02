@@ -54,6 +54,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
     public var lastDiaperChangeAt: Date?
     /// End of the latest sleep, or its start while the baby is still asleep.
     public var lastSleepAt: Date?
+    public var lastSleepSeconds: TimeInterval?
     public var sleepRunning: Bool
     /// Latest feed of any kind (nursing or any bottle).
     public var lastFeedAt: Date?
@@ -76,6 +77,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
         lastStoolDetail: StoolDetail? = nil,
         lastDiaperChangeAt: Date? = nil,
         lastSleepAt: Date? = nil,
+        lastSleepSeconds: TimeInterval? = nil,
         sleepRunning: Bool = false,
         lastFeedAt: Date? = nil,
         lastDiaperAt: Date? = nil
@@ -91,6 +93,7 @@ public struct CareRollup: Codable, Equatable, Sendable {
         self.lastStoolDetail = lastStoolDetail
         self.lastDiaperChangeAt = lastDiaperChangeAt
         self.lastSleepAt = lastSleepAt
+        self.lastSleepSeconds = lastSleepSeconds
         self.sleepRunning = sleepRunning
         self.lastFeedAt = lastFeedAt
         self.lastDiaperAt = lastDiaperAt
@@ -179,7 +182,10 @@ public struct CareRollup: Codable, Equatable, Sendable {
             case .sleep:
                 if event.isRunning { rollup.sleepRunning = true }
                 let reference = event.endDate ?? start
-                consider(reference, current: &rollup.lastSleepAt)
+                if rollup.lastSleepAt.map({ reference > $0 }) ?? true {
+                    rollup.lastSleepAt = reference
+                    rollup.lastSleepSeconds = event.duration(at: now)
+                }
                 addSleep(event, start: start, now: now, interval: todayInterval, horizon: horizon, into: &today)
                 addSleep(event, start: start, now: now, interval: rollingInterval, horizon: horizon, into: &last24)
             default:

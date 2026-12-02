@@ -10,7 +10,9 @@ struct RecordReminderSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var title: String
-    @State private var delay = RecordReminderDelay()
+    @State private var customDelay = RecordReminderDelay(minutes: 30)
+    @State private var timing = Timing.halfHour
+    @State private var showAdvanced = false
     @State private var useSystemAlarm = false
     @State private var saving = false
     @State private var failure: OneShotRecordReminder.Failure?
@@ -27,49 +29,56 @@ struct RecordReminderSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(language == .zh ? "提醒内容" : "Reminder message") {
-                    TextField(language == .zh ? "提醒内容" : "Reminder message", text: $title)
-                        .accessibilityIdentifier("record-reminder-text")
-                    if OneShotRecordReminder.supportsSystemAlarm {
-                        Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $useSystemAlarm)
-                            .accessibilityIdentifier("record-reminder-alarm")
-                        if useSystemAlarm {
-                            Text(language == .zh
-                                 ? "闹钟可在静音或专注模式下响铃。"
-                                 : "An alarm can sound in Silent mode or Focus.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                Section {
+                    Picker(language == .zh ? "提醒我" : "Remind me", selection: $timing) {
+                        ForEach(Timing.allCases, id: \.self) { choice in
+                            Text(choice.label(language)).tag(choice)
                         }
-                    } else {
-                        Text(language == .zh
-                             ? "通过通知提醒。系统闹钟需要 iOS 26 或更高版本。"
-                             : "Uses a notification. System alarms require iOS 26 or later.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
-                }
-                Section(language == .zh ? "提醒时间" : "Remind after") {
-                    Picker(language == .zh ? "天" : "Days", selection: $delay.days) {
-                        ForEach(RecordReminderDelay.dayRange, id: \.self) { Text($0.formatted()).tag($0) }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("record-reminder-timing")
+                    .accessibilityValue(timing.label(language))
+                    if timing == .custom {
+                        customTiming
                     }
-                    .accessibilityIdentifier("record-reminder-days")
-                    Picker(language == .zh ? "小时" : "Hours", selection: $delay.hours) {
-                        ForEach(RecordReminderDelay.hourRange, id: \.self) { Text($0.formatted()).tag($0) }
-                    }
-                    .accessibilityIdentifier("record-reminder-hours")
-                    Picker(language == .zh ? "分钟" : "Minutes", selection: $delay.minutes) {
-                        ForEach(RecordReminderDelay.minuteRange, id: \.self) { Text($0.formatted()).tag($0) }
-                    }
-                    .accessibilityIdentifier("record-reminder-minutes")
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         if let fireDate = delay.fireDate(after: context.date) {
                             let time = fireDate.formatted(date: .abbreviated, time: .shortened)
                             Label(language == .zh ? "将于 \(time) 提醒" : "Reminds at \(time)", systemImage: "clock")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                                 .accessibilityIdentifier("record-reminder-fire-time")
                         } else {
                             Text(language == .zh ? "请至少选择 1 分钟。" : "Choose at least 1 minute.")
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                }
+                Section {
+                    DisclosureGroup(isExpanded: $showAdvanced) {
+                        TextField(language == .zh ? "提醒内容" : "Reminder message", text: $title)
+                            .accessibilityIdentifier("record-reminder-text")
+                        if OneShotRecordReminder.supportsSystemAlarm {
+                            Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $useSystemAlarm)
+                                .accessibilityIdentifier("record-reminder-alarm")
+                            if useSystemAlarm {
+                                Text(language == .zh
+                                     ? "闹钟可在静音或专注模式下响铃。"
+                                     : "An alarm can sound in Silent mode or Focus.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Text(language == .zh
+                                 ? "系统闹钟需要 iOS 26 或更高版本。"
+                                 : "System alarms require iOS 26 or later.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } label: {
+                        Text(language == .zh ? "高级设置" : "Advanced settings")
+                            .accessibilityIdentifier("record-reminder-advanced")
                     }
                 }
                 if let errorText {
@@ -101,6 +110,48 @@ struct RecordReminderSheet: View {
         }
         .interactiveDismissDisabled(saving)
     }
+
+    private enum Timing: Hashable, CaseIterable {
+        case quarterHour, halfHour, hour, twoHours, custom
+
+        func label(_ language: ResolvedLanguage) -> String {
+            switch self {
+            case .quarterHour: return language == .zh ? "15 分钟后" : "In 15 minutes"
+            case .halfHour: return language == .zh ? "30 分钟后" : "In 30 minutes"
+            case .hour: return language == .zh ? "1 小时后" : "In 1 hour"
+            case .twoHours: return language == .zh ? "2 小时后" : "In 2 hours"
+            case .custom: return language == .zh ? "自定义" : "Custom"
+            }
+        }
+
+        var delay: RecordReminderDelay? {
+            switch self {
+            case .quarterHour: return RecordReminderDelay(minutes: 15)
+            case .halfHour: return RecordReminderDelay(minutes: 30)
+            case .hour: return RecordReminderDelay(hours: 1, minutes: 0)
+            case .twoHours: return RecordReminderDelay(hours: 2, minutes: 0)
+            case .custom: return nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var customTiming: some View {
+        Picker(language == .zh ? "天" : "Days", selection: $customDelay.days) {
+            ForEach(RecordReminderDelay.dayRange, id: \.self) { Text($0.formatted()).tag($0) }
+        }
+        .accessibilityIdentifier("record-reminder-days")
+        Picker(language == .zh ? "小时" : "Hours", selection: $customDelay.hours) {
+            ForEach(RecordReminderDelay.hourRange, id: \.self) { Text($0.formatted()).tag($0) }
+        }
+        .accessibilityIdentifier("record-reminder-hours")
+        Picker(language == .zh ? "分钟" : "Minutes", selection: $customDelay.minutes) {
+            ForEach(RecordReminderDelay.minuteRange, id: \.self) { Text($0.formatted()).tag($0) }
+        }
+        .accessibilityIdentifier("record-reminder-minutes")
+    }
+
+    private var delay: RecordReminderDelay { timing.delay ?? customDelay }
 
     private var cleanTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 

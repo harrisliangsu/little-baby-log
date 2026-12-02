@@ -44,6 +44,11 @@ public enum Copy {
         case (.diaperChange, .en): return "Diaper"
         case (.sleep, .zh): return "睡眠"
         case (.sleep, .en): return "Sleep"
+        case (.breastBottle, .zh): return "母乳瓶喂"
+        case (.breastBottle, .en): return "Expressed milk"
+        case (.growth, .zh): return "身高、体重、头围"
+        case (.growth, .en): return "Height, weight, head circumference"
+        default: return UICopy.kind(card.eventKind, language)
         }
     }
 

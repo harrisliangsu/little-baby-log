@@ -116,20 +116,37 @@ struct SettingsView: View {
                     .themedList()
                     .navigationTitle(language == .zh ? "记录" : "Records")
                 }
+                settingsLink(Copy.reminders(language), "bell", "settings-reminders") {
+                    RemindersSettingsView()
+                }
+            } header: {
+                Text(language == .zh ? "日常照护" : "Daily care")
+            }
+            .themedSection()
+
+            Section {
                 settingsLink(language == .zh ? "外观" : "Appearance", "circle.lefthalf.filled", "settings-module-appearance") {
                     AppearanceSettingsView()
                 }
                 settingsLink(language == .zh ? "AI 与语音" : "Assistant", "sparkles", "settings-assistant") {
                     AISettingsView()
                 }
-                settingsLink(Copy.reminders(language), "bell.badge", "settings-reminders") {
-                    RemindersSettingsView()
-                }
                 settingsLink(language == .zh ? "小组件" : "Widgets", "rectangle.3.group", "settings-module-widgets") {
                     Form { widgetsSection }
                         .themedList()
                         .navigationTitle(language == .zh ? "小组件" : "Widgets")
                 }
+                settingsLink(language == .zh ? "语言" : "Language", "globe", "settings-module-language") {
+                    Form { languageSection }
+                        .themedList()
+                        .navigationTitle(Copy.languageSection(language))
+                }
+            } header: {
+                Text(language == .zh ? "使用偏好" : "Preferences")
+            }
+            .themedSection()
+
+            Section {
                 settingsLink(language == .zh ? "数据与同步" : "Data and sync", "arrow.triangle.2.circlepath", "settings-module-data") {
                     Form {
                         syncSection
@@ -139,17 +156,15 @@ struct SettingsView: View {
                     .themedList()
                     .navigationTitle(language == .zh ? "数据与同步" : "Data and sync")
                 }
-                settingsLink(language == .zh ? "语言" : "Language", "globe", "settings-module-language") {
-                    Form { languageSection }
-                        .themedList()
-                        .navigationTitle(Copy.languageSection(language))
-                }
                 settingsLink(language == .zh ? "关于" : "About", "info.circle", "settings-module-about") {
                     Form { aboutSection }
                         .themedList()
                         .navigationTitle(language == .zh ? "关于" : "About")
                 }
+            } header: {
+                Text(language == .zh ? "管理与支持" : "Management and support")
             }
+            .themedSection()
         }
         .themedList()
         .navigationTitle(Copy.settings(language))

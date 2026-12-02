@@ -345,8 +345,9 @@ private struct RecapSummaryStrip: View {
             spacing: 14
         ) {
             ForEach(tiles) { tile in
-                HStack(alignment: .top, spacing: 10) {
-                    KindIcon(kind: tile.kind, size: 32)
+                HStack(alignment: .top, spacing: 7) {
+                    KindIcon(kind: tile.kind, size: 15)
+                        .padding(.top, 4)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(tile.value)
                             .font(.system(.title3, design: .rounded).weight(.semibold))
@@ -650,7 +651,7 @@ private struct QuietRow: View {
     }
 }
 
-/// A compact entry: icon, time, and the one-line summary.
+/// A compact entry: time, activity marker, then the record detail.
 private struct RecapEntryRow: View {
     @ObservedObject var event: LogEvent
     let entry: DayRecap.Entry
@@ -661,7 +662,7 @@ private struct RecapEntryRow: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var timeWidth: CGFloat = 64
+    @ScaledMetric(relativeTo: .subheadline) private var timeWidth: CGFloat = 58
 
     init(entry: DayRecap.Entry, now: Date, unit: VolumeUnit, system: UnitSystem) {
         self.entry = entry
@@ -696,24 +697,22 @@ private struct RecapEntryRow: View {
         if event.isDeleted || event.managedObjectContext == nil {
             EmptyView()
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text(time)
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.primaryText)
+                    .frame(minWidth: typeSize.isAccessibilitySize ? 0 : timeWidth, alignment: .leading)
                 if isWakeUp {
                     Image(systemName: "sun.max.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(theme.onColor)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 16, height: 16)
                         .background(Circle().fill(theme.color(for: .sleep)))
                         .accessibilityHidden(true)
                 } else {
-                    KindIcon(kind: event.kind, size: 26)
+                    KindIcon(kind: event.kind, diaper: event.diaperKind, size: 16)
                 }
-                Text(time)
-                    .font(.subheadline.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.secondary)
-                    .frame(width: timeWidth, alignment: .leading)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
                 labels
                 Spacer(minLength: 0)
             }

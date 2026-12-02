@@ -32,40 +32,34 @@ public enum HomeCardMatch {
         switch event.kind {
         case .breastfeed: return .breast
         case .bottle where event.bottleContent == .formula: return .formula
-        case .diaper where event.diaperKind == .wet: return .wet
-        case .diaper where event.diaperKind == .dirty: return .dirty
+        case .bottle where event.bottleContent == .breastMilk: return .breastBottle
+        case .diaper where event.diaperKind?.isWet == true: return .wet
+        case .diaper where event.diaperKind?.isDirty == true: return .dirty
         case .diaper where event.diaperKind == .dry: return .diaperChange
-        case .diaper where event.diaperKind == .mixed: return .wet
-        case .sleep: return .sleep
-        default: return nil
+        case .bottle, .diaper: return nil
+        default: return HomeCard.allCases.first { $0.eventKind == event.kind }
         }
     }
 
-    /// Mixed diapers also appear on the dirty timeline.
+    /// Mixed diapers appear in both the wet and dirty timelines.
     public static func matches(_ event: LogEvent, card: HomeCard) -> Bool {
+        guard event.kind == card.eventKind else { return false }
         switch card {
-        case .breast: return event.kind == .breastfeed
-        case .formula: return event.kind == .bottle && event.bottleContent == .formula
-        case .wet: return event.kind == .diaper && event.diaperKind?.isWet == true
-        case .dirty: return event.kind == .diaper && event.diaperKind?.isDirty == true
-        case .diaperChange: return event.kind == .diaper && event.diaperKind == .dry
-        case .sleep: return event.kind == .sleep
+        case .formula: return event.bottleContent == .formula
+        case .breastBottle: return event.bottleContent == .breastMilk
+        case .wet: return event.diaperKind?.isWet == true
+        case .dirty: return event.diaperKind?.isDirty == true
+        case .diaperChange: return event.diaperKind == .dry
+        default: return true
         }
     }
 
     public static func recordedCards(in events: [LogEvent]) -> Set<HomeCard> {
-        var set = Set<HomeCard>()
+        var result = Set<HomeCard>()
         for event in events {
-            switch event.kind {
-            case .breastfeed: set.insert(.breast)
-            case .bottle where event.bottleContent == .formula: set.insert(.formula)
-            case .diaper where event.diaperKind?.isWet == true: set.insert(.wet)
-            case .diaper where event.diaperKind?.isDirty == true: set.insert(.dirty)
-            case .diaper where event.diaperKind == .dry: set.insert(.diaperChange)
-            case .sleep: set.insert(.sleep)
-            default: break
-            }
+            if let card = card(for: event) { result.insert(card) }
+            if event.kind == .diaper, event.diaperKind == .mixed { result.insert(.dirty) }
         }
-        return set
+        return result
     }
 }

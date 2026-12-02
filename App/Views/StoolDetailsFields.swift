@@ -5,12 +5,12 @@ import BabyLogKit
 struct StoolDetailsFields: View {
     @Binding var detail: StoolDetail
     var language: ResolvedLanguage
+    @Environment(\.appTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            choices(language == .zh ? "大便颜色" : "Color", StoolDetail.Shade.allCases,
-                    selection: $detail.shade, id: "stool-color",
-                    label: { $0.label(language) }, swatch: { color(for: $0) })
+            shadeChoices
             choices(language == .zh ? "大便量" : "Amount", StoolDetail.Amount.allCases,
                     selection: $detail.amount, id: "stool-amount", label: { $0.label(language) })
             choices(language == .zh ? "大便性状" : "Texture", StoolDetail.Texture.allCases,
@@ -20,15 +20,64 @@ struct StoolDetailsFields: View {
         .accessibilityIdentifier("stool-details")
     }
 
-    private func choices<Value: RawRepresentable & Hashable>(
-        _ title: String, _ values: [Value], selection: Binding<Value?>, id: String,
-        label: @escaping (Value) -> String, swatch: @escaping (Value) -> Color? = { _ in nil }
-    ) -> some View where Value.RawValue == String {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
+    private var shadeChoices: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(language == .zh ? "大便颜色" : "Color")
                 .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
+            if typeSize.isAccessibilitySize {
+                choices(language == .zh ? "颜色选项" : "Color choices", StoolDetail.Shade.allCases,
+                        selection: $detail.shade, id: "stool-color", label: { $0.label(language) },
+                        swatch: { color(for: $0) }, showsTitle: false)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44, maximum: 50), spacing: 3)], alignment: .leading, spacing: 3) {
+                    ForEach(StoolDetail.Shade.allCases, id: \.self) { shade in
+                        let selected = detail.shade == shade
+                        Button {
+                            detail.shade = selected ? nil : shade
+                        } label: {
+                            Circle()
+                                .fill(color(for: shade))
+                                .overlay { Circle().strokeBorder(theme.gridLine, lineWidth: 1) }
+                                .overlay {
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(Color.white, Color.black.opacity(0.85))
+                                            .font(.system(size: 17, weight: .semibold))
+                                    }
+                                }
+                                .frame(width: 25, height: 25)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(shade.label(language))
+                        .accessibilityAddTraits(selected ? [.isSelected] : [])
+                        .accessibilityIdentifier("stool-color-\(shade.rawValue)")
+                    }
+                }
+                if let shade = detail.shade {
+                    Text(shade.label(language))
+                        .font(.caption)
+                        .foregroundStyle(theme.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private func choices<Value: RawRepresentable & Hashable>(
+        _ title: String, _ values: [Value], selection: Binding<Value?>, id: String,
+        label: @escaping (Value) -> String, swatch: @escaping (Value) -> Color? = { _ in nil }, showsTitle: Bool = true
+    ) -> some View where Value.RawValue == String {
+        VStack(alignment: .leading, spacing: 6) {
+            if showsTitle {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 150 : 78), spacing: 6)], spacing: 6) {
                 ForEach(values, id: \.self) { value in
                     let isSelected = selection.wrappedValue == value
                     Button {

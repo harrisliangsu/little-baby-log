@@ -11,6 +11,7 @@ struct CategoryTimelineView: View {
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
+    @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
     @FetchRequest private var events: FetchedResults<LogEvent>
 
     @State private var range: TimelineChoice = .today
@@ -92,9 +93,11 @@ struct CategoryTimelineView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(timeLine(event))
-                                Text(detail(event))
-                                    .font(.subheadline)
-                                    .foregroundStyle(theme.secondary)
+                                if !detail(event).isEmpty {
+                                    Text(detail(event))
+                                        .font(.subheadline)
+                                        .foregroundStyle(theme.secondary)
+                                }
                             }
                         }
                         .buttonStyle(.plain)
@@ -140,7 +143,7 @@ struct CategoryTimelineView: View {
     private var totalLine: String {
         let count = rows.count
         switch card {
-        case .formula:
+        case .formula, .breastBottle, .water:
             let ml = rows.reduce(0) { $0 + $1.amountML }
             return "\(Copy.count(count, language)) · \(volume(ml))"
         case .breast:
@@ -162,7 +165,7 @@ struct CategoryTimelineView: View {
 
     private func detail(_ event: LogEvent) -> String {
         switch card {
-        case .formula:
+        case .formula, .breastBottle, .water:
             return volume(event.amountML)
         case .breast:
             return Copy.duration(event.totalBreastSeconds(at: event.endDate ?? .now), language)
@@ -173,6 +176,11 @@ struct CategoryTimelineView: View {
         case .sleep:
             guard let start = event.startDate, let end = event.endDate else { return Copy.sleeping(language) }
             return Copy.duration(end.timeIntervalSince(start), language)
+        case .memo:
+            return event.notes ?? ""
+        default:
+            return EventDescriber(volumeUnit: volumeUnit, unitSystem: unitSystem)
+                .summary(for: event, language: language)
         }
     }
 
