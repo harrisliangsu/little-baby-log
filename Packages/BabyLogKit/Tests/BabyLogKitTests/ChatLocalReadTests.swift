@@ -47,6 +47,44 @@ struct ChatLocalReadTests {
         #expect(all.operation == .count && all.interval == nil)
     }
 
+    @Test func exactClockRangeCountsOnlyTheSelectedHours() throws {
+        let (_, context) = TestSupport.makeContext()
+        let baby = Baby.create(name: "Fixture", birthDate: TestSupport.utc(2025, 1, 1), in: context)
+        _ = LogEvent.create(kind: .bottle, for: baby, start: TestSupport.utc(2026, 6, 8, 10, 30), in: context)
+        _ = LogEvent.create(kind: .breastfeed, for: baby, start: TestSupport.utc(2026, 6, 8, 11), in: context)
+        try context.save()
+
+        let hour = try #require(ChatReadPlan.parse("今天10点到11点喂奶几次", now: now, calendar: calendar))
+        let interval = try #require(hour.interval)
+        #expect(hour.operation == .count)
+        #expect(interval.start == TestSupport.utc(2026, 6, 8, 10))
+        #expect(interval.end == TestSupport.utc(2026, 6, 8, 11))
+        let exact = try ChatLocalRead.answer(hour, baby: baby, in: context, language: .zh, now: now, calendar: calendar)
+        #expect(exact.contains("10:00") && exact.contains("11:00"))
+        #expect(exact.contains("共 1 条记录"))
+        let all = try #require(ChatReadPlan.parse("今天喂奶几次", now: now, calendar: calendar))
+        let day = try ChatLocalRead.answer(all, baby: baby, in: context, language: .zh, now: now, calendar: calendar)
+        #expect(day.contains("共 2 条记录"))
+
+        let english = ChatReadPlan.parse("today 10:00–11:00 how many feeds", now: now, calendar: calendar)
+        #expect(english == hour)
+        let yesterday = ChatReadPlan.followUp("那昨天呢？", previous: hour, now: now, calendar: calendar)
+        #expect(yesterday?.interval?.start == TestSupport.utc(2026, 6, 7, 10))
+        #expect(yesterday?.interval?.end == TestSupport.utc(2026, 6, 7, 11))
+
+        for unsupported in ["今天上午10点到11点喂奶几次", "今天25点到27点喂奶几次", "喂奶从10点到11点有几次", "今天过去两小时内喂奶几次"] {
+            #expect(ChatReadPlan.hasClockConstraint(unsupported))
+            #expect(ChatReadPlan.parse(unsupported, now: now, calendar: calendar) == nil)
+        }
+    }
+
+    @Test func nonexistentClockTimeDoesNotNormalizeToAnotherHour() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let springDay = TestSupport.utc(2026, 3, 8, 18)
+        #expect(ChatReadPlan.parse("今天02:30到04:00喂奶几次", now: springDay, calendar: local) == nil)
+    }
+
     @Test func localReadAndFollowUpUseOnlyCurrentBabyAndLocalCalendar() throws {
         let (_, context) = TestSupport.makeContext()
         let a = Baby.create(name: "Fixture", birthDate: TestSupport.utc(2025, 1, 1), in: context)

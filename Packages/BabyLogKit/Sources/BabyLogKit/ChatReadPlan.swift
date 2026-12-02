@@ -123,7 +123,66 @@ public struct ChatReadPlan: Equatable, Sendable {
         guard let p = period(stripped),
               periods.contains(where: { $0.1.contains(stripped) }) || stripped == p else { return nil }
         guard let base = make(previous.operation, previous.subject, p, now, calendar) else { return nil }
+        if let old = previous.interval,
+           old.start != calendar.startOfDay(for: old.start) || old.end != calendar.startOfDay(for: old.end) {
+            // “Yesterday?” keeps the previous clock filter rather than silently querying all day.
+            guard let day = base.interval, calendar.isDate(day.start, inSameDayAs: day.end.addingTimeInterval(-1)),
+                  calendar.isDate(old.start, inSameDayAs: old.end) else { return nil }
+            let from = calendar.dateComponents([.hour, .minute], from: old.start)
+            let to = calendar.dateComponents([.hour, .minute], from: old.end)
+            guard let ah = from.hour, let am = from.minute, let bh = to.hour, let bm = to.minute,
+                  let a = localTime(ah, am, on: day.start, calendar: calendar),
+                  let b = localTime(bh, bm, on: day.start, calendar: calendar), a < b else { return nil }
+            return Self(base.operation, base.subject, DateInterval(start: a, end: b), searchText: previous.searchText)
+        }
         return previous.searchText.map { Self(.search, base.subject, base.interval, searchText: $0) } ?? base
+    }
+
+    /// Used both by the parser and the caller, so a day-only provider proposal cannot
+    /// replace an exact clock-time constraint the local parser could not represent.
+    public static func hasClockConstraint(_ input: String) -> Bool {
+        let text = input.lowercased()
+        if text.range(of: #"\d{1,2}\s*(?:点|時|小时|小時|时(?!间|候)|[:：]\d{2}|a\.?m\.?\b|p\.?m\.?\b|hours?\b)"#,
+                      options: .regularExpression) != nil { return true }
+        return ["上午","下午","凌晨","午夜","早上","早晨","晚上","中午","小时内","morning","afternoon","evening","noon","midnight"]
+            .contains(where: text.contains)
+    }
+
+    private static func clockRange(_ text: String, now: Date, calendar: Calendar) -> Self? {
+        // A narrow exact same-day syntax, not a heuristic that can silently discard other ranges.
+        let endpoint = #"([0-9]{1,2})(?:[:：]([0-9]{2})|点(?:([0-9]{1,2})分)?)"#
+        let pattern = #"^(今天|今日|昨天|昨日|today|yesterday)\s*"#
+            + endpoint + #"\s*(?:到|至|–|-|to)\s*"# + endpoint + #"\s*(.+)$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) else { return nil }
+        let source = text as NSString
+        func group(_ index: Int) -> String? {
+            let range = match.range(at: index)
+            return range.location == NSNotFound ? nil : source.substring(with: range)
+        }
+        guard let dayText = group(1), let first = group(2).flatMap(Int.init), let second = group(5).flatMap(Int.init),
+              let remaining = group(8), period(remaining) == nil, !hasClockConstraint(remaining),
+              let base = parse(remaining, now: now, calendar: calendar), [.list,.latest,.count,.total,.summary].contains(base.operation)
+        else { return nil }
+        let minute1 = group(3).flatMap(Int.init) ?? group(4).flatMap(Int.init) ?? 0
+        let minute2 = group(6).flatMap(Int.init) ?? group(7).flatMap(Int.init) ?? 0
+        let offset = ["昨天", "昨日", "yesterday"].contains(dayText) ? -1 : 0
+        guard let startOfDay = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now)) else { return nil }
+        guard let begin = localTime(first, minute1, on: startOfDay, calendar: calendar),
+              let end = localTime(second, minute2, on: startOfDay, calendar: calendar), begin < end else { return nil }
+        return Self(base.operation, base.subject, DateInterval(start: begin, end: end))
+    }
+
+    private static func localTime(_ hour: Int, _ minute: Int, on startOfDay: Date, calendar: Calendar) -> Date? {
+        guard (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+        let components = DateComponents(hour: hour, minute: minute, second: 0)
+        let anchor = startOfDay.addingTimeInterval(-1)
+        guard let firstMatch = calendar.nextDate(after: anchor, matching: components, matchingPolicy: .strict,
+                                                 repeatedTimePolicy: .first),
+              calendar.isDate(firstMatch, inSameDayAs: startOfDay),
+              firstMatch == calendar.nextDate(after: anchor, matching: components, matchingPolicy: .strict,
+                                             repeatedTimePolicy: .last) else { return nil }
+        return firstMatch
     }
 
     /// Deterministic shortcuts for common questions. Unrepresentable constraints must fall through
@@ -137,6 +196,7 @@ public struct ChatReadPlan: Equatable, Sendable {
         if s.range(of: #"^(?:(?:麻烦|请|帮我|给我|帮忙|再|先|顺便|现在|补|补充)\s*)*(?:记录(?:上|刚|今天|昨天|前|一次|一下|一笔|一条|为|到|喂|吃|喝|体温|体重|奶粉|睡|大便|小便|宝宝|疫苗|用药|\s|[:：0-9])|记笔|记一|补记|写入|录入|存下|添加|新增|改成|改为)"#, options: .regularExpression) != nil
             || s.range(of: #"^(?:(?:please|can you|could you|would you)\s+)*(?:log|record|save|add|create|edit|change|update|remove|delete|clear|start|stop)\b"#, options: .regularExpression) != nil
             || has(["然后记录","并记录","并帮我","顺便记录","顺便记","并记下","并计时","然后记","and log ","and record "]) { return nil }
+        if hasClockConstraint(s) { return clockRange(s, now: now, calendar: calendar) }
 
         guard !has(["清空","删除","新增","添加","记一下","记下","帮我记","修改","更新","纠正","取消","关闭","打开","设置","创建","启用","停用","提醒我","给我提醒","不要","除了","不含","仅限","相比","比较","对比","是不是","是否正常","正常吗","建议","怎么办","用多少","应该","能不能","可以吗","怎么","为什么","所有宝宝","其他宝宝","另一个","上一周","上周","上月","上个月","本周","这周","本月","前天","早上","早晨","晚上","下午","上午","凌晨","小时内","以前","之后","之前","前后",
                     "delete", "remove", "clear", "add ", "create", "update", "edit ", "set ", "remind me", "should", "normal", "compare", " except", " other baby", "last week", "this week", "last month", "this month", "morning", "evening", "afternoon"]) else { return nil }

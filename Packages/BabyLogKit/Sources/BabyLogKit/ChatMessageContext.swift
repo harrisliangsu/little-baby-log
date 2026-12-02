@@ -62,7 +62,7 @@ public enum ChatMessageContext {
         let text = input.lowercased()
         let infantData = ["记录", "奶", "尿", "便", "睡", "辅食", "体温", "体重", "身高", "用药", "水", "疫苗", "提醒",
                           "record", "milk", "bottle", "diaper", "sleep", "temperature", "weight", "height", "vaccine", "reminder"]
-        let query = ["查", "多少", "几次", "什么时候", "最近", "上次", "昨天", "今天", "这周", "汇总", "趋势", "明细",
+        let query = ["查", "多少", "几次", "几条", "几点", "多久", "什么时候", "最近", "上次", "昨天", "今天", "这周", "汇总", "趋势", "明细",
                      "list", "recent", "last", "when", "how many", "how much", "today", "yesterday", "total", "trend"]
         return infantData.contains(where: text.contains) && query.contains(where: text.contains)
     }

@@ -69,7 +69,13 @@ import Foundation
         if let period = plan.interval {
             let a = date.string(from: period.start)
             let b = date.string(from: period.end.addingTimeInterval(-1))
-            periodLabel = a == b ? a : a + " – " + b
+            if period.start != calendar.startOfDay(for: period.start) || period.end != calendar.startOfDay(for: period.end) {
+                date.dateFormat = "yyyy-MM-dd HH:mm"
+                periodLabel = date.string(from: period.start) + " – " + date.string(from: period.end)
+                date.dateFormat = "yyyy-MM-dd"
+            } else {
+                periodLabel = a == b ? a : a + " – " + b
+            }
         }
         let label = subjectLabel(plan.subject, language)
         let header = [name, periodLabel, label].joined(separator: " · ")

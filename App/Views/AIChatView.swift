@@ -442,6 +442,12 @@ struct AIChatView: View {
                 applyWrite(plan, message: message.id, session: session)
                 return
             }
+            if !hasWriteIntent && ChatReadPlan.hasClockConstraint(message.text)
+                && ChatMessageContext.expectsStoredFacts(message.text) {
+                // The provider schema only represents calendar dates; do not substitute a full day.
+                clarifyClockRange(message.id)
+                return
+            }
         }
         guard let selection = modelSelection else {
             desk.setDelivery(baby: babyID, id: message.id, delivery: .failed, failure: .noProvider)
@@ -529,6 +535,11 @@ struct AIChatView: View {
             }
             let raw = (try? AIProposalDecoder.modelJSON(from: AIStreamDecoder.normalizedChatBody(from: data))) ?? data
             if !hasWriteIntent, let plan = ChatReadPlan.decodeTool(raw, now: anchor) {
+                if let question = thread.messages.first(where: { $0.id == id }),
+                   ChatReadPlan.hasClockConstraint(question.text) {
+                    clarifyClockRange(id)
+                    return
+                }
                 finishRead(plan, message: id, anchor: anchor)
                 return
             }
@@ -558,6 +569,12 @@ struct AIChatView: View {
                 desk.setDelivery(baby: babyID, id: id, delivery: .failed, failure: AIChatFailure.from(error))
             }
         }
+    }
+
+    private func clarifyClockRange(_ message: UUID) {
+        desk.completeLocally(baby: babyID, message: message, text: language == .zh
+            ? "请把时间写成同一天的 24 小时区间，比如「今天10:00到11:00喂奶几次」。我没有按整天统计。"
+            : "Use a same-day 24-hour range, for example “today 10:00–11:00 how many feeds”. I did not count the whole day.")
     }
 
     private func finishRead(_ plan: ChatReadPlan, message id: UUID, anchor: Date) {
