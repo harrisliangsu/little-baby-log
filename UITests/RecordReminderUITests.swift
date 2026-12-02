@@ -23,7 +23,7 @@ final class RecordReminderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["record-reminder-save"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["record-reminder-save"].isEnabled)
         XCTAssertFalse(swipeText.exists)
-        app.descendants(matching: .any)["record-reminder-advanced"].tap()
+        app.buttons["record-reminder-advanced"].tap()
         XCTAssertTrue(swipeText.waitForExistence(timeout: 4))
         XCTAssertEqual(swipeText.value as? String, "奶粉提醒")
         app.buttons["record-reminder-cancel"].tap()
@@ -39,8 +39,8 @@ final class RecordReminderUITests: XCTestCase {
         XCTAssertTrue(bell.waitForExistence(timeout: 4))
         bell.tap()
         let text = app.textFields["record-reminder-text"]
-        let advanced = app.descendants(matching: .any)["record-reminder-advanced"]
-        let timing = app.descendants(matching: .any)["record-reminder-timing"]
+        let advanced = app.buttons["record-reminder-advanced"]
+        let timing = app.buttons["record-reminder-timing"]
         XCTAssertTrue(advanced.waitForExistence(timeout: 5))
         XCTAssertTrue(timing.exists)
         XCTAssertFalse(text.exists)
@@ -78,19 +78,19 @@ final class RecordReminderUITests: XCTestCase {
 
         let addReminder = app.buttons["care-reminders-add"]
         let custom = app.buttons["care-reminders-custom"]
-        let advanced = app.descendants(matching: .any)["care-reminders-advanced"]
+        let advanced = app.buttons["care-reminders-advanced"]
         XCTAssertTrue(addReminder.waitForExistence(timeout: 5))
         XCTAssertFalse(custom.exists)
         shot("audit-reminder-settings-simple")
 
         addReminder.tap()
         let fixedTemplate = app.buttons["每天固定时间"]
-        XCTAssertTrue(fixedTemplate.waitForExistence(timeout: 4))
+        guard fixedTemplate.waitForExistence(timeout: 5) else { return XCTFail("Reminder templates did not expand") }
         fixedTemplate.tap()
         let editor = app.navigationBars["添加提醒"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertTrue(editor.buttons["保存"].isEnabled)
-        let editorAdvanced = app.descendants(matching: .any)["care-rule-advanced"]
+        let editorAdvanced = app.buttons["care-rule-advanced"]
         let trigger = app.descendants(matching: .any)["care-rule-trigger"]
         XCTAssertFalse(trigger.exists)
         editorAdvanced.tap()

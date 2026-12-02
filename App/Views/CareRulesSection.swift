@@ -19,6 +19,7 @@ struct CareRulesBabySection: View {
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
     @State private var showAIDraft = false
     @State private var showAdvanced = false
+    @State private var showTemplates = false
 
     private let store = ReminderSettingsStore()
 
@@ -130,20 +131,37 @@ struct CareRulesBabySection: View {
             .onDelete { offsets in
                 settings.rules.remove(atOffsets: offsets)
             }
-            Menu {
+            Button {
+                showTemplates.toggle()
+            } label: {
+                HStack {
+                    Label(language == .zh ? "添加提醒" : "Add reminder", systemImage: "plus.circle")
+                    Spacer()
+                    Image(systemName: showTemplates ? "chevron.down" : "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityValue(showTemplates
+                                ? (language == .zh ? "已展开" : "Expanded")
+                                : (language == .zh ? "已折叠" : "Collapsed"))
+            .accessibilityIdentifier("care-reminders-add")
+            if showTemplates {
                 Button(language == .zh ? "每 3 小时喂奶" : "Feed every 3 hours") {
+                    showTemplates = false
                     draft = CareRuleTemplate.feedInterval(minutes: 180, anchor: .start, text: language == .zh ? "喂奶" : "Feed")
                 }
                 Button(language == .zh ? "每天固定时间" : "Every day at a set time") {
+                    showTemplates = false
                     draft = CareRuleTemplate.daily(minutesOfDay: 9 * 60, text: language == .zh ? "提醒" : "Reminder")
                 }
                 Button(language == .zh ? "喂奶后 30 分钟提醒我喝水" : "30 min after a feed, remind me to drink") {
+                    showTemplates = false
                     draft = CareRuleTemplate.caregiverAfterFeed(delayMinutes: 30, text: language == .zh ? "照顾者喝水" : "Caregiver: drink water")
                 }
-            } label: {
-                Label(language == .zh ? "添加提醒" : "Add reminder", systemImage: "plus.circle")
             }
-            .accessibilityIdentifier("care-reminders-add")
         } header: {
             Text(showName ? babyName : (language == .zh ? "已设提醒" : "Your reminders"))
         }

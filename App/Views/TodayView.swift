@@ -242,8 +242,12 @@ struct TodayView: View {
         }
         .onChange(of: savedRecords) { _, _ in
             let rows = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? Array(allEvents)
+            // A foreground sheet may suspend the list's publisher. Re-anchor to the
+            // save time before filtering out records that are actually in the future.
+            let savedAt = Date.now
+            now = savedAt
             displayedEvents = rows
-            let fresh = CareRollup.make(events: rows, now: .now)
+            let fresh = CareRollup.make(events: rows, now: savedAt)
             let formula = fresh.lastFormulaML.map { String(Int($0)) } ?? "nil"
             let breast = fresh.lastBreastSeconds.map { String(Int($0)) } ?? "nil"
             SaveTrace.shared.record("todayFetch rows=\(rows.count) formula=\(formula) breast=\(breast)")

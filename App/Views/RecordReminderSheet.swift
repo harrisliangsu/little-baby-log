@@ -14,6 +14,7 @@ struct RecordReminderSheet: View {
     @State private var customDelay = RecordReminderDelay(minutes: 30)
     @State private var timing = Timing.halfHour
     @State private var showAdvanced = false
+    @State private var showTimingChoices = false
     @State private var useSystemAlarm = false
     @State private var saving = false
     @State private var failure: OneShotRecordReminder.Failure?
@@ -33,12 +34,15 @@ struct RecordReminderSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker(language == .zh ? "提醒我" : "Remind me", selection: $timing) {
-                        ForEach(Timing.allCases, id: \.self) { choice in
-                            Text(choice.label(language)).tag(choice)
+                    Button {
+                        showTimingChoices = true
+                    } label: {
+                        LabeledContent(language == .zh ? "提醒我" : "Remind me") {
+                            Label(timing.label(language), systemImage: "chevron.up.chevron.down")
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .pickerStyle(.menu)
                     .accessibilityIdentifier("record-reminder-timing")
                     .accessibilityValue(timing.label(language))
                     if timing == .custom {
@@ -96,6 +100,13 @@ struct RecordReminderSheet: View {
                 }
             }
             .disabled(saving)
+            .confirmationDialog(language == .zh ? "提醒时间" : "Reminder time",
+                                isPresented: $showTimingChoices, titleVisibility: .visible) {
+                ForEach(Timing.allCases, id: \.self) { choice in
+                    Button(choice.label(language)) { timing = choice }
+                }
+                Button(UICopy.t(.cancel, language), role: .cancel) {}
+            }
             .navigationTitle(language == .zh ? "设置提醒" : "Set reminder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
