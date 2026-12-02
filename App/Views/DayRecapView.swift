@@ -13,16 +13,20 @@ struct DayRecapView: View {
     var embedded = false
     let showsDateNavigation: Bool
 
-    @State private var day: Date
+    private let historyDay: Binding<Date>?
+    @State private var localDay: Date
+    private var selectedDay: Binding<Date> { historyDay ?? $localDay }
+    private var day: Date { selectedDay.wrappedValue }
     @State private var pickingDate = false
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
 
-    init(baby: Baby, day: Date = .now, embedded: Bool = false, showsDateNavigation: Bool = true) {
+    init(baby: Baby, day: Date = .now, embedded: Bool = false, showsDateNavigation: Bool = true, historyDay: Binding<Date>? = nil) {
         self.baby = baby
         self.embedded = embedded
         self.showsDateNavigation = showsDateNavigation
-        _day = State(initialValue: Calendar.current.startOfDay(for: day))
+        self.historyDay = historyDay
+        _localDay = State(initialValue: Calendar.current.startOfDay(for: day))
     }
 
     private var isToday: Bool { Calendar.current.isDateInToday(day) }
@@ -30,13 +34,13 @@ struct DayRecapView: View {
     var body: some View {
         VStack(spacing: 0) {
             if showsDateNavigation { header }
-            DayRecapDay(baby: baby, day: day)
+            DayRecapDay(baby: baby, day: day, insideHistory: historyDay != nil)
                 .id(day)
         }
         .themedScreen()
         .modifier(RecapTitle(embedded: embedded))
         .sheet(isPresented: $pickingDate) {
-            RecapDatePicker(day: $day)
+            RecapDatePicker(day: selectedDay)
                 .adoptedAppearance()
         }
     }
@@ -53,6 +57,7 @@ struct DayRecapView: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel(UICopy.t(.previousDay, language))
+            .accessibilityIdentifier("recap-previous-day")
 
             Button {
                 pickingDate = true
@@ -75,6 +80,7 @@ struct DayRecapView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("recap-selected-day")
             .accessibilityLabel(language == .zh ? "日期：\(title)。选择日期" : "Day: \(title). Choose a date")
 
             Button {
@@ -92,7 +98,7 @@ struct DayRecapView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.gridLine).frame(height: 0.5)
         }
-        .background(theme.background)
+        .background(historyDay == nil ? theme.background : Color.clear)
     }
 
     private var title: String {
@@ -117,7 +123,7 @@ struct DayRecapView: View {
         let calendar = Calendar.current
         guard let moved = calendar.date(byAdding: .day, value: days, to: day) else { return }
         let today = calendar.startOfDay(for: .now)
-        day = min(calendar.startOfDay(for: moved), today)
+        selectedDay.wrappedValue = min(calendar.startOfDay(for: moved), today)
     }
 }
 
@@ -193,7 +199,10 @@ private struct DayRecapDay: View {
     @State private var nursing: NursingSheetItem?
     @State private var changeTick = 0
 
-    init(baby: Baby, day: Date) {
+    let insideHistory: Bool
+
+    init(baby: Baby, day: Date, insideHistory: Bool) {
+        self.insideHistory = insideHistory
         self.baby = baby
         self.day = day
         let end = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
@@ -240,21 +249,30 @@ private struct DayRecapDay: View {
                 }
                 .foregroundStyle(theme.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.background)
+                .background(insideHistory ? Color.clear : theme.background)
             } else {
                 ScrollView {
                     VStack(spacing: 16) {
+                        if insideHistory {
+                            HStack {
+                                Text(language == .zh ? "当日汇总" : "Day summary")
+                                    .font(.headline)
+                                Spacer()
+                                shareLink(for: recap)
+                                    .accessibilityIdentifier("history-share-day")
+                            }
+                        }
                         RecapSummaryStrip(summary: recap.summary, napCount: recap.napCount, volumeUnit: volumeUnit)
                         RecapTimeline(recap: recap, now: now, unit: volumeUnit, system: unitSystem, onOpen: open)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                 }
-                .background(theme.background)
+                .background(insideHistory ? Color.clear : theme.background)
             }
         }
         .toolbar {
-            if !recap.isEmpty {
+            if !insideHistory, !recap.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     shareLink(for: recap)
                 }
@@ -269,6 +287,7 @@ private struct DayRecapDay: View {
         let text = recap.plainText(babyName: name, describer: describer, calendar: calendar, language: language)
         return ShareLink(item: text, subject: Text(language == .zh ? "\(name)的一天" : "\(name)'s day")) {
             Image(systemName: "square.and.arrow.up")
+                .frame(minWidth: 44, minHeight: 44)
         }
         .accessibilityLabel(UICopy.t(.shareRecap, language))
     }

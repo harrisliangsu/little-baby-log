@@ -1017,7 +1017,9 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         XCTAssertEqual(amount.value as? String, "60")
         for preset in [60, 90, 120, 150] {
-            XCTAssertTrue(app.buttons["bottle-preset-\(preset)"].exists)
+            let shortcut = app.buttons["bottle-preset-\(preset)"]
+            XCTAssertTrue(shortcut.exists)
+            XCTAssertGreaterThanOrEqual(shortcut.frame.height, 44)
         }
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "历史不足")).firstMatch.exists)
         app.buttons["bottle-preset-120"].tap()
@@ -1033,6 +1035,69 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         XCTAssertEqual(amount.value as? String, "120")
         XCTAssertTrue(app.buttons["bottle-preset-210"].exists)
+    }
+
+    func testRecordAccessoriesOpenSeparatelyAndReuseSavedNames() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
+        app.launch()
+        createBabyNamed("Record accessories")
+        openCatalogueItem("add-solids")
+        let addFood = app.buttons["solids-add"]
+        revealFormControl(addFood)
+        XCTAssertTrue(addFood.isHittable)
+        let addFrame = addFood.frame
+        addFood.tap()
+
+        let name = app.textFields["record-name-entry"]
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["record-name-common-0"].exists)
+        shot("audit-record-add-food-sheet")
+        app.buttons["record-name-cancel"].tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        revealFormControl(addFood)
+        XCTAssertEqual(addFood.frame.midY, addFrame.midY, accuracy: 3)
+        addFood.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        name.tap()
+        name.typeText("Pear puree")
+        let done = app.buttons["record-name-done"]
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "solids-item-")).firstMatch.exists)
+
+        let end = app.buttons["add-record-end"]
+        revealFormControl(end)
+        end.tap()
+        let endDone = app.buttons["record-end-done"]
+        XCTAssertTrue(endDone.waitForExistence(timeout: 6))
+        shot("audit-record-end-time-sheet")
+        app.buttons["record-end-cancel"].tap()
+        XCTAssertTrue(endDone.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(tapSave("solids name").waitForNonExistence(timeout: 6))
+        openCatalogueItem("add-solids")
+        revealFormControl(addFood)
+        addFood.tap()
+        let recent = app.buttons["record-name-recent-0"]
+        XCTAssertTrue(recent.waitForExistence(timeout: 6))
+        XCTAssertTrue(recent.label.contains("Pear puree"))
+        app.buttons["record-name-cancel"].tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        app.navigationBars.buttons["取消"].tap()
+        XCTAssertTrue(app.buttons["save-entry"].waitForNonExistence(timeout: 6))
+
+        openCatalogueItem("add-medicine")
+        let medicine = app.buttons["medicine-select"]
+        revealFormControl(medicine)
+        medicine.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        name.tap()
+        name.typeText("Recorded medicine")
+        done.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(medicine.label.contains("Recorded medicine"))
+        shot("audit-record-medicine-selected")
+        XCTAssertTrue(tapSave("medicine name").waitForNonExistence(timeout: 6))
     }
 
     func testFormulaOuncesArePersistedAsMilliliters() throws {
@@ -1087,11 +1152,16 @@ final class SmokeUITests: XCTestCase {
         let dose = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-dose-")).firstMatch
         XCTAssertTrue(dose.waitForExistence(timeout: 5))
         dose.tap()
-        let record = app.buttons["vaccine-record-dose"]
-        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        let closeDetail = app.buttons["vaccine-detail-close"]
+        XCTAssertTrue(closeDetail.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["vaccine-record-dose"].isHittable)
         shot("audit-vaccine-dose-reference")
+        closeDetail.tap()
+        XCTAssertTrue(closeDetail.waitForNonExistence(timeout: 6))
+        let record = app.buttons["vaccine-log-" + String(firstReference.dropFirst("vaccine-dose-".count))]
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
         record.tap()
-        XCTAssertTrue(app.textFields["extra-activity-name"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["record-vaccine-select"].waitForExistence(timeout: 6))
         XCTAssertTrue(tapSave("linked vaccine").waitForNonExistence(timeout: 6))
         app.buttons["已接种"].tap()
         let savedRow = app.buttons.matching(identifier: "vaccine-record").firstMatch
@@ -1100,6 +1170,21 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue((savedRow.value as? String)?.contains("费用参考") == true)
         XCTAssertTrue((savedRow.value as? String)?.contains("已关联") == true)
         shot("audit-vaccine-recorded-dose")
+        let addVaccine = app.buttons["vaccine-add"]
+        XCTAssertTrue(addVaccine.waitForExistence(timeout: 5))
+        addVaccine.tap()
+        let chooser = app.buttons["record-vaccine-select"]
+        revealFormControl(chooser)
+        XCTAssertTrue(chooser.isHittable)
+        XCTAssertTrue(chooser.label.contains("第"))
+        chooser.tap()
+        let firstDose = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-picker-dose-")).firstMatch
+        XCTAssertTrue(firstDose.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(firstDose.identifier, "vaccine-picker-dose-" + String(firstReference.dropFirst("vaccine-dose-".count)))
+        shot("audit-vaccine-dose-picker")
+        app.buttons["vaccine-picker-cancel"].tap()
+        XCTAssertTrue(chooser.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["取消"].tap()
     }
 
     func testCatalogueSavesWaterAndStopsBathTimer() {
@@ -1468,8 +1553,18 @@ final class SmokeUITests: XCTestCase {
 
         tab("趋势").tap()
         XCTAssertFalse(app.staticTexts["今日记录"].exists)
+        let info = app.buttons["trends-info"]
+        XCTAssertTrue(reveal("trends-info", swiping: .up))
+        info.tap()
+        let infoDone = app.buttons["trends-info-done"]
+        XCTAssertTrue(infoDone.waitForExistence(timeout: 6))
+        infoDone.tap()
+        XCTAssertTrue(infoDone.waitForNonExistence(timeout: 6))
+        let metricPicker = app.buttons["trends-metric-picker"]
+        XCTAssertTrue(reveal("trends-metric-picker", swiping: .up))
+        metricPicker.tap()
         let bottle = app.buttons["trends-metric-bottle"]
-        XCTAssertTrue(reveal("trends-metric-bottle", swiping: .up))
+        XCTAssertTrue(bottle.waitForExistence(timeout: 5))
         bottle.tap()
         let historyLink = app.buttons["trends-open-history-day"]
         XCTAssertTrue(reveal("trends-open-history-day", swiping: .up))

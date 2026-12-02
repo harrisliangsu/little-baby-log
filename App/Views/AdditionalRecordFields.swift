@@ -6,6 +6,9 @@ import BabyLogKit
 struct AdditionalRecordFields: View {
     @Binding var draft: EventDraft
     let baby: Baby
+    let editEnd: () -> Void
+    let editNote: () -> Void
+    let editVaccine: () -> Void
 
     @Environment(\.managedObjectContext) private var context
     @Environment(\.uiLanguage) private var language
@@ -37,7 +40,7 @@ struct AdditionalRecordFields: View {
                 activityTiming
             } else if draft.kind == .custom {
                 TimeValueRow(title: UICopy.t(.start, language), date: $draft.startDate)
-                optionalEndTime(isIncluded: includesCustomEnd)
+                RecordEndTimeRow(end: draft.endDate, identifier: "extra-add-end", onTap: editEnd)
             } else {
                 TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
             }
@@ -47,8 +50,10 @@ struct AdditionalRecordFields: View {
                 temperatureFields
             case .water:
                 waterFields
-            case .supplement, .vaccine:
+            case .supplement:
                 namedFields
+            case .vaccine:
+                vaccineChoice
             case .custom:
                 nameField(copy("名称", "Name"))
             case .bath, .outing:
@@ -62,9 +67,27 @@ struct AdditionalRecordFields: View {
                 : draft.kind == .custom
                     ? copy("内容或数值（选填）", "Details or value (optional)")
                     : copy("备注（选填）", "Notes (optional)")
-            TextField(label, text: $draft.notes, axis: .vertical)
-                .lineLimit(draft.kind == .memo ? 4...10 : 2...6)
-                .accessibilityIdentifier("extra-notes")
+            if draft.kind == .memo || draft.kind == .custom {
+                TextField(label, text: $draft.notes, axis: .vertical)
+                    .lineLimit(draft.kind == .memo ? 4...10 : 2...6)
+                    .accessibilityIdentifier("extra-notes")
+            } else {
+                Button(action: editNote) {
+                    HStack {
+                        Label(draft.notes.isEmpty ? copy("添加备注", "Add note") : copy("备注", "Note"),
+                              systemImage: "text.bubble")
+                        Spacer()
+                        if !draft.notes.isEmpty {
+                            Text(draft.notes).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("extra-notes-button")
+            }
         }
     }
 
@@ -110,9 +133,7 @@ struct AdditionalRecordFields: View {
 
     @ViewBuilder
     private var namedFields: some View {
-        nameField(draft.kind == .vaccine
-            ? copy("疫苗名称", "Vaccine name")
-            : copy("营养品名称", "Supplement name"))
+        nameField(copy("营养品名称", "Supplement name"))
             .task(id: draft.kind) { fetchRecentNames() }
 
         if !recentNames.isEmpty {
@@ -125,6 +146,23 @@ struct AdditionalRecordFields: View {
             }
             .accessibilityIdentifier("extra-recent-names")
         }
+    }
+
+    private var vaccineChoice: some View {
+        Button(action: editVaccine) {
+            HStack {
+                Text(draft.activityName.isEmpty
+                     ? copy("选择疫苗和剂次", "Choose vaccine and dose")
+                     : VaccineRecordChoices.label(name: draft.activityName, doseID: draft.vaccineDoseID, language: language))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("record-vaccine-select")
     }
 
     private func nameField(_ title: String) -> some View {
@@ -144,31 +182,9 @@ struct AdditionalRecordFields: View {
 
         TimeValueRow(title: UICopy.t(.start, language), date: activityStart)
         if !draft.isRunning {
-            optionalEndTime(isIncluded: includesActivityEnd)
+            RecordEndTimeRow(end: draft.endDate == draft.startDate ? nil : draft.endDate,
+                             identifier: "extra-add-end", onTap: editEnd)
         }
-    }
-
-    @ViewBuilder
-    private func optionalEndTime(isIncluded: Binding<Bool>) -> some View {
-        Toggle(copy("添加结束时间", "Add end time"), isOn: isIncluded)
-            .accessibilityIdentifier("extra-add-end")
-        if isIncluded.wrappedValue {
-            TimeValueRow(
-                title: UICopy.t(.end, language),
-                date: Binding(get: { draft.endDate ?? draft.startDate }, set: { draft.endDate = $0 })
-            )
-        }
-    }
-
-    private var includesCustomEnd: Binding<Bool> {
-        Binding(
-            get: { draft.endDate != nil },
-            set: { include in draft.endDate = include ? defaultEnd : nil }
-        )
-    }
-
-    private var defaultEnd: Date {
-        max(Date.now, draft.startDate.addingTimeInterval(1))
     }
 
     private var activityMode: Binding<ActivityMode> {
@@ -194,13 +210,6 @@ struct AdditionalRecordFields: View {
                 // Equal timestamps represent an untimed manual record.
                 if hadNoEnd { draft.endDate = start }
             }
-        )
-    }
-
-    private var includesActivityEnd: Binding<Bool> {
-        Binding(
-            get: { draft.endDate.map { $0 != draft.startDate } ?? false },
-            set: { include in draft.endDate = include ? defaultEnd : draft.startDate }
         )
     }
 

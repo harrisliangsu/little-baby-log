@@ -12,50 +12,59 @@ struct TrendsView: View {
     @State private var days = 7
     @State private var metric: TrendMetric = .sleep
     @State private var now = Date()
+    @State private var showingDefinition = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(spacing: 0) {
-                    NavigationLink {
-                        GrowthCurveView(baby: baby)
-                    } label: {
-                        destinationRow(language == .zh ? "生长曲线" : "Growth chart",
-                                       subtitle: language == .zh ? "身高、体重、头围" : "Length, weight, head circumference",
-                                       symbol: "chart.xyaxis.line")
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 8) {
+                        metricPicker
+                        Spacer(minLength: 0)
+                        Button { showingDefinition = true } label: {
+                            Image(systemName: "info.circle")
+                                .font(.body)
+                                .foregroundStyle(theme.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(definitionTitle)
+                        .accessibilityIdentifier("trends-info")
                     }
-                    .accessibilityIdentifier("growth-curve-link")
-
-                    Divider().padding(.leading, 38)
-
-                    NavigationLink {
-                        VaccinePanelDestination(baby: baby)
-                    } label: {
-                        destinationRow(language == .zh ? "疫苗面板" : "Vaccinations",
-                                       subtitle: language == .zh ? "接种参考与已接种记录" : "Schedule and recorded doses",
-                                       symbol: "syringe")
-                    }
-                    .accessibilityIdentifier("vaccine-panel-link")
+                    rangePicker
+                    TrendsContent(baby: baby, days: days, now: now, metric: metric)
+                        .id("\(days)-\(Calendar.current.startOfDay(for: now).timeIntervalSinceReferenceDate)")
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 12)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
 
-                Text(language == .zh ? "照护趋势" : "Care trends")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-
-                Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
-                    Text(UICopy.t(.days7, language)).tag(7)
-                    Text(UICopy.t(.days14, language)).tag(14)
-                    Text(UICopy.t(.days30, language)).tag(30)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(language == .zh ? "健康档案" : "Health records")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(spacing: 0) {
+                        NavigationLink {
+                            GrowthCurveView(baby: baby)
+                        } label: {
+                            destinationRow(language == .zh ? "生长曲线" : "Growth chart", symbol: "chart.xyaxis.line")
+                        }
+                        .accessibilityIdentifier("growth-curve-link")
+                        Divider().padding(.leading, 30)
+                        NavigationLink {
+                            VaccinePanelDestination(baby: baby)
+                        } label: {
+                            destinationRow(language == .zh ? "疫苗面板" : "Vaccinations", symbol: "syringe")
+                        }
+                        .accessibilityIdentifier("vaccine-panel-link")
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 14)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
                 }
-                .pickerStyle(.segmented)
-                .controlChrome()
-                .accessibilityIdentifier("trends-day-range")
-
-                TrendsContent(baby: baby, days: days, now: now, metric: $metric)
-                    .id("\(days)-\(Calendar.current.startOfDay(for: now).timeIntervalSinceReferenceDate)")
             }
             .padding(16)
         }
@@ -63,6 +72,33 @@ struct TrendsView: View {
         .themedForeground()
         .navigationTitle(UICopy.t(.trends, language))
         .systemBarChrome()
+        .sheet(isPresented: $showingDefinition) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(metric.title(language)).font(.headline)
+                        Text(metric.definition(language))
+                        Text(language == .zh
+                             ? "空白表示未记录该项。日均只计算有该项记录的往日。"
+                             : "Blank days have no entries for this metric. The average uses previous days with entries.")
+                            .foregroundStyle(theme.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+                .themedScreen()
+                .navigationTitle(definitionTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(UICopy.t(.done, language)) { showingDefinition = false }
+                            .accessibilityIdentifier("trends-info-done")
+                    }
+                }
+            }
+            .adoptedAppearance()
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { now = Date() }
         }
@@ -70,17 +106,70 @@ struct TrendsView: View {
             now = Date()
         }
     }
-    private func destinationRow(_ title: String, subtitle: String, symbol: String) -> some View {
+
+    private var definitionTitle: String {
+        language == .zh ? "统计说明" : "How this is counted"
+    }
+
+    private var metricPicker: some View {
+        Menu {
+            ForEach(TrendMetric.allCases) { option in
+                Button { metric = option } label: {
+                    if metric == option {
+                        Label(option.title(language), systemImage: "checkmark")
+                    } else {
+                        Text(option.title(language))
+                    }
+                }
+                .accessibilityAddTraits(metric == option ? .isSelected : [])
+                .accessibilityIdentifier("trends-metric-\(option.rawValue)")
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(metric.title(language))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(theme.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.trailing, 6)
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(language == .zh ? "趋势指标" : "Trend metric")
+        .accessibilityValue(metric.title(language))
+        .accessibilityIdentifier("trends-metric-picker")
+    }
+
+    @ViewBuilder
+    private var rangePicker: some View {
+        let picker = Picker(language == .zh ? "日期范围" : "Date range", selection: $days) {
+            Text(UICopy.t(.days7, language)).tag(7)
+            Text(UICopy.t(.days14, language)).tag(14)
+            Text(UICopy.t(.days30, language)).tag(30)
+        }
+        .accessibilityIdentifier("trends-day-range")
+        if typeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu)
+                .frame(minHeight: 44, alignment: .leading)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
+    }
+
+    private func destinationRow(_ title: String, symbol: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.body.weight(.medium))
-                .foregroundStyle(theme.accent)
-                .frame(minWidth: 24)
+                .font(.subheadline)
+                .foregroundStyle(theme.secondary)
+                .frame(width: 20)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.primary)
-                Text(subtitle).font(.caption).foregroundStyle(theme.secondary)
-            }
+            Text(title)
+                .font(.body)
+                .foregroundStyle(theme.primary)
             Spacer(minLength: 4)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
@@ -199,21 +288,20 @@ private struct TrendsContent: View {
     let baby: Baby
     let days: Int
     let dayAnchor: Date
-    @Binding var metric: TrendMetric
+    let metric: TrendMetric
     @State private var selectedDate: Date?
 
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
-    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 182
     @AppStorage(Prefs.volumeUnit) private var volumeUnit = Prefs.defaultVolumeUnit
 
-    init(baby: Baby, days: Int, now: Date, metric: Binding<TrendMetric>) {
+    init(baby: Baby, days: Int, now: Date, metric: TrendMetric) {
         self.baby = baby
         self.days = days
         self.dayAnchor = now
-        _metric = metric
+        self.metric = metric
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
         let first = calendar.date(byAdding: .day, value: 1 - days, to: today) ?? today
@@ -228,47 +316,8 @@ private struct TrendsContent: View {
         }
         let complete = recorded.filter { !$0.isToday }
 
-        VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 220 : 105), spacing: 6)], spacing: 6) {
-                ForEach(TrendMetric.allCases) { option in
-                    metricTile(option)
-                }
-            }
-            comparisonCard(points, recorded: recorded, complete: complete)
-        }
-        .onChange(of: metric) { _, _ in selectedDate = nil }
-    }
-
-    private func metricTile(_ option: TrendMetric) -> some View {
-        let selected = option == metric
-        return Button {
-            metric = option
-        } label: {
-            HStack(spacing: 4) {
-                Text(option.title(language))
-                    .font(.subheadline.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.caption.weight(.semibold))
-                        .accessibilityHidden(true)
-                }
-            }
-            .foregroundStyle(theme.primary)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(selected ? theme.raised : theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(theme.accent, lineWidth: 1.5)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(option.title(language))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("trends-metric-\(option.rawValue)")
+        comparisonCard(points, recorded: recorded, complete: complete)
+            .onChange(of: metric) { _, _ in selectedDate = nil }
     }
 
     private func comparisonCard(_ points: [DailyTrendPoint], recorded: [DailyTrendPoint], complete: [DailyTrendPoint]) -> some View {
@@ -277,9 +326,6 @@ private struct TrendsContent: View {
             points.first { Calendar.current.isDate($0.day, inSameDayAs: day) }
         }
         return VStack(alignment: .leading, spacing: 12) {
-            Text(metric.title(language))
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
             if let average {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(formatted(average, metric: metric))
@@ -308,22 +354,8 @@ private struct TrendsContent: View {
                     .foregroundStyle(theme.secondary)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             }
-            DisclosureGroup(language == .zh ? "统计说明" : "How this is counted") {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(metric.definition(language))
-                    Text(language == .zh
-                         ? "空白表示未记录该项。日均只计算有该项记录的往日。"
-                         : "Blank days have no entries for this metric. The average uses previous days with entries.")
-                }
-                .font(.footnote)
-                .foregroundStyle(theme.secondary)
-                .padding(.top, 5)
-            }
-            .font(.footnote)
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func historyLink(_ point: DailyTrendPoint) -> some View {
