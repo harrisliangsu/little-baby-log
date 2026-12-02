@@ -413,7 +413,7 @@ struct SettingsView: View {
             Button {
                 exportCSV()
             } label: {
-                Label(language == .zh ? "导出全部数据 (CSV)" : "Export all data (CSV)", systemImage: "square.and.arrow.up")
+                Label(language == .zh ? "导出记录 (CSV)" : "Export records (CSV)", systemImage: "square.and.arrow.up")
             }
             Button {
                 importDoorIsAssisted = false

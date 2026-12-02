@@ -117,7 +117,9 @@ public enum ImportCommit {
             draft.amountML = row.field.amountML ?? 0
             draft.bottleContent = row.field.bottleContent ?? .formula
             draft.foodName = row.field.food
+            draft.solids = row.field.solidsDetail ?? .empty
             draft.diaperKind = row.field.diaper ?? .wet
+            draft.stoolDetail = row.field.stoolDetail ?? .empty
             draft.leftML = row.field.pumpedLeftML
             draft.rightML = row.field.pumpedRightML
             draft.weightKg = row.field.weightKg

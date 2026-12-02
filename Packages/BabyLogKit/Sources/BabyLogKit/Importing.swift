@@ -44,12 +44,24 @@ public struct ImportField: Equatable, Sendable {
     public var temperatureC: Double = 0
     public var activityName: String = ""
     public var vaccineDoseID: String? = nil
+    public var solidsDetail: SolidsDetail? = nil
+    public var stoolDetail: StoolDetail? = nil
 
     /// Protects the writer and views even when a row comes from a legacy adapter,
     /// rather than the standard decoder. These are generous storage limits.
     var hasSafeMeasurements: Bool {
         let values = [leftSeconds, rightSeconds, pumpedLeftML, pumpedRightML,
                       weightKg, lengthCm, headCm, amountML ?? 0]
+        if let solidsDetail {
+            guard kind == .solids, solidsDetail.items.count <= 100,
+                  Set(solidsDetail.items.map(\.id)).count == solidsDetail.items.count,
+                  solidsDetail.items.allSatisfy({
+                      !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && $0.name.utf8.count <= 4096
+                        && (0...1_000_000_000).contains($0.spoons ?? 0)
+                  }), (0...1_000_000_000).contains(solidsDetail.waterML ?? 0) else { return false }
+        }
+        if stoolDetail != nil && (kind != .diaper || (diaper != .dirty && diaper != .mixed)) { return false }
         if kind == .temperature && !(20...50).contains(temperatureC) { return false }
         if kind == .water && (amountML ?? 0) <= 0 { return false }
         if [.supplement, .vaccine, .custom].contains(where: { $0 == kind }),
@@ -387,7 +399,7 @@ public enum StandardImporter {
     }
 
     static func matchesAppExport(_ header: [String]) -> Bool {
-        header == CSVExporter.columns || header == CSVExporter.identityColumns
+        header == CSVExporter.columns || header == CSVExporter.vaccineColumns || header == CSVExporter.identityColumns
             || header == CSVExporter.measurementColumns || header == CSVExporter.legacyColumns
     }
 
@@ -415,8 +427,8 @@ public enum StandardImporter {
                 "medicine": cell(16), "dose": cell(17), "notes": cell(18),
                 "temperatureC": cell(19), "activityName": cell(20),
             ]
-            if header == CSVExporter.columns { fields["vaccineDoseID"] = cell(23) }
-            if header == CSVExporter.columns || header == CSVExporter.identityColumns {
+            if header == CSVExporter.columns || header == CSVExporter.vaccineColumns { fields["vaccineDoseID"] = cell(23) }
+            if header == CSVExporter.columns || header == CSVExporter.vaccineColumns || header == CSVExporter.identityColumns {
                 fields["babyId"] = cell(21)
                 fields["externalId"] = cell(22)
             }
@@ -434,14 +446,32 @@ public enum StandardImporter {
             var row = parseFields(fields, line: offset + 2, dates: dates)
             // Restore only an explicit schedule link from the native export. Older files and
             // free-text names never imply a completed dose.
-            if header == CSVExporter.columns, row.field.kind == .vaccine {
+            if row.field.kind == .vaccine {
                 if let doseID = fields["vaccineDoseID"] as? String, !doseID.isEmpty {
                     row.field.vaccineDoseID = doseID
+                }
+            }
+            if header == CSVExporter.columns {
+                if !cell(24).isEmpty {
+                    row.field.solidsDetail = nativeDetail(SolidsDetail.self, cell(24))
+                    if row.field.solidsDetail == nil { row.problems.append(.unknownValue("Solids Detail (JSON)")) }
+                }
+                if !cell(25).isEmpty {
+                    row.field.stoolDetail = nativeDetail(StoolDetail.self, cell(25))
+                    if row.field.stoolDetail?.isEmpty != false { row.problems.append(.unknownValue("Stool Detail (JSON)")) }
+                }
+                if !row.field.hasSafeMeasurements, !cell(24).isEmpty || !cell(25).isEmpty {
+                    row.problems.append(.unknownValue("Record detail"))
                 }
             }
             return row
         }
         return ImportFile(rows: records, fileProblems: [])
+    }
+
+    private static func nativeDetail<T: Decodable>(_ type: T.Type, _ text: String) -> T? {
+        guard text.first == "{", text.utf8.count <= 524_288 else { return nil }
+        return try? JSONDecoder().decode(type, from: Data(text.utf8))
     }
 
     private static func parseFields(_ raw: [String: Any], line: Int, dates: DateReader) -> ImportRow {

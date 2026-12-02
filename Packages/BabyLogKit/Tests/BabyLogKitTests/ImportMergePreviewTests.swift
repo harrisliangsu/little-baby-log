@@ -88,6 +88,60 @@ struct ImportMergePreviewTests {
         #expect(ids.count == 2)
     }
 
+    @Test func csvAfterClearingPreservesIndividualFoodsWaterAndStoolDetails() throws {
+        let (_, context) = TestSupport.makeContext()
+        let start = TestSupport.utc(2025, 6, 1)
+        let baby = Baby.create(name: "A", birthDate: start, in: context)
+        let id = try #require(baby.uuid)
+        let meal = SolidsDetail(items: [SolidsFood(name: "Rice, cereal", spoons: 2),
+                                        SolidsFood(name: "Pear", spoons: 1.5)], waterML: 20)
+        let stool = StoolDetail(amount: .small, texture: .formed, shade: .yellow)
+        let solids = LogEvent.create(kind: .solids, for: baby, start: start, in: context)
+        var foodDraft = EventDraft(kind: .solids, now: start)
+        foodDraft.solids = meal
+        foodDraft.apply(to: solids, now: start)
+        let diaperStart = start.addingTimeInterval(3600)
+        let diaper = LogEvent.create(kind: .diaper, for: baby, start: diaperStart, in: context)
+        diaper.diaperKind = .dirty
+        diaper.stoolDetail = stool
+        try context.save()
+        let ids = Set([solids.uuid, diaper.uuid].compactMap { $0 }.map(CSVExporter.recordID))
+        let csv = Data(CSVExporter.csv(for: [solids, diaper]).utf8)
+        guard case .schema(let file) = ImportIntake.openOrdinary(data: csv, filename: "records.csv") else {
+            Issue.record("Native CSV must open the import preview"); return
+        }
+        #expect(file.rows.allSatisfy { $0.problems.isEmpty })
+        #expect(file.rows[0].field.solidsDetail == meal)
+        #expect(file.rows[1].field.stoolDetail == stool)
+
+        context.delete(solids)
+        context.delete(diaper)
+        try context.save()
+        let profiles = [KnownBaby(id: id, name: "A")]
+        let plan = StandardImporter.plan(file: file, babies: profiles, events: [])
+        #expect(plan.map(\.action) == [.insert, .insert])
+        #expect(try context.fetch(LogEvent.requestAll(baby: baby)).isEmpty)
+        let result = try ImportCommit.apply(file: file, plan: plan, babies: [id: baby], in: context)
+        #expect(result.inserted == 2)
+        let restored = try context.fetch(LogEvent.requestAll(baby: baby))
+        let restoredSolids = try #require(restored.first { $0.kind == .solids })
+        let restoredDiaper = try #require(restored.first { $0.kind == .diaper })
+        #expect(SolidsDetail.reading(foodName: restoredSolids.foodName, json: restoredSolids.solidsDetail) == meal)
+        #expect(restoredDiaper.stoolDetail == stool)
+        #expect(Set(restored.compactMap(\.externalID)) == ids)
+        let duplicate = StandardImporter.plan(file: file, babies: profiles,
+                                              events: try ImportCommit.knownEvents(for: [id], in: context))
+        #expect(duplicate.map(\.action) == [.skipIdempotent, .skipIdempotent])
+    }
+
+    @Test func nativeHeaderBeforeFoodAndStoolDetailsStillWorks() {
+        let csv = CSVExporter.vaccineColumns.joined(separator: ",")
+        guard case .schema(let file) = ImportIntake.openOrdinary(data: Data(csv.utf8), filename: "vaccine.csv") else {
+            Issue.record("Previous vaccine CSV must remain readable"); return
+        }
+        #expect(file.fileProblems.isEmpty)
+    }
+
     @Test func sameNameSourceBabiesNeverCollapseIntoOneTarget() throws {
         let local = KnownBaby(id: UUID(), name: "Same")
         let fields = ["babyName":"Same", "kind":"memo", "start":"2025-06-01T00:00:00Z", "notes":"note"]
