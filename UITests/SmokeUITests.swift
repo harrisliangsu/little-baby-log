@@ -788,12 +788,19 @@ final class SmokeUITests: XCTestCase {
         let clear = app.buttons["bottle-amount-clear"]
         if clear.exists && clear.isHittable {
             clear.tap()
-            XCTAssertTrue(clear.waitForNonExistence(timeout: 8), "Clear must remove the previous amount.")
         } else {
             field.tap()
         }
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 8), "Wait for the amount keyboard before typing.")
+        // A disabled Clear node can remain in the AX tree while the field is
+        // already empty. Check the field's value, not the presence of the button.
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let current = field.value as? String else { return field.value == nil }
+            return current.isEmpty || current == field.placeholderValue
+        }, object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [cleared], timeout: 8), .completed,
+                       "Clear must remove the previous amount before typing.")
         field.typeText(value)
         let exactValue = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: field)
         XCTAssertEqual(XCTWaiter().wait(for: [exactValue], timeout: 6), .completed,
