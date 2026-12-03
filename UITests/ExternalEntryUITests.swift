@@ -44,22 +44,34 @@ final class ExternalEntryUITests: XCTestCase {
         let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.72))
         top.press(forDuration: 0.05, thenDragTo: bottom)
         let title = springboard.staticTexts["Baby Log routing test"].firstMatch
-        let delivered = springboard.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "Baby Log routing test")
-        ).firstMatch
-        XCTAssertTrue(delivered.waitForExistence(timeout: 45), "iOS must actually deliver the notification")
-        let systemBounds = springboard.frame
-        let target = (title.exists ? title.frame : delivered.frame).intersection(systemBounds)
-        XCTAssertFalse(target.isNull, "The delivered notification is not visible on the screen")
-        XCTAssertGreaterThan(target.width, 4)
-        XCTAssertGreaterThan(target.height, 4)
-        XCTAssertLessThan(target.height, systemBounds.height * 0.65, "Do not tap the containing screen")
+        let body = springboard.staticTexts["Open the wet diaper timeline"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 45), "iOS must actually deliver the notification")
+        XCTAssertTrue(body.waitForExistence(timeout: 15), "The real notification body must be present")
+
+        func notificationPoint() -> XCUICoordinate {
+            let bounds = springboard.frame
+            let rect = body.frame.intersection(bounds)
+            XCTAssertFalse(rect.isNull, "The notification body must be visible on screen")
+            XCTAssertGreaterThan(rect.width, 4)
+            XCTAssertGreaterThan(rect.height, 4)
+            XCTAssertLessThan(rect.height, bounds.height * 0.65, "Do not tap the containing screen")
+            return springboard.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: rect.midX - bounds.minX, dy: rect.midY - bounds.minY)
+            )
+        }
+        // On iOS 26 the lock-screen notification stack can expand on the first tap
+        // without opening the app. Only tap again if the same notification is still
+        // present and the body has moved upward into the expanded list.
+        let stackedY = body.frame.midY
         XCTAssertEqual(app.state, .notRunning, "The tap must start a terminated app")
-        let point = springboard.coordinate(withNormalizedOffset: .zero).withOffset(
-            CGVector(dx: target.midX - systemBounds.minX, dy: target.midY - systemBounds.minY)
-        )
-        point.tap()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45))
+        notificationPoint().tap()
+        if !app.wait(for: .runningForeground, timeout: 15) {
+            XCTAssertTrue(body.exists && title.exists, "The notification disappeared without opening the app")
+            XCTAssertLessThan(body.frame.midY, stackedY - 12, "The first tap did not expand the notification stack")
+            XCTAssertEqual(app.state, .notRunning, "Expanding the stack must not start the app")
+            notificationPoint().tap()
+        }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45), "The real notification did not open the app")
         // The notification response may arrive well after the app first appears on a loaded runner.
         XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 90),
                       "App state: \(app.state.rawValue)\n\(app.debugDescription)")

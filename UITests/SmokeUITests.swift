@@ -863,10 +863,15 @@ final class SmokeUITests: XCTestCase {
         let field = app.textFields["baby-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         if (field.value as? String) != babyName {
-            field.tap()
-            if !app.keyboards.firstMatch.waitForExistence(timeout: 2) {
-                field.tap()
+            // Target the editable text, not the trailing blank part of the row.
+            let textArea = field.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
+            let keyboard = app.keyboards.firstMatch
+            textArea.tap()
+            if !keyboard.waitForExistence(timeout: 8) {
+                textArea.tap()
             }
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 12), "Baby name must focus before typing")
+            guard keyboard.exists else { return }
             field.typeText(babyName)
         }
         let deadline = Date().addingTimeInterval(8)
