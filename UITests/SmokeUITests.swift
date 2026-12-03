@@ -788,11 +788,17 @@ final class SmokeUITests: XCTestCase {
         let clear = app.buttons["bottle-amount-clear"]
         if clear.exists && clear.isHittable {
             clear.tap()
+            XCTAssertTrue(clear.waitForNonExistence(timeout: 8), "Clear must remove the previous amount.")
         } else {
             field.tap()
         }
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8), "Wait for the amount keyboard before typing.")
         field.typeText(value)
-        XCTAssertEqual(field.value as? String, value, "The amount field must contain only the newly entered number.")
+        let exactValue = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [exactValue], timeout: 6), .completed,
+                       "The amount field must contain only the newly entered number.")
+        XCTAssertEqual(field.value as? String, value)
     }
 
     private func hasExactMillilitres(_ label: String, _ value: String) -> Bool {
