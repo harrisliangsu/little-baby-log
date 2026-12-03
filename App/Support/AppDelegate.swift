@@ -29,10 +29,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// A tap on the notification opens Today; the buttons act without opening the UI.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
         let payload = ReminderResponse(response)
-        await ReminderResponder.handle(payload)
+        // The system can call this delegate off-main. Acknowledge on the
+        // main actor: the async Obj-C bridge returned off-main on cold open,
+        // and UIKit's snapshot/state-restoration completion asserted.
+        Task { @MainActor in
+            defer { completionHandler() }
+            await ReminderResponder.handle(payload)
+        }
     }
 
     func application(
