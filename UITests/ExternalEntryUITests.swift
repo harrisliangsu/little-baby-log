@@ -59,17 +59,35 @@ final class ExternalEntryUITests: XCTestCase {
                 CGVector(dx: rect.midX - bounds.minX, dy: rect.midY - bounds.minY)
             )
         }
-        // On iOS 26 the lock-screen notification stack can expand on the first tap
-        // without opening the app. Only tap again if the same notification is still
-        // present and the body has moved upward into the expanded list.
-        let stackedY = body.frame.midY
+        // iOS 26 can expand the stack and then hint a side swipe when a
+        // notification is tapped. Reveal its real system Open action explicitly.
+        func openAction() -> XCUIElement {
+            springboard.buttons.matching(NSPredicate(
+                format: "label IN %@", ["Open", "打开", "打開"]
+            )).firstMatch
+        }
+
         XCTAssertEqual(app.state, .notRunning, "The tap must start a terminated app")
+        let stackedY = body.frame.midY
         notificationPoint().tap()
-        if !app.wait(for: .runningForeground, timeout: 15) {
+        if !app.wait(for: .runningForeground, timeout: 8) {
             XCTAssertTrue(body.exists && title.exists, "The notification disappeared without opening the app")
-            XCTAssertLessThan(body.frame.midY, stackedY - 12, "The first tap did not expand the notification stack")
-            XCTAssertEqual(app.state, .notRunning, "Expanding the stack must not start the app")
-            notificationPoint().tap()
+            let open = openAction()
+            if !open.exists {
+                // The same still-visible notification is the swipe target, never
+                // an unrelated notification or the home-screen app icon.
+                let origin = notificationPoint()
+                origin.press(forDuration: 0.05, thenDragTo: origin.withOffset(
+                    CGVector(dx: springboard.frame.width * 0.26, dy: 0)
+                ))
+            }
+            if !app.wait(for: .runningForeground, timeout: 5) {
+                let systemOpen = openAction()
+                XCTAssertTrue(systemOpen.waitForExistence(timeout: 12),
+                              "The notification's Open action was not offered. Initial Y: \(stackedY); \(springboard.debugDescription)")
+                XCTAssertEqual(app.state, .notRunning, "Showing Open must not start the app")
+                systemOpen.tap()
+            }
         }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45), "The real notification did not open the app")
         // The notification response may arrive well after the app first appears on a loaded runner.
