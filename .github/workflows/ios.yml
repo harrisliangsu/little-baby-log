@@ -151,7 +151,7 @@ jobs:
           fi
           fail=0
           xcode_test -parallel-testing-enabled NO \
-            -only-testing:LittleBabyLogUITests/ExternalEntryUITests/testDeliveredReminderBannerColdLaunchShowsScopedTimelineWithoutCrash \
+            -only-testing:LittleBabyLogUITests/ExternalEntryUITests/testDeliveredReminderColdLaunchShowsScopedTimelineWithoutCrash \
             -resultBundlePath "$RUNNER_TEMP/TestResults-reminder-entry.xcresult" || fail=1
           if ! xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -resultBundlePath "$RUNNER_TEMP/TestResults-appearance.xcresult"; then
@@ -167,7 +167,7 @@ jobs:
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testSavedSystemModeOpensDark \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
-            -skip-testing:LittleBabyLogUITests/ExternalEntryUITests/testDeliveredReminderBannerColdLaunchShowsScopedTimelineWithoutCrash \
+            -skip-testing:LittleBabyLogUITests/ExternalEntryUITests/testDeliveredReminderColdLaunchShowsScopedTimelineWithoutCrash \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || fail=1
           exit "$fail"
 

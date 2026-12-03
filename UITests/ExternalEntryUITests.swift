@@ -3,7 +3,7 @@ import XCTest
 /// Exercise Launch Services rather than an in-app shortcut. The separate, optional gallery
 /// test covers installing/tapping a real widget; these tests always exercise its actual URL.
 final class ExternalEntryUITests: XCTestCase {
-    func testDeliveredReminderBannerColdLaunchShowsScopedTimelineWithoutCrash() {
+    func testDeliveredReminderColdLaunchShowsScopedTimelineWithoutCrash() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-lbl-ui-reset", "-lblSeedHistory", "-lbl-language", "zh-Hans", "-cloudSyncEnabled", "NO", "-lblUITestReminderTap"]
@@ -35,12 +35,30 @@ final class ExternalEntryUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launchArguments = [] // SpringBoard should open the existing store, not repeat setup.
+        // Banners can vanish between an accessibility snapshot and its hit test
+        // on a busy simulator. The same real delivery stays in Notification
+        // Center. Open it after the 60-second trigger, then tap the visible
+        // notification without asking AX for the nested title's activation point.
+        Thread.sleep(forTimeInterval: 65)
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.001))
+        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.72))
+        top.press(forDuration: 0.05, thenDragTo: bottom)
         let title = springboard.staticTexts["Baby Log routing test"].firstMatch
-        let banner = springboard.descendants(matching: .any).matching(
+        let delivered = springboard.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Baby Log routing test")
         ).firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 110), "The system must actually deliver the banner")
-        if title.exists && title.isHittable { title.tap() } else { banner.tap() }
+        XCTAssertTrue(delivered.waitForExistence(timeout: 45), "iOS must actually deliver the notification")
+        let systemBounds = springboard.frame
+        let target = (title.exists ? title.frame : delivered.frame).intersection(systemBounds)
+        XCTAssertFalse(target.isNull, "The delivered notification is not visible on the screen")
+        XCTAssertGreaterThan(target.width, 4)
+        XCTAssertGreaterThan(target.height, 4)
+        XCTAssertLessThan(target.height, systemBounds.height * 0.65, "Do not tap the containing screen")
+        XCTAssertEqual(app.state, .notRunning, "The tap must start a terminated app")
+        let point = springboard.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: target.midX - systemBounds.minX, dy: target.midY - systemBounds.minY)
+        )
+        point.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45))
         // The notification response may arrive well after the app first appears on a loaded runner.
         XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 90),
