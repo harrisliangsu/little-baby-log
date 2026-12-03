@@ -74,8 +74,8 @@ public enum AICredentialState {
     }
 }
 
-public struct AIChatMessage: Identifiable, Equatable, Sendable {
-    public enum Delivery: Equatable, Sendable {
+public struct AIChatMessage: Identifiable, Equatable, Sendable, Codable {
+    public enum Delivery: String, Codable, Equatable, Sendable {
         case draft
         case sending
         case sent
@@ -92,26 +92,83 @@ public struct AIChatMessage: Identifiable, Equatable, Sendable {
     public var text: String
     public var delivery: Delivery
     public var records: [VoiceItemDraft]
+    /// Local-query results and their requests must not become model history.
+    public var isLocalOnly: Bool
+    /// Metadata for resolving date-only follow-ups to a completed read. Never sent to a provider.
+    public var localReadPlan: ChatReadPlan?
     /// Set only while `delivery` is `.failed`. Never a key or a response body.
     public var failure: AIChatFailure?
 
-    public init(id: UUID = UUID(), role: Role = .user, text: String, delivery: Delivery, records: [VoiceItemDraft] = [], failure: AIChatFailure? = nil) {
+    public init(id: UUID = UUID(), role: Role = .user, text: String, delivery: Delivery, records: [VoiceItemDraft] = [], failure: AIChatFailure? = nil, isLocalOnly: Bool = false, localReadPlan: ChatReadPlan? = nil) {
         self.id = id
         self.role = role
         self.text = text
         self.delivery = delivery
         self.records = records
         self.failure = failure
+        self.isLocalOnly = isLocalOnly
+        self.localReadPlan = localReadPlan
     }
 }
 
-public struct AIChatThread: Equatable, Sendable {
+extension AIChatMessage {
+    // Persist text and completed read metadata, never a write proposal, voice recording, or in-flight task.
+    private enum CodingKeys: String, CodingKey { case id, role, text, delivery, failure, isLocalOnly, localReadPlan }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let delivery = try c.decode(Delivery.self, forKey: .delivery)
+        self.init(id: try c.decode(UUID.self, forKey: .id), role: try c.decode(Role.self, forKey: .role),
+                  text: try c.decode(String.self, forKey: .text), delivery: delivery == .sending ? .cancelled : delivery,
+                  failure: try c.decodeIfPresent(String.self, forKey: .failure).flatMap(AIChatFailure.init(rawValue:)),
+                  isLocalOnly: try c.decode(Bool.self, forKey: .isLocalOnly))
+        if role == .user, self.delivery == .sent, isLocalOnly {
+            // Ignore an unavailable/malformed optional context without dropping the text.
+            localReadPlan = try? c.decodeIfPresent(ChatReadPlan.self, forKey: .localReadPlan)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(role, forKey: .role)
+        try c.encode(text, forKey: .text)
+        try c.encode(delivery, forKey: .delivery)
+        try c.encodeIfPresent(failure?.rawValue, forKey: .failure)
+        try c.encode(isLocalOnly, forKey: .isLocalOnly)
+        if role == .user, delivery == .sent, isLocalOnly {
+            try c.encodeIfPresent(localReadPlan, forKey: .localReadPlan)
+        }
+    }
+}
+
+public struct AIChatThread: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var customTitle: String?
+    public var updatedAt: Date
     public var babyID: UUID
     public var messages: [AIChatMessage]
 
-    public init(babyID: UUID, messages: [AIChatMessage] = []) {
+    public init(id: UUID = UUID(), babyID: UUID, messages: [AIChatMessage] = [], updatedAt: Date = .now) {
+        self.id = id
+        self.updatedAt = updatedAt
+        self.customTitle = nil
         self.babyID = babyID
         self.messages = messages
+    }
+
+    /// Do not jump over a newer unresolved data question to reuse a stale record type.
+    public func localReadContext(before id: UUID) -> ChatReadPlan? {
+        for message in messages.prefix(while: { $0.id != id }).reversed() where message.role == .user {
+            if message.delivery == .sent, message.isLocalOnly, let plan = message.localReadPlan {
+                return plan
+            }
+            if !ChatMessageContext.hasWriteIntent(message.text),
+               message.isLocalOnly || ChatMessageContext.expectsStoredFacts(message.text) ||
+                ChatReadPlan.followUpPeriod(message.text) != nil {
+                return nil
+            }
+        }
+        return nil
     }
 
     public func addingDraft(_ text: String) -> (AIChatThread, UUID) {

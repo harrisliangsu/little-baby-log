@@ -9,15 +9,22 @@ extension AIPreferences {
 enum AIRuntime {
     @MainActor
     static func access() -> AIAccess {
-        let catalog = AIConfigurationCatalog.load()
-        let provider = catalog.active?.provider ?? AIPreferences.provider
-        let account = catalog.active?.id.uuidString ?? provider.rawValue
-        let token = AIKeyStore.token(account: account)?
+        guard let configuration = AIConfigurationCatalog.load().active else {
+            return AIPreferences.isEnabled ? .missingCredential : .off
+        }
+        return access(for: configuration)
+    }
+
+    @MainActor
+    static func access(for configuration: AIProviderConfiguration) -> AIAccess {
+        guard AIPreferences.isEnabled else { return .off }
+        guard AIConfigurationCatalog.load().items.contains(configuration) else { return .missingCredential }
+        let token = AIKeyStore.token(account: configuration.id.uuidString)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return AIAccess.evaluate(
-            enabled: AIPreferences.isEnabled,
+            enabled: true,
             hasCredential: token?.isEmpty == false,
-            credentialRejected: AIDesk.current?.isRejected(provider) ?? false,
+            credentialRejected: AIDesk.current?.phase(for: configuration) == .rejected,
             isOnline: NetworkGate.shared.isOnline
         )
     }
@@ -28,28 +35,41 @@ enum AIRuntime {
         ticket: Int,
         confirming configuration: AIProviderConfiguration? = nil
     ) async throws -> Data {
-        let access = access()
         let catalog = AIConfigurationCatalog.load()
-        guard let active = catalog.active, active.provider == preview.provider,
+        // Ordinary assistant features continue to require the active card. A Chat request
+        // instead carries the exact saved card/model/effort that was displayed for approval.
+        guard let active = preview.selection?.configuration ?? catalog.active,
+              preview.selection?.isAvailable(in: catalog) != false,
+              active.provider == preview.provider,
               configuration == nil || configuration == active else {
             throw AIClientError.noActiveProvider
         }
+        let access = access(for: active)
         guard access.maySend, let token = AIKeyStore.token(account: active.id.uuidString), !token.isEmpty else {
             throw AIClientError.noActiveProvider
         }
         do {
-            return try await AIClient(transport: LockedHostTransport()).send(
+            let response = try await AIClient(transport: LockedHostTransport()).send(
                 provider: active.provider,
                 preview: preview,
                 token: token,
                 approved: preview,
-                model: active.model,
+                model: preview.selection?.model ?? active.model,
                 access: access,
                 flight: AIFlight.shared,
                 ticket: ticket
             )
+            guard !Task.isCancelled, AIPreferences.isEnabled,
+                  AIConfigurationCatalog.load().items.contains(active),
+                  AIKeyStore.token(account: active.id.uuidString) == token,
+                  AIFlight.shared.isCurrent(ticket) else { throw AIClientError.cancelled }
+            return response
         } catch let error as AIClientError {
-            if case .http(let code) = error, code == 401 || code == 403 {
+            // A 403 for an alternate model may be a model-specific restriction. Do not
+            // disable the whole saved card in that case, or a key replaced during the request.
+            if case .http(let code) = error, code == 401 || (code == 403 && (preview.selection?.model ?? active.model) == active.model),
+               AIConfigurationCatalog.load().items.contains(active),
+               AIKeyStore.token(account: active.id.uuidString) == token {
                 AIDesk.current?.markRejected(active)
                 AIFlight.shared.cancelAll()
             }

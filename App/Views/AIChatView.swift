@@ -3,8 +3,7 @@ import UIKit
 import CoreData
 import BabyLogKit
 
-/// One chat for this baby. Voice, typed notes, summaries, and import mappings land here.
-/// Nothing is stored until a record card is confirmed. The thread stays on `AIDesk` if this screen closes.
+/// Normal Chat is persisted per baby. Scoped import, reminder and summary sessions are temporary.
 struct AIChatView: View {
     let baby: Baby
     var summaryTotal: String?
@@ -15,18 +14,38 @@ struct AIChatView: View {
     var onMapping: (([ColumnMapping]) -> Void)?
     var onReminder: ((CareRule) -> Void)?
 
-    @EnvironmentObject private var desk: AIDesk
+    @EnvironmentObject private var sharedDesk: AIDesk
+    @StateObject private var scopedDesk = AIDesk(persistsHistory: false)
     @EnvironmentObject private var voice: VoiceSession
     @Environment(\.managedObjectContext) private var context
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @State private var composer = ""
-    @State private var anchor = Date()
-    @State private var editing: EditingDraft?
     @State private var presentedForm: ScopedDraftQueue<EventDraft>.Item?
     @State private var completedFormID: UUID?
     @State private var consent: ChatSendConsent?
     @State private var showVoiceNotice = false
+    @State private var showHistory = false
+    @State private var showOptions = false
+    @State private var destination: ChatDestinationSheet?
+    @State private var reviewing: ChatReviewSheet?
+    @AppStorage("chatSelectedConfigurationID") private var configurationKey = ""
+    @AppStorage("chatSelectedModel") private var modelKey = ""
+    @AppStorage("chatSelectedThinkingDepth") private var depthKey = AIThinkingDepth.automatic.rawValue
+    @State private var proposals: [UUID: ChatWritePlan] = [:]
+    @State private var sendAnchors: [UUID: Date] = [:]
+
+    private var isScoped: Bool { mapping != nil || reminder || summaryTotal != nil }
+    private var desk: AIDesk { isScoped ? scopedDesk : sharedDesk }
+    private var modelSelection: AIChatRequestSelection? {
+        let catalog = AIConfigurationCatalog.load()
+        if !isScoped, let id = UUID(uuidString: configurationKey),
+           let configuration = catalog.items.first(where: { $0.id == id }) {
+            return AIChatRequestSelection(configuration: configuration, model: modelKey.isEmpty ? nil : modelKey,
+                                          depth: AIThinkingDepth(rawValue: depthKey) ?? .automatic)
+        }
+        return catalog.active.map { AIChatRequestSelection(configuration: $0) }
+    }
     @AppStorage(AIPreferences.voiceNoticeKey) private var voiceNoticeAck = false
 
     private var language: ResolvedLanguage {
@@ -36,6 +55,11 @@ struct AIChatView: View {
         baby.uuid ?? UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     }
     private var thread: AIChatThread { desk.thread(for: babyID) }
+    private var modelTitle: String {
+        guard let choice = modelSelection else { return language == .zh ? "模型" : "Model" }
+        return AIModelCatalog.choices(for: choice.configuration.provider)
+            .first(where: { $0.id == choice.model })?.title ?? choice.model
+    }
 
     var body: some View {
         NavigationStack {
@@ -63,6 +87,9 @@ struct AIChatView: View {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
                     }
+                    .onChange(of: thread.id) { _, _ in
+                        if let last = thread.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
                 }
                 .accessibilityIdentifier("ai-chat")
                 .scrollDismissesKeyboard(.interactively)
@@ -80,7 +107,27 @@ struct AIChatView: View {
             }
             .navigationTitle(baby.displayName)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !isScoped {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
+                            .accessibilityLabel(language == .zh ? "历史会话" : "Chat history")
+                            .accessibilityIdentifier("chat-history-button")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showOptions = true } label: {
+                            Label(modelTitle, systemImage: "slider.horizontal.3")
+                                .labelStyle(.titleAndIcon)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                        }
+                        .accessibilityLabel(language == .zh ? "模型与思考深度" : "Model and thinking depth")
+                        .accessibilityIdentifier("chat-model-options")
+                    }
+                }
+            }
             .onAppear {
+                desk.loadHistory(for: babyID)
                 seed()
                 flushPending()
                 showPendingForm()
@@ -89,15 +136,54 @@ struct AIChatView: View {
                 showPendingForm()
             }
             .onChange(of: desk.pendingSend) { _, _ in flushPending() }
-            .sheet(item: $editing) { item in
-                EventEditorView(baby: item.baby, target: .seeded(item.draft))
+            .onChange(of: babyID) { _, id in desk.loadHistory(for: id) }
+            .onChange(of: thread.id) { _, _ in
+                composer = ""
+                voice.discard()
+            }
+            .sheet(isPresented: $showHistory) {
+                AIChatHistoryView(babyID: babyID, chinese: language == .zh)
+                    .environmentObject(desk)
+                    .adoptedAppearance()
+            }
+            .sheet(isPresented: $showOptions) {
+                ChatModelPicker(selection: modelSelection) { selection in
+                    configurationKey = selection.configuration.id.uuidString
+                    modelKey = selection.model
+                    depthKey = selection.depth.rawValue
+                    showOptions = false
+                }
+                .adoptedAppearance()
+            }
+            .sheet(item: $reviewing) { item in
+                if item.session == thread.id {
+                    EventEditorView(baby: baby, target: item.target, onFinish: { saved in
+                        if saved, item.session == thread.id {
+                            proposals[item.id] = nil
+                            var updated = thread
+                            updated.messages.append(AIChatMessage(role: .assistant, text: language == .zh ? "已记录。" : "Logged.",
+                                                                  delivery: .sent, isLocalOnly: true))
+                            desk.replaceThread(updated)
+                        }
+                    })
+                    .adoptedAppearance()
+                }
+            }
+            .sheet(item: $destination) { item in
+                ChatOperationSheet(destination: item.destination, baby: baby, language: language)
                     .adoptedAppearance()
             }
             .sheet(item: $consent) { item in
                 AIConsentSheet(preview: item.preview) {
-                    startSend(item.preview, message: item.id, configuration: item.configuration)
+                    startSend(item.preview, message: item.id, configuration: item.configuration, session: item.session, anchor: item.anchor, hasWriteIntent: item.hasWriteIntent)
                 }
                 .adoptedAppearance()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if desk.historyUnavailable(for: babyID) {
+                    Text(language == .zh ? "会话历史暂时无法读取或保存。" : "Chat history is temporarily unavailable.")
+                        .font(.footnote).foregroundStyle(.secondary).padding(6)
+                }
             }
             .alert(language == .zh ? "语音转写" : "Speech recognition", isPresented: $showVoiceNotice) {
                 Button(language == .zh ? "知道了" : "OK") { voiceNoticeAck = true }
@@ -149,6 +235,9 @@ struct AIChatView: View {
                     .font(.footnote)
                     .accessibilityIdentifier("ai-copy")
                 }
+                if let plan = proposals[message.id] {
+                    operationCard(plan, id: message.id)
+                }
                 deliveryControls(message)
             }
             if !mine { Spacer(minLength: 40) }
@@ -157,7 +246,7 @@ struct AIChatView: View {
 
     private func shown(_ text: String) -> String {
         let clean = ChatSurface.present(text).text
-        return clean.isEmpty ? (language == .zh ? "请在表单里确认后再保存。" : "Review the form, then save.") : clean
+        return clean.isEmpty ? (language == .zh ? "请在卡片中核对后记录。" : "Review the card before logging.") : clean
     }
 
     @ViewBuilder
@@ -194,33 +283,38 @@ struct AIChatView: View {
             }
     }
 
-    private func recordCard(_ item: VoiceItemDraft, message: UUID) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(item.kind.map { language == .zh ? Zh.kind($0) : $0.title } ?? (language == .zh ? "待确认" : "Unconfirmed"))
-            if item.uncertain.isEmpty == false {
-                Text(language == .zh ? "待确认" : "Unconfirmed")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+    @ViewBuilder
+    private func operationCard(_ plan: ChatWritePlan, id: UUID) -> some View {
+        switch plan {
+        case .review(let draft):
+            Button {
+                let text = thread.messages.first { $0.id == id }?.text ?? ""
+                let target = ChatWritePlanner.blankCard(for: text).map(EditorTarget.card) ?? .seeded(draft)
+                reviewing = ChatReviewSheet(id: id, target: target, session: thread.id)
+            } label: {
+                Label(language == .zh ? "核对并记录 · " + Zh.kind(draft.kind) : "Review and log · " + draft.kind.title,
+                      systemImage: "square.and.pencil")
             }
-            if item.canWrite {
-                Button(language == .zh ? "保存" : "Save") {
-                    if persist(item) { dropRecord(item, message: message) }
-                }
-                .frame(minHeight: 44)
-            } else if item.conflictsWithCurrentBaby {
-                Button(language == .zh ? "记到\(item.assignedBabyName)" : item.assignedBabyName) {
-                    var next = item
-                    next.confirmBaby(item.assignedBabyName)
-                    replaceRecord(next, message: message)
-                }
-                .frame(minHeight: 44)
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("chat-record-review")
+        case .open(let route):
+            Button {
+                destination = ChatDestinationSheet(destination: route)
+            } label: {
+                Label(ChatOperationSheet.title(for: route, language: language), systemImage: "arrow.up.right.square")
             }
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("chat-operation-card")
+        case .direct, .clarify:
+            EmptyView()
         }
     }
 
     private var composerBar: some View {
         HStack(alignment: .bottom, spacing: 4) {
-            TextField(language == .zh ? "记一条" : "Note", text: $composer, axis: .vertical)
+            TextField(language == .zh ? "查询或记录…" : "Ask or log…", text: $composer, axis: .vertical)
                 .lineLimit(1...6)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -278,7 +372,6 @@ struct AIChatView: View {
     }
 
     private func startVoice() {
-        guard AIRuntime.access() == .ready else { return }
         guard voiceNoticeAck else {
             showVoiceNotice = true
             return
@@ -294,13 +387,6 @@ struct AIChatView: View {
         if let message = desk.thread(for: babyID).messages.first(where: { $0.id == id }) {
             prepareSend(message)
         }
-    }
-
-    private func textBinding(_ message: AIChatMessage) -> Binding<String> {
-        Binding(
-            get: { desk.thread(for: babyID).messages.first { $0.id == message.id }?.text ?? message.text },
-            set: { desk.replaceText(baby: babyID, id: message.id, text: $0) }
-        )
     }
 
     private func flushPending() {
@@ -325,13 +411,59 @@ struct AIChatView: View {
     }
 
     private func prepareSend(_ message: AIChatMessage) {
-        guard message.delivery == .draft || message.delivery == .failed else { return }
-        let catalog = AIConfigurationCatalog.load()
-        guard let active = catalog.active else {
+        guard (message.delivery == .draft || message.delivery == .failed),
+              !thread.messages.contains(where: { $0.delivery == .sending }),
+              consent == nil else { return }
+        let anchor = sendAnchors[message.id] ?? Date()
+        sendAnchors[message.id] = anchor
+        let session = thread.id
+        let others = babies.map(\.displayName).filter { $0 != baby.displayName }
+        let redacted = VoiceDrafts.redact(transcript: message.text, currentBaby: baby.displayName, otherBabies: others)
+        if !isScoped && (redacted.map.mentionedTokens.contains(where: { $0 != "Current" })
+                         || ChatMessageContext.referencesOtherChildren(message.text)) {
+            desk.completeLocally(baby: babyID, message: message.id, text: language == .zh
+                                 ? "请先切换到你想查询或记录的宝宝。" : "Switch to the baby you want to look up or log for first.")
+            return
+        }
+        let hasWriteIntent = ChatMessageContext.hasWriteIntent(message.text)
+        if !isScoped {
+            if !hasWriteIntent && ChatReadPlan.hasNumericConstraint(message.text)
+                && ChatMessageContext.expectsStoredFacts(message.text) {
+                clarifyNumericFilter(message.id)
+                return
+            }
+            if let plan = ChatReadPlan.parse(message.text, now: anchor) {
+                finishRead(plan, message: message.id, anchor: anchor)
+                return
+            }
+            if ChatReadPlan.followUpPeriod(message.text) != nil {
+                if let previous = thread.localReadContext(before: message.id),
+                   let plan = ChatReadPlan.followUp(message.text, previous: previous, now: anchor) {
+                    finishRead(plan, message: message.id, anchor: anchor)
+                } else {
+                    desk.completeLocally(baby: babyID, message: message.id, text: language == .zh
+                        ? "你想查哪项记录？可以连同日期一起说，比如「昨天排便几次」。"
+                        : "Which records and date do you mean? For example, “how many bowel movements yesterday?”")
+                }
+                return
+            }
+            if let plan = ChatWritePlanner.local(message.text, now: anchor) {
+                applyWrite(plan, message: message.id, session: session)
+                return
+            }
+            if !hasWriteIntent && ChatReadPlan.hasClockConstraint(message.text)
+                && ChatMessageContext.expectsStoredFacts(message.text) {
+                // The provider schema only represents calendar dates; do not substitute a full day.
+                clarifyClockRange(message.id)
+                return
+            }
+        }
+        guard let selection = modelSelection else {
             desk.setDelivery(baby: babyID, id: message.id, delivery: .failed, failure: .noProvider)
             return
         }
-        let access = AIRuntime.access()
+        let active = selection.configuration
+        let access = AIRuntime.access(for: active)
         guard access.maySend else {
             desk.setDelivery(baby: babyID, id: message.id, delivery: .failed, failure: AIChatFailure.from(access: access))
             return
@@ -339,54 +471,48 @@ struct AIChatView: View {
         let preview: AISendPreview
         if let mapping {
             preview = AISendPreview(
-                provider: active.provider,
-                task: mapping.task,
-                userText: mapping.userText,
+                provider: active.provider, task: mapping.task, userText: mapping.userText,
                 removedBabyNames: mapping.removedBabyNames
             )
         } else if summaryTotal != nil {
             preview = AISendPreview(
-                provider: active.provider,
-                task: .rangeSummary,
+                provider: active.provider, task: .rangeSummary,
                 userText: HistorySummaryText.userText(total: message.text, facts: summaryFacts),
                 removedBabyNames: false
             )
         } else if reminder {
             preview = AISendPreview(
-                provider: active.provider,
-                task: .reminderDraft,
-                userText: "Return json with text, minutes, anchor. anchor is start or end.\n" + message.text,
-                removedBabyNames: false
+                provider: active.provider, task: .reminderDraft,
+                userText: "Return JSON with text, minutes, anchor. The anchor is start or end.\n" + redacted.text,
+                removedBabyNames: redacted.replaced
             )
         } else {
-            let others = babies.map(\.displayName).filter { $0 != baby.displayName }
-            guard let outbound = VoiceDrafts.outbound(
-                transcript: message.text,
-                anchor: VoiceAnchor(startedAt: anchor, timeZone: .current),
-                currentBaby: baby.displayName,
-                otherBabies: others,
-                provider: active.provider
-            ) else { return }
-            preview = outbound.preview
+            preview = ChatMessageContext.preview(thread: thread, message: message, anchor: anchor, babyName: baby.displayName,
+                                                 otherNames: others, provider: active.provider)
         }
-        if mapping != nil || summaryTotal != nil {
-            consent = ChatSendConsent(id: message.id, preview: preview, configuration: active)
-        } else {
-            startSend(preview, message: message.id, configuration: active)
-        }
+        // A provider request, including any continued conversation context, never leaves before consent.
+        consent = ChatSendConsent(id: message.id, preview: preview.selecting(selection), configuration: active,
+                                  session: session, anchor: anchor, hasWriteIntent: hasWriteIntent)
     }
 
-    private func startSend(_ preview: AISendPreview, message id: UUID, configuration: AIProviderConfiguration) {
-        let delivery = desk.thread(for: babyID).messages.first { $0.id == id }?.delivery
-        guard delivery == .draft || delivery == .failed else { return }
+    private func startSend(_ preview: AISendPreview, message id: UUID, configuration: AIProviderConfiguration,
+                           session: UUID, anchor: Date, hasWriteIntent: Bool) {
+        let delivery = thread.messages.first { $0.id == id }?.delivery
+        guard thread.id == session, delivery == .draft || delivery == .failed,
+              !thread.messages.contains(where: { $0.delivery == .sending }) else { return }
         desk.setDelivery(baby: babyID, id: id, delivery: .sending)
-        AITasks.shared.run { await submit(preview, message: id, configuration: configuration) }
+        AITasks.shared.run {
+            await submit(preview, message: id, configuration: configuration, session: session,
+                         anchor: anchor, hasWriteIntent: hasWriteIntent)
+        }
     }
 
-    private func submit(_ preview: AISendPreview, message id: UUID, configuration: AIProviderConfiguration) async {
+    private func submit(_ preview: AISendPreview, message id: UUID, configuration: AIProviderConfiguration,
+                        session: UUID, anchor: Date, hasWriteIntent: Bool) async {
         let ticket = AIFlight.shared.ticket()
         do {
             let data = try await AIRuntime.send(preview: preview, ticket: ticket, confirming: configuration)
+            guard desk.isSending(baby: babyID, message: id, session: session) else { return }
             guard AIPreferences.isEnabled, AIFlight.shared.isCurrent(ticket) else {
                 desk.cancel(baby: babyID, id: id)
                 return
@@ -416,68 +542,104 @@ struct AIChatView: View {
                 onReminder?(rule)
                 return
             }
-            let spoken = desk.thread(for: babyID).messages.first { $0.id == id }?.text ?? ""
-            let others = babies.map(\.displayName).filter { $0 != baby.displayName }
-            let map = VoiceDrafts.redact(transcript: spoken, currentBaby: baby.displayName, otherBabies: others).map
-            let updated = try AIChatExchange.apply(
-                response: data,
-                to: desk.thread(for: babyID),
-                message: id,
-                anchor: VoiceAnchor(startedAt: anchor, timeZone: .current),
-                map: map
-            )
-            desk.replaceThread(updated)
-            let records = desk.thread(for: babyID).messages.first { $0.id == id }?.records ?? []
-            if records.contains(where: { $0.conflictsWithCurrentBaby }) {
-                desk.appendReply(baby: babyID, text: language == .zh ? "这句话像是在记另一位宝宝，没有打开表单。" : "That sounded like another baby, so no form was opened.")
-            } else {
-                let drafts = records.compactMap { $0.editableDraft(fallbackStart: anchor) }
-                if !drafts.isEmpty {
-                    desk.appendReply(baby: babyID, text: language == .zh ? "请在表单里看过再保存。" : "Review the form, then save.")
-                    if let originalBaby = baby.uuid { desk.offerForms(drafts, baby: originalBaby, request: id) }
+            let raw = (try? AIProposalDecoder.modelJSON(from: AIStreamDecoder.normalizedChatBody(from: data))) ?? data
+            if !hasWriteIntent, let plan = ChatReadPlan.decodeTool(raw, now: anchor) {
+                if let question = thread.messages.first(where: { $0.id == id }) {
+                    if ChatReadPlan.hasNumericConstraint(question.text) {
+                        clarifyNumericFilter(id)
+                        return
+                    }
+                    if ChatReadPlan.hasClockConstraint(question.text) {
+                        clarifyClockRange(id)
+                        return
+                    }
                 }
+                finishRead(plan, message: id, anchor: anchor)
+                return
             }
+            if hasWriteIntent, let plan = ChatWritePlanner.model(response: data, now: anchor) {
+                applyWrite(plan, message: id, session: session)
+                return
+            }
+            // For a request about stored facts, accept only a typed query against the local store.
+            if ChatMessageContext.expectsStoredFacts(thread.messages.first { $0.id == id }?.text ?? "") {
+                desk.completeLocally(baby: babyID, message: id, text: language == .zh
+                    ? "没能确定要查的记录。可以试试「昨天喝了多少奶」或「最近一次体温」。"
+                    : "I couldn’t determine the records to query. Try “total milk yesterday” or “last temperature”.")
+                return
+            }
+            // An ordinary answer cannot turn into a local write or a database response.
+            guard case .reply(let text) = try AIProposalDecoder.chatOutcome(from: data) else {
+                throw AIClientError.unreadable
+            }
+            desk.setDelivery(baby: babyID, id: id, delivery: .sent)
+            desk.appendReply(baby: babyID, text: text)
         } catch AIClientError.cancelled {
-            desk.cancel(baby: babyID, id: id)
+            if desk.isSending(baby: babyID, message: id, session: session) { desk.cancel(baby: babyID, id: id) }
         } catch is CancellationError {
-            desk.cancel(baby: babyID, id: id)
+            if desk.isSending(baby: babyID, message: id, session: session) { desk.cancel(baby: babyID, id: id) }
         } catch {
-            desk.setDelivery(baby: babyID, id: id, delivery: .failed, failure: AIChatFailure.from(error))
+            if desk.isSending(baby: babyID, message: id, session: session) {
+                desk.setDelivery(baby: babyID, id: id, delivery: .failed, failure: AIChatFailure.from(error))
+            }
         }
     }
 
-    private func persist(_ item: VoiceItemDraft) -> Bool {
-        AIChatCommit.save(item, babies: Array(babies), in: context)
+    private func clarifyNumericFilter(_ message: UUID) {
+        desk.completeLocally(baby: babyID, message: message, text: language == .zh
+            ? "暂不支持按数值筛选，没有返回未筛选的统计。你可以让我列出对应日期的记录。"
+            : "I can’t filter records by amount yet, so I didn’t give an unfiltered count. You can ask me to list the records for those dates.")
     }
 
-    private func dropRecord(_ item: VoiceItemDraft, message: UUID) {
-        guard var thread = Optional(desk.thread(for: babyID)),
-              let index = thread.messages.firstIndex(where: { $0.id == message }) else { return }
-        thread.messages[index].records.removeAll { $0.id == item.id }
-        desk.replaceThread(thread)
+    private func clarifyClockRange(_ message: UUID) {
+        desk.completeLocally(baby: babyID, message: message, text: language == .zh
+            ? "请把时间写成同一天的 24 小时区间，比如「今天10:00到11:00喂奶几次」。我没有按整天统计。"
+            : "Use a same-day 24-hour range, for example “today 10:00–11:00 how many feeds”. I did not count the whole day.")
     }
 
-    private func replaceRecord(_ item: VoiceItemDraft, message: UUID) {
-        guard var thread = Optional(desk.thread(for: babyID)),
-              let index = thread.messages.firstIndex(where: { $0.id == message }),
-              let record = thread.messages[index].records.firstIndex(where: { $0.id == item.id }) else { return }
-        thread.messages[index].records[record] = item
-        desk.replaceThread(thread)
+    private func finishRead(_ plan: ChatReadPlan, message id: UUID, anchor: Date) {
+        guard baby.uuid == babyID, !baby.isDeleted else { return }
+        do {
+            let result = try ChatLocalRead.answer(plan, baby: baby, in: context, language: language, now: anchor)
+            desk.completeLocally(baby: babyID, message: id, text: result, readPlan: plan)
+        } catch {
+            desk.setDelivery(baby: babyID, id: id, delivery: .failed, failure: .unread)
+        }
+    }
+
+    private func applyWrite(_ plan: ChatWritePlan, message id: UUID, session: UUID) {
+        guard thread.id == session, baby.uuid == babyID, !baby.isDeleted else { return }
+        switch plan {
+        case .direct:
+            do {
+                let inserted = try ChatWriteCommit.record(plan, babyID: babyID, requestID: id, in: context)
+                desk.completeLocally(baby: babyID, message: id, text: inserted
+                    ? (language == .zh ? "已记录。" : "Logged.")
+                    : (language == .zh ? "这条已记录，没有重复写入。" : "Already logged. No duplicate was added."))
+            } catch {
+                desk.setDelivery(baby: babyID, id: id, delivery: .failed, failure: .unread)
+            }
+        case .review, .open:
+            proposals[id] = plan
+            desk.completeLocally(baby: babyID, message: id, text: language == .zh ? "打开卡片继续。" : "Open the card to continue.")
+        case .clarify:
+            desk.completeLocally(baby: babyID, message: id, text: language == .zh
+                ? "你想记录哪一项？可以补充类型、时间和数值。" : "What would you like to log? Add a type, time, or amount.")
+        }
     }
 }
 
-private enum VoiceStep {
-    case disclose, recording
-}
-
-private struct EditingDraft: Identifiable {
-    var id: UUID
-    var baby: Baby
-    var draft: EventDraft
+private struct ChatReviewSheet: Identifiable {
+    let id: UUID
+    let target: EditorTarget
+    let session: UUID
 }
 
 private struct ChatSendConsent: Identifiable {
     let id: UUID
     let preview: AISendPreview
     let configuration: AIProviderConfiguration
+    let session: UUID
+    let anchor: Date
+    let hasWriteIntent: Bool
 }
