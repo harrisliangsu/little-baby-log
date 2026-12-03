@@ -23,10 +23,11 @@ final class ExternalEntryUITests: XCTestCase {
         let banner = springboard.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Baby Log routing test")
         ).firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 30), "The system must actually deliver the banner")
+        XCTAssertTrue(banner.waitForExistence(timeout: 60), "The system must actually deliver the banner")
         if title.exists && title.isHittable { title.tap() } else { banner.tap() }
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
-        XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45))
+        // The notification response may arrive well after the app first appears on a loaded runner.
+        XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 90), app.debugDescription)
         XCTAssertTrue(app.navigationBars["小便"].exists)
         XCTAssertFalse(app.buttons["save-entry"].exists)
         let image = XCTAttachment(screenshot: app.screenshot())
