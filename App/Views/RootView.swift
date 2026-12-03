@@ -81,8 +81,10 @@ struct RootView: View {
         }
         .background(alignment: .topLeading) { AppearanceSchemeProbe() }
         #if DEBUG && targetEnvironment(simulator)
-        .background {
-            if ProcessInfo.processInfo.arguments.contains("-lblUITestReminderTap") { ReminderScheduledProbe() }
+        .overlay(alignment: .topTrailing) {
+            if ProcessInfo.processInfo.arguments.contains("-lblUITestReminderTap"), let id = selectedBaby?.uuid {
+                ReminderTestControl(babyID: id)
+            }
         }
         #endif
         .onOpenURL { url in
@@ -188,13 +190,23 @@ private struct AppearanceSchemeProbe: View {
 
 
 #if DEBUG && targetEnvironment(simulator)
-private struct ReminderScheduledProbe: View {
-    @AppStorage("lblTestReminderScheduled") private var scheduled = false
+private struct ReminderTestControl: View {
+    let babyID: UUID
+    @State private var status: Bool?
+    @State private var scheduling = false
 
     var body: some View {
-        if scheduled {
-            Color.clear.frame(width: 4, height: 4).accessibilityElement()
-                .accessibilityLabel("Scheduled").accessibilityIdentifier("test-reminder-scheduled")
+        if let status {
+            Text(status ? "Scheduled" : "Could not schedule")
+                .accessibilityIdentifier(status ? "test-reminder-scheduled" : "test-reminder-schedule-failed")
+        } else {
+            Button("Schedule test reminder") {
+                scheduling = true
+                Task { status = await DebugHooks.scheduleUITestReminder(babyID: babyID) }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(scheduling)
+            .accessibilityIdentifier("test-reminder-arm")
         }
     }
 }

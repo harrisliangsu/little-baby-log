@@ -22,30 +22,39 @@ enum DebugHooks {
     private static let log = Logger(subsystem: "app.littlebabylog", category: "debug")
     private static var observer: NSObjectProtocol?
 
+    #if targetEnvironment(simulator)
+    /// Arm an actual local notification after the UI test has confirmed that its seeded baby is visible.
+    static func scheduleUITestReminder(babyID: UUID) async -> Bool {
+        let log = Logger(subsystem: "app.littlebabylog", category: "reminders")
+        guard await ReminderScheduler.shared.requestPermissionIfNeeded() == .granted else {
+            log.notice("UI test could not authorize local notifications")
+            return false
+        }
+        let center = UNUserNotificationCenter.current()
+        let id = "ui-test.cold-reminder-tap"
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+        let content = UNMutableNotificationContent()
+        content.title = "Baby Log routing test"
+        content.body = "Open the wet diaper timeline"
+        content.categoryIdentifier = ReminderCategory.rule
+        content.userInfo = [ReminderUserInfoKey.babyID: babyID.uuidString,
+                            ReminderUserInfoKey.card: HomeCard.wet.rawValue]
+        let request = UNNotificationRequest(identifier: id, content: content,
+                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: false))
+        do {
+            try await center.add(request)
+            log.notice("UI test local notification scheduled")
+            return true
+        } catch {
+            log.error("UI test could not schedule a local notification: \(error.localizedDescription, privacy: .private)")
+            return false
+        }
+    }
+    #endif
+
     static func prepare() async {
         let arguments = ProcessInfo.processInfo.arguments
-        #if targetEnvironment(simulator)
-        // CI-only: a real UN notification delivered by the simulator, rather than a mock of a delegate method.
-        if arguments.contains("-lblUITestReminderTap"),
-           let babyID = try? PersistenceController.shared.viewContext.fetch(Baby.lblAllByCreation()).first?.uuid,
-           await ReminderScheduler.shared.requestPermissionIfNeeded() == .granted {
-            let center = UNUserNotificationCenter.current()
-            let id = "ui-test.cold-reminder-tap"
-            center.removeDeliveredNotifications(withIdentifiers: [id])
-            let content = UNMutableNotificationContent()
-            content.title = "Baby Log routing test"
-            content.body = "Open the wet diaper timeline"
-            content.categoryIdentifier = ReminderCategory.rule
-            content.userInfo = [ReminderUserInfoKey.babyID: babyID.uuidString,
-                                ReminderUserInfoKey.card: HomeCard.wet.rawValue]
-            let request = UNNotificationRequest(identifier: id, content: content,
-                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 18, repeats: false))
-            do {
-                try await center.add(request)
-                UserDefaults.standard.set(true, forKey: "lblTestReminderScheduled")
-            } catch { log.error("Debug test reminder: \(error.localizedDescription, privacy: .private)") }
-        }
-        #endif
         if arguments.contains("-lblInitializeCloudKitSchema") {
             print("LBL: -lblInitializeCloudKitSchema is ignored. Use -lbl-init-cloudkit-schema. The phone's private.sqlite is not opened.")
         }

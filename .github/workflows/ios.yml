@@ -214,7 +214,7 @@ jobs:
               > artifacts/appearance-hit-testing.log 2>&1 || true
             tail -120 artifacts/appearance-hit-testing.log
             xcrun simctl spawn "$UDID" log show --last 2h --style compact \
-              --predicate 'subsystem == "app.littlebabylog" AND category == "reminders" AND eventMessage BEGINSWITH "Foreground reminder routed"' \
+              --predicate 'subsystem == "app.littlebabylog" AND category == "reminders" AND (eventMessage BEGINSWITH "Foreground reminder routed" OR eventMessage BEGINSWITH "UI test ")' \
               > artifacts/reminder-entry.log 2>&1 || true
             cat artifacts/reminder-entry.log
             xcrun simctl spawn "$UDID" log show --last 2h --style compact \

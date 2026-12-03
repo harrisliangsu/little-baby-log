@@ -9,13 +9,29 @@ final class ExternalEntryUITests: XCTestCase {
         app.launchArguments = ["-lbl-ui-reset", "-lblSeedHistory", "-lbl-language", "zh-Hans", "-cloudSyncEnabled", "NO", "-lblUITestReminderTap"]
         app.launch()
 
+        let arm = app.buttons["test-reminder-arm"]
+        XCTAssertTrue(arm.waitForExistence(timeout: 60), "The app and its seeded baby must be ready before scheduling")
+        arm.tap()
+
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = springboard.alerts.buttons.matching(NSPredicate(
-            format: "label IN %@", ["Allow", "允许", "允許"]
-        )).firstMatch
-        if allow.waitForExistence(timeout: 4) { allow.tap() }
-        let scheduled = app.descendants(matching: .any)["test-reminder-scheduled"].firstMatch
-        XCTAssertTrue(scheduled.waitForExistence(timeout: 15), "A real local notification must be scheduled before termination")
+        let scheduled = app.staticTexts["test-reminder-scheduled"]
+        let unavailable = app.staticTexts["test-reminder-schedule-failed"]
+        let allowPredicate = NSPredicate(format: "label IN %@", ["Allow", "允许", "允許"])
+        let springboardAllow = springboard.alerts.buttons.matching(allowPredicate).firstMatch
+        let appAllow = app.alerts.buttons.matching(allowPredicate).firstMatch
+        // Permission prompts can surface well after launch on a loaded simulator.
+        // Wait for permission or a definite scheduling result instead of probing the alert once.
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            scheduled.exists || unavailable.exists || springboardAllow.exists || appAllow.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 90), .completed,
+                       "No notification permission prompt or scheduling result. \(app.debugDescription)")
+        if !scheduled.exists && !unavailable.exists {
+            if springboardAllow.exists { springboardAllow.tap() }
+            else if appAllow.exists { appAllow.tap() }
+        }
+        XCTAssertTrue(scheduled.waitForExistence(timeout: 60),
+                      "A real local notification must be scheduled before termination. \(app.debugDescription)")
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launchArguments = [] // SpringBoard should open the existing store, not repeat setup.
@@ -23,7 +39,7 @@ final class ExternalEntryUITests: XCTestCase {
         let banner = springboard.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Baby Log routing test")
         ).firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 60), "The system must actually deliver the banner")
+        XCTAssertTrue(banner.waitForExistence(timeout: 110), "The system must actually deliver the banner")
         if title.exists && title.isHittable { title.tap() } else { banner.tap() }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45))
         // The notification response may arrive well after the app first appears on a loaded runner.
