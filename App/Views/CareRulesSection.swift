@@ -7,35 +7,25 @@ struct CareRulesBabySection: View {
     let babyName: String
     let showName: Bool
     @Binding var permission: ReminderScheduler.Permission
-    let presentEditor: (CareRuleEditPresentation) -> Void
+    @Binding var settings: BabyReminderSettings
+    let edit: (CareRule) -> Void
+    let editNap: () -> Void
 
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
-
-    @State private var settings: BabyReminderSettings
-    @State private var pendingAIDraft: CareRule?
     @ObservedObject private var scheduler = ReminderScheduler.shared
-    @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
-    @State private var showAIDraft = false
-    @State private var showAdvanced = false
-    @State private var showTemplates = false
-
     private let store = ReminderSettingsStore()
 
-    init(babyID: UUID, babyName: String, showName: Bool, permission: Binding<ReminderScheduler.Permission>, presentEditor: @escaping (CareRuleEditPresentation) -> Void) {
+    init(babyID: UUID, babyName: String, showName: Bool, permission: Binding<ReminderScheduler.Permission>,
+         settings: Binding<BabyReminderSettings>, edit: @escaping (CareRule) -> Void, editNap: @escaping () -> Void) {
         self.babyID = babyID
         self.babyName = babyName
         self.showName = showName
-        self._permission = permission
-        self.presentEditor = presentEditor
-        var initial = ReminderSettingsStore().settings(for: babyID)
-        let adopted = initial.adoptingRules()
-        if adopted != initial {
-            ReminderSettingsStore().save(adopted, for: babyID)
-            initial = adopted
-        }
-        self._settings = State(initialValue: initial)
+        _permission = permission
+        _settings = settings
+        self.edit = edit
+        self.editNap = editNap
     }
 
     private var language: ResolvedLanguage {
@@ -43,80 +33,15 @@ struct CareRulesBabySection: View {
     }
 
     var body: some View {
-        Group {
-            rulesSection
-                .sheet(isPresented: $showAIDraft, onDismiss: presentPendingAIDraft) {
-                    if let baby = (try? context.fetch(Baby.lblAllByCreation()))?.first(where: { $0.uuid == babyID }) {
-                        AIChatView(baby: baby, reminder: true, onReminder: { rule in
-                            pendingAIDraft = rule
-                            showAIDraft = false
-                        })
-                            .adoptedAppearance()
-                    }
-                }
-            napSection
-            advancedSection
-        }
-        .onChange(of: settings) { old, new in
-            store.save(new, for: babyID)
-            Task {
-                let previousAlarmIDs = Set(old.rules.filter { $0.isEnabled && $0.wantsSystemAlarm }.map(\.id))
-                let enabledAlarms = new.rules.filter { $0.isEnabled && $0.wantsSystemAlarm }
-                if enabledAlarms.contains(where: { !previousAlarmIDs.contains($0.id) }) {
-                    await CareRuleAlarmScheduler.requestPermissionIfNeeded()
-                }
-                await scheduler.refresh()
-                // Request push/banner permission only for paths actually using local notifications,
-                // not just because an AlarmKit-only rule was created.
-                let needsNotification = new.feedEvery.isEnabled || new.napWindow.isEnabled
-                    || new.daily.contains(where: \.isEnabled)
-                    || new.rules.contains { rule in
-                        guard rule.isEnabled else { return false }
-                        if !rule.wantsSystemAlarm || CareRuleAlarmScheduler.permission != .granted { return true }
-                        guard case .fires = outlook(rule, settings: new) else { return false }
-                        let id = ReminderIdentifier.rule(babyID: babyID, ruleID: rule.id)
-                        return !scheduler.activeAlarmRuleIDs.contains(id) && !scheduler.unresolvedAlarmRuleIDs.contains(id)
-                    }
-                if needsNotification, permission == .notDetermined {
-                    permission = await scheduler.requestPermissionIfNeeded()
-                    await scheduler.refresh()
-                }
-            }
-        }
-    }
-
-    private func presentNewReminder(_ rule: CareRule) {
-        editReminder(rule, isNew: true)
-    }
-
-    private func editReminder(_ rule: CareRule, isNew: Bool) {
-        presentEditor(CareRuleEditPresentation(rule: rule, isNew: isNew, onSave: { saved in
-            if isNew {
-                settings.rules.append(saved)
-            } else if let index = settings.rules.firstIndex(where: { $0.id == saved.id }) {
-                settings.rules[index] = saved
-            }
-        }, onDelete: { id in
-            settings.rules.removeAll { $0.id == id }
-        }))
-    }
-
-    private func presentPendingAIDraft() {
-        guard let pendingAIDraft else { return }
-        self.pendingAIDraft = nil
-        presentNewReminder(pendingAIDraft)
-    }
-
-    private var rulesSection: some View {
         Section {
-            if settings.rules.isEmpty {
+            if settings.rules.isEmpty, !settings.napWindow.isEnabled {
                 Text(language == .zh ? "还没有提醒" : "No reminders yet")
                     .foregroundStyle(theme.secondary)
             }
             ForEach(settings.rules) { rule in
                 HStack {
                     Button {
-                        editReminder(rule, isNew: false)
+                        edit(rule)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(ruleName(rule)).foregroundStyle(theme.primary)
@@ -139,75 +64,28 @@ struct CareRulesBabySection: View {
             .onDelete { offsets in
                 settings.rules.remove(atOffsets: offsets)
             }
-            Button {
-                showTemplates.toggle()
-            } label: {
+            if settings.napWindow.isEnabled {
                 HStack {
-                    Label(language == .zh ? "添加提醒" : "Add reminder", systemImage: "plus.circle")
-                    Spacer()
-                    Image(systemName: showTemplates ? "chevron.down" : "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityValue(showTemplates
-                                ? (language == .zh ? "已展开" : "Expanded")
-                                : (language == .zh ? "已折叠" : "Collapsed"))
-            .accessibilityIdentifier("care-reminders-add")
-            if showTemplates {
-                Button(language == .zh ? "每 3 小时喂奶" : "Feed every 3 hours") {
-                    presentNewReminder(CareRuleTemplate.feedInterval(minutes: 180, anchor: .start, text: language == .zh ? "喂奶" : "Feed"))
-                }
-                Button(language == .zh ? "每天固定时间" : "Every day at a set time") {
-                    presentNewReminder(CareRuleTemplate.daily(minutesOfDay: 9 * 60, text: language == .zh ? "提醒" : "Reminder"))
-                }
-                Button(language == .zh ? "喂奶后 30 分钟提醒我喝水" : "30 min after a feed, remind me to drink") {
-                    presentNewReminder(CareRuleTemplate.caregiverAfterFeed(delayMinutes: 30, text: language == .zh ? "照顾者喝水" : "Caregiver: drink water"))
+                    Button(action: editNap) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(language == .zh ? "小睡提醒" : "Nap reminder").foregroundStyle(theme.primary)
+                            Text(language == .zh
+                                 ? "提前 \(settings.napWindow.leadMinutes) 分钟"
+                                 : "\(settings.napWindow.leadMinutes) min before")
+                                .font(.footnote).foregroundStyle(theme.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("care-reminders-nap-edit")
+                    Toggle(language == .zh ? "小睡提醒" : "Nap reminder", isOn: $settings.napWindow.isEnabled)
+                        .labelsHidden()
+                        .accessibilityIdentifier("care-reminders-nap-switch")
                 }
             }
         } header: {
             Text(showName ? babyName : (language == .zh ? "已设提醒" : "Your reminders"))
-        }
-        .themedSection()
-    }
-
-    private var napSection: some View {
-        Section {
-            Toggle(language == .zh ? "小睡提醒" : "Nap reminder", isOn: $settings.napWindow.isEnabled)
-        }
-        .themedSection()
-    }
-
-    private var advancedSection: some View {
-        Section {
-            DisclosureGroup(isExpanded: $showAdvanced) {
-                if settings.napWindow.isEnabled {
-                    Picker(language == .zh ? "小睡提前提醒" : "Nap reminder lead time", selection: $settings.napWindow.leadMinutes) {
-                        ForEach(NapWindowReminder.allowedLeadMinutes, id: \.self) { minutes in
-                            Text(language == .zh ? "\(minutes) 分钟" : "\(minutes) min").tag(minutes)
-                        }
-                    }
-                    Toggle(language == .zh ? "也提醒夜间睡觉" : "Also remind for bedtime", isOn: $settings.napWindow.includeBedtime)
-                }
-                Button {
-                    presentNewReminder(CareRuleTemplate.feedInterval(text: language == .zh ? "喂奶" : "Feed"))
-                } label: {
-                    Label(language == .zh ? "自定义提醒" : "Custom reminder", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityIdentifier("care-reminders-custom")
-                if aiEnabled, AIRuntime.access().maySend {
-                    Button {
-                        showAIDraft = true
-                    } label: {
-                        Label(language == .zh ? "用一句话做提醒草稿" : "Draft a reminder from a sentence", systemImage: "sparkles")
-                    }
-                }
-            } label: {
-                Text(language == .zh ? "高级设置" : "Advanced settings")
-                    .accessibilityIdentifier("care-reminders-advanced")
-            }
         }
         .themedSection()
     }
@@ -263,14 +141,6 @@ struct CareRulesBabySection: View {
     }
 }
 
-struct CareRuleEditPresentation: Identifiable {
-    let rule: CareRule
-    let isNew: Bool
-    let onSave: (CareRule) -> Void
-    let onDelete: (UUID) -> Void
-    var id: UUID { rule.id }
-}
-
 struct CareRuleEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var rule: CareRule
@@ -279,12 +149,14 @@ struct CareRuleEditor: View {
     let onSave: (CareRule) -> Void
     let onDelete: (UUID) -> Void
     @State private var showAdvanced = false
+    @State private var advancedDraft: CareRule
 
     init(
         rule: CareRule, language: ResolvedLanguage, isNew: Bool = false,
         onSave: @escaping (CareRule) -> Void, onDelete: @escaping (UUID) -> Void
     ) {
         _rule = State(initialValue: rule)
+        _advancedDraft = State(initialValue: rule)
         self.language = language
         self.isNew = isNew
         self.onSave = onSave
@@ -314,12 +186,13 @@ struct CareRuleEditor: View {
                     }
                 }
                 Section {
-                    DisclosureGroup(isExpanded: $showAdvanced) {
-                        ruleOptions
+                    Button {
+                        advancedDraft = rule
+                        showAdvanced = true
                     } label: {
-                        Text(language == .zh ? "高级设置" : "Advanced settings")
-                            .accessibilityIdentifier("care-rule-advanced")
+                        Label(language == .zh ? "高级设置" : "Advanced settings", systemImage: "slider.horizontal.3")
                     }
+                    .accessibilityIdentifier("care-rule-advanced")
                 }
             }
             .themedList()
@@ -347,6 +220,28 @@ struct CareRuleEditor: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showAdvanced) {
+            NavigationStack {
+                Form { Section { ruleOptions } }
+                    .themedList()
+                    .navigationTitle(language == .zh ? "高级设置" : "Advanced settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(UICopy.t(.cancel, language)) { showAdvanced = false }
+                                .accessibilityIdentifier("care-rule-advanced-cancel")
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(UICopy.t(.done, language)) {
+                                rule = advancedDraft
+                                showAdvanced = false
+                            }
+                            .accessibilityIdentifier("care-rule-advanced-done")
+                        }
+                    }
+            }
+            .adoptedAppearance()
         }
     }
 
@@ -380,9 +275,9 @@ struct CareRuleEditor: View {
         }
         Toggle(language == .zh ? "静默时段" : "Quiet hours", isOn: quietOn)
         if OneShotRecordReminder.supportsSystemAlarm {
-            Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $rule.wantsSystemAlarm)
+            Toggle(language == .zh ? "使用系统闹钟" : "Use system alarm", isOn: $advancedDraft.wantsSystemAlarm)
                 .accessibilityIdentifier("care-rule-system-alarm")
-            if rule.wantsSystemAlarm {
+            if advancedDraft.wantsSystemAlarm {
                 Text(language == .zh
                      ? "闹钟可在静音或专注模式下响铃。若系统闹钟不可用，改用通知。"
                      : "An alarm can sound in Silent mode or Focus. If unavailable, reminders use notifications.")
@@ -393,7 +288,7 @@ struct CareRuleEditor: View {
     }
 
     private var showsRecordOptions: Bool {
-        if case .fixedTime = rule.trigger { return false }
+        if case .fixedTime = advancedDraft.trigger { return false }
         return true
     }
 
@@ -445,18 +340,18 @@ struct CareRuleEditor: View {
     private var anchorBinding: Binding<FeedIntervalAnchor> {
         Binding(
             get: {
-                switch rule.trigger {
+                switch advancedDraft.trigger {
                 case .intervalSinceLast(_, let anchor), .delayAfterEvent(_, let anchor): return anchor
                 case .fixedTime: return .start
                 }
             },
             set: { anchor in
-                let minutes = rule.clampedMinutes ?? 180
-                switch rule.trigger {
+                let minutes = advancedDraft.clampedMinutes ?? 180
+                switch advancedDraft.trigger {
                 case .intervalSinceLast:
-                    rule.trigger = .intervalSinceLast(minutes: minutes, anchor: anchor)
+                    advancedDraft.trigger = .intervalSinceLast(minutes: minutes, anchor: anchor)
                 case .delayAfterEvent:
-                    rule.trigger = .delayAfterEvent(minutes: minutes, anchor: anchor)
+                    advancedDraft.trigger = .delayAfterEvent(minutes: minutes, anchor: anchor)
                 case .fixedTime:
                     break
                 }
@@ -466,8 +361,8 @@ struct CareRuleEditor: View {
 
     private var quietOn: Binding<Bool> {
         Binding(
-            get: { rule.quietHours != nil },
-            set: { rule.quietHours = $0 ? (rule.quietHours ?? QuietHours()) : nil }
+            get: { advancedDraft.quietHours != nil },
+            set: { advancedDraft.quietHours = $0 ? (advancedDraft.quietHours ?? QuietHours()) : nil }
         )
     }
 
@@ -478,7 +373,7 @@ struct CareRuleEditor: View {
     private var sourceChoice: Binding<SourceChoice> {
         Binding(
             get: {
-                switch rule.source {
+                switch advancedDraft.source {
                 case .anyFeed: return .anyFeed
                 case .card(.formula): return .formula
                 case .card(.sleep): return .sleep
@@ -490,13 +385,13 @@ struct CareRuleEditor: View {
             },
             set: { choice in
                 switch choice {
-                case .anyFeed: rule.source = .anyFeed
-                case .breast: rule.source = .card(.breast)
-                case .formula: rule.source = .card(.formula)
-                case .sleep: rule.source = .card(.sleep)
-                case .wet: rule.source = .card(.wet)
-                case .dirty: rule.source = .card(.dirty)
-                case .custom: rule.source = .custom
+                case .anyFeed: advancedDraft.source = .anyFeed
+                case .breast: advancedDraft.source = .card(.breast)
+                case .formula: advancedDraft.source = .card(.formula)
+                case .sleep: advancedDraft.source = .card(.sleep)
+                case .wet: advancedDraft.source = .card(.wet)
+                case .dirty: advancedDraft.source = .card(.dirty)
+                case .custom: advancedDraft.source = .custom
                 }
             }
         )
@@ -507,7 +402,7 @@ struct CareRuleEditor: View {
     private var triggerChoice: Binding<TriggerChoice> {
         Binding(
             get: {
-                switch rule.trigger {
+                switch advancedDraft.trigger {
                 case .intervalSinceLast: return .interval
                 case .delayAfterEvent: return .delay
                 case .fixedTime: return .fixed
@@ -516,11 +411,11 @@ struct CareRuleEditor: View {
             set: { choice in
                 switch choice {
                 case .interval:
-                    rule.trigger = .intervalSinceLast(minutes: rule.clampedMinutes ?? 180, anchor: anchorBinding.wrappedValue)
+                    advancedDraft.trigger = .intervalSinceLast(minutes: advancedDraft.clampedMinutes ?? 180, anchor: anchorBinding.wrappedValue)
                 case .delay:
-                    rule.trigger = .delayAfterEvent(minutes: rule.clampedMinutes ?? 30, anchor: anchorBinding.wrappedValue)
+                    advancedDraft.trigger = .delayAfterEvent(minutes: advancedDraft.clampedMinutes ?? 30, anchor: anchorBinding.wrappedValue)
                 case .fixed:
-                    rule.trigger = .fixedTime(minutesOfDay: 9 * 60)
+                    advancedDraft.trigger = .fixedTime(minutesOfDay: 9 * 60)
                 }
             }
         )

@@ -27,14 +27,14 @@ concurrency:
 
 jobs:
   simulator:
-    name: ${{ matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
+    name: ${{ matrix.suite == 'reminder' && 'iOS System notification cold launch' || matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
     # Use the verified Intel runner for both validation suites.
     runs-on: macos-26-intel
-    timeout-minutes: 115
+    timeout-minutes: ${{ matrix.suite == 'reminder' && 60 || 145 }}
     strategy:
       fail-fast: false
       matrix:
-        suite: [regression, screenshots]
+        suite: [regression, screenshots, reminder]
     steps:
       - uses: actions/checkout@v4
 
@@ -59,9 +59,19 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
+          DEVICES=$(xcrun simctl list devices available)
+          if [ "${{ matrix.suite }}" = reminder ]; then
+            DEVICES=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-26-5", [])
+          for device in devices:
+              if device.get("isAvailable"):
+                  print("{} ({})".format(device["name"], device["udid"]))
+          ')
+          fi
           NAME=""
           for candidate in "iPhone 16" "iPhone 17" "iPhone 15"; do
-            if xcrun simctl list devices available | grep -F "$candidate (" >/dev/null; then
+            if grep -F "$candidate (" >/dev/null <<< "$DEVICES"; then
               NAME="$candidate"
               break
             fi
@@ -71,7 +81,7 @@ jobs:
             xcrun simctl list devices available
             exit 1
           fi
-          LINE=$(xcrun simctl list devices available | grep -F "$NAME (" | head -1)
+          LINE=$(grep -m 1 -F "$NAME (" <<< "$DEVICES")
           UDID=$(printf '%s\n' "$LINE" | sed -E 's/.*\(([0-9A-Fa-f-]+)\).*/\1/')
           test -n "$UDID"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
@@ -149,6 +159,13 @@ jobs:
             survey TestResults-screenshots-retry
             exit $?
           fi
+          if [ "${{ matrix.suite }}" = reminder ]; then
+            xcode_test -parallel-testing-enabled NO \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 420 -maximum-test-execution-time-allowance 420 \
+              -only-testing:LittleBabyLogUITests/ExternalEntryUITests/testDeliveredReminderColdLaunchShowsScopedTimelineWithoutCrash \
+              -resultBundlePath "$RUNNER_TEMP/TestResults-reminder-entry.xcresult"
+            exit $?
+          fi
           fail=0
           if ! xcode_test -only-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -resultBundlePath "$RUNNER_TEMP/TestResults-appearance.xcresult"; then
@@ -164,6 +181,7 @@ jobs:
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testAppearanceRelationDetailAndOrder \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testSavedSystemModeOpensDark \
             -skip-testing:LittleBabyLogUITests/SmokeUITests/testReviewSurfacesLeaveScreenshots \
+            -skip-testing:LittleBabyLogUITests/ExternalEntryUITests/testDeliveredReminderColdLaunchShowsScopedTimelineWithoutCrash \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" || fail=1
           exit "$fail"
 
@@ -209,6 +227,16 @@ jobs:
               --predicate 'subsystem == "com.harrisliangsu.littlebabylog.appearance"' \
               > artifacts/appearance-hit-testing.log 2>&1 || true
             tail -120 artifacts/appearance-hit-testing.log
+            xcrun simctl spawn "$UDID" log show --last 2h --style compact \
+              --predicate 'subsystem == "app.littlebabylog" AND category == "reminders" AND (eventMessage BEGINSWITH "Foreground reminder routed" OR eventMessage BEGINSWITH "UI test ")' \
+              > artifacts/reminder-entry.log 2>&1 || true
+            cat artifacts/reminder-entry.log
+            xcrun simctl spawn "$UDID" log show --last 2h --style compact \
+              --predicate '(process == "SpringBoard" OR process == "runningboardd" OR process == "ReportCrash") AND eventMessage CONTAINS "com.harrisliangsu.littlebabylog"' \
+              > artifacts/reminder-process.log 2>&1 || true
+            (find "$HOME/Library/Logs/DiagnosticReports" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/Logs/CrashReporter" \
+              -type f \( -name 'LittleBabyLog*.ips' -o -name 'LittleBabyLog*.crash' \) \
+              -exec cp {} artifacts/ \; ) 2>/dev/null || true
           fi
           find artifacts -type f | head -100
 
@@ -222,7 +250,7 @@ jobs:
 
   # Uploads a build to App Store Connect only. It does not submit for App Store
   # review, Beta App Review, or an external TestFlight group.
-  # This recording UI update has a one-time internal upload from the 1.1.11 main head.
+  # This recording UI update has a one-time internal upload from the 1.1.12 main head.
   # Ordinary main pushes do not release a build.
   testflight-internal:
     name: Internal TestFlight upload
@@ -231,8 +259,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.before == 'a807c99019e16caa1aa7dfce387ab94f3047cc00' &&
-       startsWith(github.event.head_commit.message, '宝宝小记 1.1.12 (14): Recording UI and interactions'))
+       github.event.before == '673d2fde54371b401ba0a5e276144f389f1f917c' &&
+       startsWith(github.event.head_commit.message, '宝宝小记 1.1.13 (15): Record flows and data controls'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:

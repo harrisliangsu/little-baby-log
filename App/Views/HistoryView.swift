@@ -24,32 +24,58 @@ struct HistoryView: View {
     @AppStorage(Prefs.historyMode) private var mode: HistoryMode = .dailySummary
     @Environment(\.uiLanguage) private var language
     @State private var addEntry: EditorTarget?
+    // nil means “today”, not the date on which this tab happened to be created.
+    @State private var historicalTimelineDay: Date?
+    private var timelineSelection: Binding<Date> {
+        Binding(
+            get: { historicalTimelineDay ?? Calendar.current.startOfDay(for: .now) },
+            set: { historicalTimelineDay = Calendar.current.isDateInToday($0) ? nil : $0 }
+        )
+    }
+    @State private var listQuery = ""
+    @State private var listFilter: EventKind?
+    @Environment(\.appTheme) private var theme
+    @Environment(\.interfaceStyle) private var style
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        Group {
-            switch mode {
-            case .dailySummary:
-                DailySummaryView(baby: baby)
-            case .recap:
-                DayRecapView(baby: baby, embedded: true)
-            case .list:
-                HistoryListView(baby: baby)
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            Picker(UICopy.t(.filter, language), selection: $mode) {
-                ForEach(HistoryMode.allCases) { mode in
-                    Text(mode.title(language)).tag(mode)
+        // Only the content is replaced: the navigation bar, selector and backdrop stay put.
+        VStack(spacing: 0) {
+            Picker(UICopy.t(.history, language), selection: $mode) {
+                ForEach(HistoryMode.allCases) { section in
+                    Text(section.title(language)).tag(section)
                 }
             }
             .pickerStyle(.segmented)
             .controlChrome()
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+
+            Group {
+                switch mode {
+                case .dailySummary:
+                    DailySummaryView(baby: baby)
+                case .recap:
+                    DayRecapView(baby: baby, embedded: true, historyDay: timelineSelection)
+                case .list:
+                    HistoryListView(baby: baby, filter: $listFilter, query: $listQuery)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background {
+            ZStack {
+                theme.background
+                if style == .liquidGlass, !theme.isNight, !reduceTransparency {
+                    LinearGradient(colors: [Color.accentColor.opacity(0.35), Color.purple.opacity(0.25)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            }
+            .ignoresSafeArea()
         }
         .navigationTitle(UICopy.t(.history, language))
         .systemBarChrome()
-        .navigationBarTitleDisplayMode(mode == .recap ? .inline : .large)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -81,14 +107,16 @@ private struct HistoryListView: View {
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
-    @State private var filter: EventKind?
-    @State private var query = ""
+    @Binding var filter: EventKind?
+    @Binding var query: String
     @State private var editor: EditorTarget?
     @State private var nursing: NursingSheetItem?
     @State private var deleteFailed = false
 
-    init(baby: Baby) {
+    init(baby: Baby, filter: Binding<EventKind?>, query: Binding<String>) {
         self.baby = baby
+        _filter = filter
+        _query = query
         _events = FetchRequest(fetchRequest: LogEvent.requestAll(baby: baby))
     }
 
@@ -136,6 +164,26 @@ private struct HistoryListView: View {
 
     var body: some View {
         let groups = makeGroups()
+        VStack(spacing: 0) {
+            searchControls
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            recordsList(groups)
+        }
+        .sheet(item: $editor) { target in
+            EventEditorView(baby: baby, target: target)
+                .adoptedAppearance()
+        }
+        .sheet(item: $nursing) { item in
+            BreastTimerView(event: item.event, suggestedSide: item.suggestedSide)
+                .adoptedAppearance()
+        }
+        .alert(language == .zh ? "未能删除记录" : "Couldn’t delete the record", isPresented: $deleteFailed) {
+            Button(UICopy.t(.done, language), role: .cancel) {}
+        }
+    }
+
+    private func recordsList(_ groups: [DayGroup]) -> some View {
         List {
             if groups.isEmpty {
                 ContentUnavailableView {
@@ -173,23 +221,35 @@ private struct HistoryListView: View {
                 .themedSection()
             }
         }
-        .themedList()
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(language == .zh ? "搜索类型、名称或备注" : "Search types, names, or notes"))
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                filterMenu
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .contentMargins(.top, 0, for: .scrollContent)
+    }
+
+    private var searchControls: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(theme.secondary)
+                    .accessibilityHidden(true)
+                TextField(language == .zh ? "搜索类型、名称或备注" : "Search types, names, or notes", text: $query)
+                    .accessibilityIdentifier("history-search")
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(theme.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(language == .zh ? "清除搜索" : "Clear search")
+                }
             }
-        }
-        .sheet(item: $editor) { target in
-            EventEditorView(baby: baby, target: target)
-                .adoptedAppearance()
-        }
-        .sheet(item: $nursing) { item in
-            BreastTimerView(event: item.event, suggestedSide: item.suggestedSide)
-                .adoptedAppearance()
-        }
-        .alert(language == .zh ? "未能删除记录" : "Couldn’t delete the record", isPresented: $deleteFailed) {
-            Button(UICopy.t(.done, language), role: .cancel) {}
+            .padding(.leading, 12)
+            .frame(minHeight: 44)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
+            filterMenu
         }
     }
 
@@ -221,8 +281,13 @@ private struct HistoryListView: View {
             Image(systemName: filter == nil
                 ? "line.3.horizontal.decrease.circle"
                 : "line.3.horizontal.decrease.circle.fill")
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 12))
         }
         .accessibilityLabel(UICopy.t(.filter, language))
+        .accessibilityValue(filter.map { UICopy.kind($0, language) } ?? UICopy.t(.everything, language))
+        .accessibilityIdentifier("history-filter")
     }
 
     private func dateTitle(_ day: Date) -> String {

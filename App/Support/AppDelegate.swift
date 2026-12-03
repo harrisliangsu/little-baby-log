@@ -29,27 +29,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// A tap on the notification opens Today; the buttons act without opening the UI.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        let content = response.notification.request.content
-        let action: ReminderResponse.Action
-        switch response.actionIdentifier {
-        case UNNotificationDefaultActionIdentifier: action = .open
-        case ReminderCategory.startLeft: action = .startLeft
-        case ReminderCategory.startRight: action = .startRight
-        case ReminderCategory.snooze: action = .snooze
-        case ReminderCategory.done: action = .done
-        case ReminderCategory.openLog: action = .openLog
-        default: action = .other
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
+        let payload = ReminderResponse(response)
+        // The system can call this delegate off-main. Acknowledge on the
+        // main actor: the async Obj-C bridge returned off-main on cold open,
+        // and UIKit's snapshot/state-restoration completion asserted.
+        Task { @MainActor in
+            defer { completionHandler() }
+            await ReminderResponder.handle(payload)
         }
-        let reminder = ReminderResponse(
-            action: action,
-            title: content.title,
-            body: content.body,
-            categoryIdentifier: content.categoryIdentifier,
-            userInfo: ReminderScheduler.stringInfo(content.userInfo)
-        )
-        await ReminderResponder.handle(reminder)
     }
 
     func application(
@@ -66,12 +56,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     private static let log = Logger(subsystem: "app.littlebabylog", category: "sharing")
 
-    /// Cold launch from a share invitation link.
+    /// Cold foreground entry can deliver the notification to the connecting scene before SwiftUI mounts.
     func scene(
         _ scene: UIScene,
         willConnectTo session: UISceneSession,
         options connectionOptions: UIScene.ConnectionOptions
     ) {
+        if let response = connectionOptions.notificationResponse {
+            let payload = ReminderResponse(response)
+            // Background actions remain exclusively the notification delegate's responsibility.
+            if payload.action == .open || payload.action == .openLog {
+                Task { @MainActor in await ReminderResponder.handle(payload) }
+            }
+        }
         if let metadata = connectionOptions.cloudKitShareMetadata {
             accept(metadata)
         }

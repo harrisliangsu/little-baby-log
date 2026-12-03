@@ -8,7 +8,9 @@ struct VaccinePanelView: View {
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.uiLanguage) private var language
     @Environment(\.appTheme) private var theme
-    @ScaledMetric(relativeTo: .footnote) private var columnScale: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var dateWidth: CGFloat = 76
+    @ScaledMetric(relativeTo: .footnote) private var actionWidth: CGFloat = 52
     @AppStorage("vaccine.panel.city") private var selectedCity = ""
     @AppStorage("vaccine.panel.outsideChina") private var outsideChina = false
     @AppStorage("vaccine.panel.hasCityPreference") private var hasCityPreference = false
@@ -40,15 +42,17 @@ struct VaccinePanelView: View {
     }
 
     private enum EditorAction {
-        case add(VaccinePlannedDose), edit(LogEvent), link(LogEvent, VaccinePlannedDose)
+        case add(VaccinePlannedDose), link(LogEvent, VaccinePlannedDose)
     }
 
     private enum VaccineDetail: Identifiable {
         case dose(VaccinePlannedDose), record(LogEvent), guide(VaccineEntry)
+        case chooseRecord(VaccinePlannedDose)
 
         var id: String {
             switch self {
             case .dose(let dose): return "dose-\(dose.id)"
+            case .chooseRecord(let dose): return "choose-record-\(dose.id)"
             case .record(let record): return "record-\(record.objectID.uriRepresentation())"
             case .guide(let entry): return "guide-\(entry.id)"
             }
@@ -60,13 +64,7 @@ struct VaccinePanelView: View {
     }
 
     private var coverage: VaccineCity {
-        guard !outsideChina else { return .national }
-        let normalized = selectedCity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        switch normalized {
-        case "杭州", "杭州市", "hangzhou": return .hangzhou
-        case "东莞", "东莞市", "dongguan": return .dongguan
-        default: return .national
-        }
+        VaccineRecordOptions.coverage(cityName: selectedCity, outsideChina: outsideChina)
     }
 
     private var locale: Locale { Locale(identifier: language == .zh ? "zh_CN" : "en") }
@@ -94,18 +92,17 @@ struct VaccinePanelView: View {
         return catalog.plannedDoses(birthDate: birth, excluding: Set(events.compactMap(\.vaccineDoseID)))
     }
 
-    private var coverageNote: String {
+    private var coverageNote: String? {
         if outsideChina {
             return t("未覆盖当前城市，不生成当地接种计划。", "This city is not covered. No local schedule is shown.")
         }
         if selectedCity.isEmpty {
-            return hasCityPreference ? t("显示中国大陆全国参考。", "Showing the mainland China reference.") :
-                t("尚未设置城市，显示全国参考。", "No city selected. Showing the national reference.")
+            return hasCityPreference ? nil : t("当前使用全国参考。", "Showing the national reference.")
         }
         if coverage == .national {
             return t("暂无该城市的已核验资料，显示全国参考。", "No verified local data. Showing the national reference.")
         }
-        return t("全国参考与已收录的当地官方资料。", "National reference and available official local guidance.")
+        return nil
     }
 
     var body: some View {
@@ -135,9 +132,8 @@ struct VaccinePanelView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("vaccine-city")
-                if !hasCityPreference { currentCityControls }
             } footer: {
-                Text(coverageNote)
+                if let coverageNote { Text(coverageNote) }
             }
             .themedSection()
 
@@ -159,16 +155,12 @@ struct VaccinePanelView: View {
             case .guide: guideSection
             }
 
-            Section {
-                ForEach(catalog.sources, id: \.id) { source in
-                    sourceLink(source)
+            if tab == .guide {
+                Section {
+                    sourceListLink(catalog.sources)
                 }
-            } header: {
-                Text(t("官方资料", "Official sources"))
-            } footer: {
-                Text(t("资料核验：\(VaccineCatalog.verifiedOn)", "Sources checked: \(VaccineCatalog.verifiedOn)"))
+                .themedSection()
             }
-            .themedSection()
         }
         .themedList()
         .themedForeground()
@@ -187,8 +179,14 @@ struct VaccinePanelView: View {
                 .adoptedAppearance()
         }
         .sheet(item: $detail, onDismiss: openEditorAfterDetail) { item in
-            detailSheet(item)
-                .adoptedAppearance()
+            Group {
+                if case .chooseRecord(let dose) = item {
+                    recordChoiceSheet(dose)
+                } else {
+                    detailSheet(item)
+                }
+            }
+            .adoptedAppearance()
         }
         .onChange(of: locator.result) { _, result in
             guard let result, editingCity || !hasCityPreference else { return }
@@ -219,11 +217,6 @@ struct VaccinePanelView: View {
         let detail: VaccineDetail
     }
 
-    private enum TableColumn: String, CaseIterable, Identifiable {
-        case date, vaccine, dose, funding, status
-        var id: Self { self }
-    }
-
     private var upcomingSection: some View {
         Section {
             let rows = upcoming.map { dose in
@@ -243,11 +236,8 @@ struct VaccinePanelView: View {
             } else {
                 doseTable(rows, reference: true)
             }
-        } header: {
-            Text(t("未关联／待确认", "Unlinked · Confirm with clinic"))
         } footer: {
-            Text(t("未关联不代表没打。参考日期不是预约，补种、替换或调整请向门诊核实。",
-                   "Unlinked does not mean unvaccinated. Reference dates are not appointments. Confirm catch-up, substitutions, and timing with your clinic."))
+            Text(t("参考日期不是预约，未关联不代表未接种。", "Dates are references, not appointments. Unlinked doses may already have been given."))
         }
         .themedSection()
     }
@@ -268,42 +258,6 @@ struct VaccinePanelView: View {
         return day + "\n" + date.formatted(.dateTime.hour().minute().locale(locale))
     }
 
-    private func tableHeading(_ column: TableColumn, reference: Bool) -> String {
-        switch column {
-        case .date: return reference ? t("参考日期", "Reference date") : t("接种时间", "Vaccinated at")
-        case .vaccine: return t("疫苗", "Vaccine")
-        case .dose: return reference ? t("剂次／月龄", "Dose / age") : t("关联剂次", "Linked dose")
-        case .funding: return reference ? t("费用类别", "Funding") : t("费用参考", "Funding ref.")
-        case .status: return t("状态", "Status")
-        }
-    }
-
-    private func columnWidth(_ column: TableColumn, reference: Bool) -> CGFloat {
-        let base: CGFloat
-        switch (column, language) {
-        case (.date, .zh): base = 82
-        case (.date, .en): base = reference ? 96 : 100
-        case (.vaccine, .zh): base = 100
-        case (.vaccine, .en): base = 132
-        case (.dose, .zh): base = 67
-        case (.dose, .en): base = 80
-        case (.funding, .zh): base = 62
-        case (.funding, .en): base = 92
-        case (.status, .zh): base = 70
-        case (.status, .en): base = 92
-        }
-        return base * columnScale
-    }
-
-    private func tableCell(_ text: String, _ column: TableColumn, reference: Bool, heading: Bool = false) -> some View {
-        Text(text)
-            .font(heading ? .caption.weight(.semibold) : (column == .vaccine ? .footnote.weight(.semibold) : .footnote))
-            .foregroundStyle(heading || column == .funding ? theme.secondary : theme.primary)
-            .monospacedDigit()
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(width: columnWidth(column, reference: reference), alignment: .leading)
-    }
-
     private func sortedRows(_ rows: [TableRow]) -> [TableRow] {
         rows.sorted { lhs, rhs in
             switch (lhs.date, rhs.date) {
@@ -316,99 +270,122 @@ struct VaccinePanelView: View {
         }
     }
 
-    private func doseTable(_ rows: [TableRow], reference: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.left.and.right").accessibilityHidden(true)
-                Text(t("左右滑动看全部字段", "Swipe for all columns"))
-            }
-            .font(.caption)
-            .foregroundStyle(theme.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-
-            ScrollView(.horizontal) {
-                VStack(alignment: .leading, spacing: 0) {
-                    tableHeader(reference: reference)
-                    ForEach(sortedRows(rows)) { row in
-                        Divider()
-                        tableRow(row, reference: reference)
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .scrollIndicators(.visible)
-            .accessibilityIdentifier(reference ? "vaccine-reference-table" : "vaccine-recorded-table")
-        }
-        .listRowInsets(EdgeInsets())
+    private func dateHeading(_ reference: Bool) -> String {
+        reference ? t("参考日期", "Reference date") : t("接种时间", "Vaccinated at")
     }
 
-    private func tableHeader(reference: Bool) -> some View {
+    // Rows use a flexible vaccine column. At accessibility sizes the date goes above
+    // the name and the independent action moves below it; no field needs a sideways swipe.
+    @ViewBuilder
+    private func doseTable(_ rows: [TableRow], reference: Bool) -> some View {
+        let dateTitle = dateHeading(reference)
         HStack(spacing: 8) {
-            Button {
-                ascendingDate.toggle()
-            } label: {
+            Button { ascendingDate.toggle() } label: {
                 HStack(spacing: 3) {
-                    Text(tableHeading(.date, reference: reference))
+                    Text(dateTitle)
                     Image(systemName: ascendingDate ? "arrow.up" : "arrow.down")
                         .font(.caption2.weight(.bold))
                         .accessibilityHidden(true)
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.accent)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: columnWidth(.date, reference: reference), alignment: .leading)
+                .frame(width: typeSize.isAccessibilitySize ? nil : dateWidth, alignment: .leading)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .foregroundStyle(theme.accent)
+            .accessibilityLabel(Text(dateTitle))
             .accessibilityValue(ascendingDate ? t("从早到晚", "Oldest first") : t("从晚到早", "Newest first"))
-            .accessibilityHint(t("点按切换排序方向", "Double-tap to reverse sorting"))
             .accessibilityIdentifier("vaccine-sort-date")
-            ForEach(TableColumn.allCases.dropFirst()) { column in
-                tableCell(tableHeading(column, reference: reference), column, reference: reference, heading: true)
+            if !typeSize.isAccessibilitySize {
+                Text(t("疫苗", "Vaccine"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondary)
                     .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("vaccine-column-\(column.rawValue)")
             }
-            Color.clear.frame(width: 8, height: 1).accessibilityHidden(true)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .background(theme.raised)
+        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+
+        ForEach(sortedRows(rows)) { row in
+            doseTableRow(row, reference: reference)
+                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+        }
     }
 
-    private func tableRow(_ row: TableRow, reference: Bool) -> some View {
+    private func doseTableRow(_ row: TableRow, reference: Bool) -> some View {
         let date = tableDate(row.date, reference: reference)
-        return Button {
-            detail = row.detail
-        } label: {
-            HStack(alignment: .center, spacing: 8) {
-                tableCell(date, .date, reference: reference)
-                tableCell(row.vaccine, .vaccine, reference: reference)
-                tableCell(row.dose, .dose, reference: reference)
-                tableCell(row.funding, .funding, reference: reference)
-                tableCell(row.status, .status, reference: reference)
-                chevron.frame(width: 8)
+        let rowLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 6))
+        let contentLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return rowLayout {
+            Button { detail = row.detail } label: {
+                contentLayout {
+                    Text(date)
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: typeSize.isAccessibilitySize ? nil : dateWidth, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.vaccine)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(theme.primary)
+                        Text([row.dose.replacingOccurrences(of: "\n", with: " · "), row.funding, row.status]
+                            .joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(theme.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(row.vaccine))
+            .accessibilityHint(t("查看疫苗详情", "Shows vaccine details"))
+            .accessibilityValue(Text([
+                "\(dateHeading(reference)): \(date)",
+                "\(t("剂次", "Dose")): \(row.dose)",
+                "\(reference ? t("费用类别", "Funding") : t("费用参考", "Funding ref.")): \(row.funding)",
+                "\(t("状态", "Status")): \(row.status)"
+            ].joined(separator: " · ").replacingOccurrences(of: "\n", with: " ")))
+            .accessibilityIdentifier(row.identifier)
+
+            switch row.detail {
+            case .dose(let dose) where !dose.isStartingAgeOnly:
+                rowAction(t("记录", "Record"), name: row.vaccine + " " + row.dose, id: "vaccine-log-\(dose.id)") {
+                    if onLink != nil && !unlinkedRecords.isEmpty { detail = .chooseRecord(dose) }
+                    else { onAdd(dose) }
+                }
+            case .record(let event):
+                rowAction(t("编辑", "Edit"), name: row.vaccine, id: "vaccine-edit-record") { onEdit(event) }
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    private func rowAction(_ label: String, name: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(row.vaccine))
-        .accessibilityHint(t("打开接种详情", "Opens vaccination details"))
-        .accessibilityValue(Text([
-            "\(tableHeading(.date, reference: reference)): \(date)",
-            "\(tableHeading(.dose, reference: reference)): \(row.dose)",
-            "\(tableHeading(.funding, reference: reference)): \(row.funding)",
-            "\(tableHeading(.status, reference: reference)): \(row.status)"
-        ].joined(separator: " · ").replacingOccurrences(of: "\n", with: " ")))
-        .accessibilityIdentifier(row.identifier)
+        .frame(width: typeSize.isAccessibilitySize ? nil : max(actionWidth, language == .en ? 55 : 44))
+        .accessibilityLabel(Text(label + " " + name.replacingOccurrences(of: "\n", with: " ")))
+        .accessibilityIdentifier(id)
     }
 
     private func shortFunding(_ funding: VaccineFunding) -> String {
         switch funding {
-        case .nationalProgram: return t("免疫规划", "National program")
+        case .nationalProgram: return t("符合条件免费", "Free if eligible")
         case .usuallySelfPay: return t("通常自费", "Usually self-paid")
         }
     }
@@ -445,11 +422,8 @@ struct VaccinePanelView: View {
                 }
                 doseTable(rows, reference: false)
             }
-        } header: {
-            Text(t("已记录的实际接种", "Actual vaccination records"))
         } footer: {
-            Text(t("接种时间来自实际记录；费用类别仅为已关联疫苗的资料参考，不代表实付费用。这不是官方接种证明。",
-                   "Times come from saved records. Funding is a reference for the linked vaccine, not a payment amount. This is not an official vaccination certificate."))
+            Text(t("费用类别仅供参考，不代表实付费用。", "Funding is a reference, not a payment amount."))
         }
         .themedSection()
     }
@@ -505,7 +479,7 @@ struct VaccinePanelView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(.quaternary, in: Capsule())
-            .fixedSize(horizontal: true, vertical: false)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var chevron: some View {
@@ -551,48 +525,18 @@ struct VaccinePanelView: View {
                 case .dose(let dose):
                     Section {
                         rowText(dose.entry.name(in: locale), doseSubtitle(dose))
-                        if !dose.isStartingAgeOnly {
-                            Button(t("记录为已接种", "Record vaccination")) {
-                                editorAction = .add(dose)
-                                detail = nil
-                            }
-                            .accessibilityIdentifier("vaccine-record-dose")
-                        }
                     } footer: {
                         if dose.isStartingAgeOnly {
-                            Text(t("仅显示共同起始月龄。具体产品和后续剂次由门诊确认。实际接种可在面板右上角添加。",
-                                   "This is the shared starting age only. Confirm the product and remaining doses with your clinic. Use + in the panel to record an actual vaccination."))
-                        } else {
-                            Text(t("仅在实际接种后录入。参考日期不会自动成为接种日期。",
-                                   "Record only after actual vaccination. The reference date is not used as an actual date."))
+                            Text(t("仅供起始月龄参考，产品及后续剂次请向门诊确认。",
+                                   "Starting age only. Confirm product and remaining doses with your clinic."))
                         }
                     }
                     .themedSection()
                     details(dose.entry)
-                    if !dose.isStartingAgeOnly, onLink != nil, !unlinkedRecords.isEmpty {
-                        Section {
-                            ForEach(unlinkedRecords, id: \.objectID) { record in
-                                row(recordName(record), subtitle: record.startDate.map(dateLabel), badge: nil) {
-                                    editorAction = .link(record, dose)
-                                    detail = nil
-                                }
-                            }
-                        } header: {
-                            Text(t("关联已有接种记录", "Link an existing record"))
-                        } footer: {
-                            Text(t("仅选择接种证上确认为同一剂次的记录。", "Only choose a record confirmed to be the same dose on the vaccination certificate."))
-                        }
-                        .themedSection()
-                    }
                 case .record(let record):
                     Section {
                         rowText(recordName(record), record.startDate.map(dateLabel))
                         if let notes = record.notes, !notes.isEmpty { Text(notes) }
-                        Button(t("编辑接种记录", "Edit vaccination record")) {
-                            editorAction = .edit(record)
-                            detail = nil
-                        }
-                        .accessibilityIdentifier("vaccine-edit-record")
                     }
                     .themedSection()
                     if let id = record.vaccineDoseID,
@@ -600,7 +544,7 @@ struct VaccinePanelView: View {
                         details(entry)
                     } else {
                         Section {
-                            Text(t("没有可核验的剂次关联，请在「疫苗说明」查阅资料。", "No verified dose link. See Guide for reference information."))
+                            Text(t("尚无已核验的关联剂次。", "No verified dose link."))
                                 .foregroundStyle(.secondary)
                         }
                         .themedSection()
@@ -608,6 +552,8 @@ struct VaccinePanelView: View {
                 case .guide(let entry):
                     Section { Text(entry.name(in: locale)).font(.headline) }.themedSection()
                     details(entry)
+                case .chooseRecord:
+                    EmptyView() // Presented separately from this read-only detail.
                 }
             }
             .themedList()
@@ -618,6 +564,45 @@ struct VaccinePanelView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(t("关闭", "Close")) { detail = nil }
+                        .accessibilityIdentifier("vaccine-detail-close")
+                }
+            }
+        }
+    }
+
+    /// Picking an existing record never creates a second vaccination or silently assigns
+    /// the reference date; the outer event editor still requires an explicit Save.
+    private func recordChoiceSheet(_ dose: VaccinePlannedDose) -> some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button(t("新增接种记录", "New vaccination record")) {
+                        editorAction = .add(dose)
+                        detail = nil
+                    }
+                    .accessibilityIdentifier("vaccine-new-for-dose")
+                }.themedSection()
+                Section {
+                    ForEach(unlinkedRecords, id: \.objectID) { record in
+                        row(recordName(record), subtitle: record.startDate.map(dateLabel), badge: nil) {
+                            editorAction = .link(record, dose)
+                            detail = nil
+                        }
+                    }
+                } header: {
+                    Text(t("关联已有记录", "Link an existing record"))
+                } footer: {
+                    Text(t("仅关联接种证确认的同一剂次。", "Link only a dose confirmed by the vaccination record."))
+                }
+                .themedSection()
+            }
+            .themedList()
+            .themedForeground()
+            .navigationTitle(dose.entry.name(in: locale))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(t("取消", "Cancel")) { detail = nil }
                 }
             }
         }
@@ -643,7 +628,6 @@ struct VaccinePanelView: View {
         editorAction = nil
         switch action {
         case .add(let dose): onAdd(dose)
-        case .edit(let record): onEdit(record)
         case .link(let record, let dose): onLink?(record, dose)
         case nil: break
         }
@@ -656,19 +640,38 @@ struct VaccinePanelView: View {
                 Text(t("预防作用", "What it protects against")).font(.headline)
                 Text(entry.purpose(in: locale))
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(t("替代与接种条件", "Alternatives and conditions")).font(.headline)
-                Text(entry.alternateNote ?? t("免费项目替代：暂无已核实依据。", "Substituting a national program dose: no verified information."))
+            if let note = entry.alternateNote {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(t("替代与条件", "Alternatives and conditions")).font(.headline)
+                    Text(note)
+                }
+            } else if entry.funding == .usuallySelfPay {
+                LabeledContent(t("替代关系", "Alternatives"), value: t("暂无已核实资料", "Not verified"))
             }
-            sourceLink(entry.source)
-            if let alternateSource = entry.alternateSource, alternateSource.id != entry.source.id {
-                sourceLink(alternateSource)
-            }
-        } footer: {
-            Text(t("实际费用、适用年龄、可替代剂次和供应情况以接种门诊及产品说明为准。",
-                   "Confirm cost, age eligibility, substitutable doses, and availability with your clinic and the product information."))
+            sourceListLink([entry.source] + [entry.alternateSource].compactMap { $0 }.filter { $0.id != entry.source.id })
         }
         .themedSection()
+    }
+
+    /// Keep long source names and policy metadata available without repeating them
+    /// below every vaccine or covering the key information in the detail sheet.
+    private func sourceListLink(_ sources: [VaccineSource]) -> some View {
+        NavigationLink {
+            List {
+                Section {
+                    ForEach(sources, id: \.id) { source in sourceLink(source) }
+                } footer: {
+                    Text(t("核验日期：\(VaccineCatalog.verifiedOn)", "Checked: \(VaccineCatalog.verifiedOn)"))
+                }
+                .themedSection()
+            }
+            .themedList()
+            .themedForeground()
+            .navigationTitle(t("官方资料", "Official sources"))
+            .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            Label(t("官方资料", "Official sources"), systemImage: "book")
+        }
     }
 
     private func showCityEditor() {

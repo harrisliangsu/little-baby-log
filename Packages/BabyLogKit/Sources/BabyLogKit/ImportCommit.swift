@@ -12,7 +12,34 @@ public struct ImportUndoResult: Equatable, Sendable {
     public var keptBecauseEdited: Int
 }
 
+public enum ImportMergeError: Error, Equatable { case previewChanged }
+
 public enum ImportCommit {
+    // Two windows must not both confirm the same snapshot before either one saves.
+    private static let mergeLock = NSLock()
+
+    /// Read-only snapshot. Scope the fetch to the babies the current file can match.
+    public static func knownEvents(for targetIDs: Set<UUID>, in context: NSManagedObjectContext) throws -> [KnownEvent] {
+        guard !targetIDs.isEmpty else { return [] }
+        let request = LogEvent.fetchRequest()
+        request.predicate = NSPredicate(format: "baby.uuid IN %@", targetIDs.map { $0 as NSUUID } as NSArray)
+        request.fetchBatchSize = 300
+        return try context.fetch(request).compactMap { event in
+            guard let babyID = event.baby?.uuid, let start = event.startDate else { return nil }
+            var known = KnownEvent(
+                babyID: babyID, externalID: event.externalID, kind: event.kind, start: start,
+                amountML: event.amountML, bottleContent: event.bottleContent, diaper: event.diaperKind,
+                food: event.foodName ?? "", medicine: event.medicineName ?? "", dose: event.dose ?? "",
+                end: event.endDate, leftSeconds: event.leftSeconds, rightSeconds: event.rightSeconds,
+                pumpedLeftML: event.leftML, pumpedRightML: event.rightML, weightKg: event.weightKg,
+                lengthCm: event.lengthCm, headCm: event.headCm, notes: event.notes ?? "",
+                temperatureC: event.temperatureC, activityName: event.activityName
+            )
+            known.nativeRecordID = event.uuid.map(CSVExporter.recordID)
+            return known
+        }
+    }
+
     /// Inserts the planned rows in one save. A failed save discards only this batch.
     /// Does not update or delete rows that were already there.
     public static func apply(
@@ -20,6 +47,8 @@ public enum ImportCommit {
         plan: [PlannedImport],
         babies: [UUID: Baby],
         in context: NSManagedObjectContext,
+        assign: [String: UUID] = [:],
+        includeCandidates: Set<Int> = [],
         now: Date = Date()
     ) throws -> ImportCommitResult {
         let batchID = UUID()
@@ -27,8 +56,21 @@ public enum ImportCommit {
             return ImportCommitResult(batchID: batchID, inserted: 0, skipped: plan.count)
         }
         let babyObjectIDs = babies.mapValues(\.objectID)
+        mergeLock.lock()
+        defer { mergeLock.unlock() }
         return try context.performIsolatedWrite { writer in
-            try apply(file: file, plan: plan, babyObjectIDs: babyObjectIDs, in: writer, now: now, batchID: batchID)
+            let profiles = try writer.fetch(Baby.fetchRequest()).compactMap { baby in
+                baby.uuid.map { KnownBaby(id: $0, name: baby.displayName) }
+            }
+            let targets = Set(plan.compactMap(\.babyID))
+            let known = try knownEvents(for: targets, in: writer)
+            let fresh = StandardImporter.plan(file: file, babies: profiles, events: known,
+                                              assign: assign, includeCandidates: includeCandidates)
+            // Never silently broaden the operation, change its target, or trust a stale approval.
+            guard fresh == plan, targets.isSubset(of: Set(babyObjectIDs.keys)) else {
+                throw ImportMergeError.previewChanged
+            }
+            return try apply(file: file, plan: fresh, babyObjectIDs: babyObjectIDs, in: writer, now: now, batchID: batchID)
         }
     }
 
@@ -75,7 +117,9 @@ public enum ImportCommit {
             draft.amountML = row.field.amountML ?? 0
             draft.bottleContent = row.field.bottleContent ?? .formula
             draft.foodName = row.field.food
+            draft.solids = row.field.solidsDetail ?? .empty
             draft.diaperKind = row.field.diaper ?? .wet
+            draft.stoolDetail = row.field.stoolDetail ?? .empty
             draft.leftML = row.field.pumpedLeftML
             draft.rightML = row.field.pumpedRightML
             draft.weightKg = row.field.weightKg
@@ -85,6 +129,7 @@ public enum ImportCommit {
             draft.dose = row.field.dose
             draft.temperatureC = row.field.temperatureC
             draft.activityName = row.field.activityName
+            draft.vaccineDoseID = row.field.vaccineDoseID
             if kind == .pump {
                 draft.pumpDuration = max(0, (row.field.end ?? start).timeIntervalSince(start))
             }

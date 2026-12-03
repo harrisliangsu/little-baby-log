@@ -863,10 +863,15 @@ final class SmokeUITests: XCTestCase {
         let field = app.textFields["baby-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         if (field.value as? String) != babyName {
-            field.tap()
-            if !app.keyboards.firstMatch.waitForExistence(timeout: 2) {
-                field.tap()
+            // Target the editable text, not the trailing blank part of the row.
+            let textArea = field.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
+            let keyboard = app.keyboards.firstMatch
+            textArea.tap()
+            if !keyboard.waitForExistence(timeout: 8) {
+                textArea.tap()
             }
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 12), "Baby name must focus before typing")
+            guard keyboard.exists else { return }
             field.typeText(babyName)
         }
         let deadline = Date().addingTimeInterval(8)
@@ -1017,7 +1022,9 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         XCTAssertEqual(amount.value as? String, "60")
         for preset in [60, 90, 120, 150] {
-            XCTAssertTrue(app.buttons["bottle-preset-\(preset)"].exists)
+            let shortcut = app.buttons["bottle-preset-\(preset)"]
+            XCTAssertTrue(shortcut.exists)
+            XCTAssertGreaterThanOrEqual(shortcut.frame.height, 44)
         }
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "历史不足")).firstMatch.exists)
         app.buttons["bottle-preset-120"].tap()
@@ -1033,6 +1040,74 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         XCTAssertEqual(amount.value as? String, "120")
         XCTAssertTrue(app.buttons["bottle-preset-210"].exists)
+    }
+
+    func testRecordAccessoriesOpenSeparatelyAndReuseSavedNames() {
+        app.launchArguments += ["-lbl-ui-reset", "-lbl-language", "zh-Hans"]
+        app.launch()
+        createBabyNamed("Record accessories")
+        func revealAccessory(_ control: XCUIElement) {
+            for _ in 0..<3 where !control.isHittable { app.swipeUp() }
+            for _ in 0..<3 where !control.isHittable { app.swipeDown() }
+            XCTAssertTrue(control.isHittable)
+        }
+        openCatalogueItem("add-solids")
+        let addFood = app.buttons["solids-add"]
+        revealAccessory(addFood)
+        XCTAssertTrue(addFood.isHittable)
+        let addFrame = addFood.frame
+        addFood.tap()
+
+        let name = app.textFields["record-name-entry"]
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["record-name-common-0"].exists)
+        shot("audit-record-add-food-sheet")
+        app.buttons["record-name-cancel"].tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        revealAccessory(addFood)
+        XCTAssertEqual(addFood.frame.midY, addFrame.midY, accuracy: 3)
+        addFood.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        name.tap()
+        name.typeText("Pear puree")
+        let done = app.buttons["record-name-done"]
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "solids-item-")).firstMatch.exists)
+
+        let end = app.buttons["add-record-end"]
+        revealAccessory(end)
+        end.tap()
+        let endDone = app.buttons["record-end-done"]
+        XCTAssertTrue(endDone.waitForExistence(timeout: 6))
+        shot("audit-record-end-time-sheet")
+        app.buttons["record-end-cancel"].tap()
+        XCTAssertTrue(endDone.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(tapSave("solids name").waitForNonExistence(timeout: 6))
+        openCatalogueItem("add-solids")
+        revealAccessory(addFood)
+        addFood.tap()
+        let recent = app.buttons["record-name-recent-0"]
+        XCTAssertTrue(recent.waitForExistence(timeout: 6))
+        XCTAssertTrue(recent.label.contains("Pear puree"))
+        app.buttons["record-name-cancel"].tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        app.navigationBars.buttons["取消"].tap()
+        XCTAssertTrue(app.buttons["save-entry"].waitForNonExistence(timeout: 6))
+
+        openCatalogueItem("add-medicine")
+        let medicine = app.buttons["medicine-select"]
+        revealAccessory(medicine)
+        medicine.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        name.tap()
+        name.typeText("Recorded medicine")
+        done.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(medicine.label.contains("Recorded medicine"))
+        shot("audit-record-medicine-selected")
+        XCTAssertTrue(tapSave("medicine name").waitForNonExistence(timeout: 6))
     }
 
     func testFormulaOuncesArePersistedAsMilliliters() throws {
@@ -1087,11 +1162,16 @@ final class SmokeUITests: XCTestCase {
         let dose = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-dose-")).firstMatch
         XCTAssertTrue(dose.waitForExistence(timeout: 5))
         dose.tap()
-        let record = app.buttons["vaccine-record-dose"]
-        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        let closeDetail = app.buttons["vaccine-detail-close"]
+        XCTAssertTrue(closeDetail.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["vaccine-record-dose"].isHittable)
         shot("audit-vaccine-dose-reference")
+        closeDetail.tap()
+        XCTAssertTrue(closeDetail.waitForNonExistence(timeout: 6))
+        let record = app.buttons["vaccine-log-" + String(firstReference.dropFirst("vaccine-dose-".count))]
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
         record.tap()
-        XCTAssertTrue(app.textFields["extra-activity-name"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["record-vaccine-select"].waitForExistence(timeout: 6))
         XCTAssertTrue(tapSave("linked vaccine").waitForNonExistence(timeout: 6))
         app.buttons["已接种"].tap()
         let savedRow = app.buttons.matching(identifier: "vaccine-record").firstMatch
@@ -1100,6 +1180,21 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue((savedRow.value as? String)?.contains("费用参考") == true)
         XCTAssertTrue((savedRow.value as? String)?.contains("已关联") == true)
         shot("audit-vaccine-recorded-dose")
+        let addVaccine = app.buttons["vaccine-add"]
+        XCTAssertTrue(addVaccine.waitForExistence(timeout: 5))
+        addVaccine.tap()
+        let chooser = app.buttons["record-vaccine-select"]
+        revealFormControl(chooser)
+        XCTAssertTrue(chooser.isHittable)
+        XCTAssertTrue(chooser.label.contains("第"))
+        chooser.tap()
+        let firstDose = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vaccine-picker-dose-")).firstMatch
+        XCTAssertTrue(firstDose.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(firstDose.identifier, "vaccine-picker-dose-" + String(firstReference.dropFirst("vaccine-dose-".count)))
+        shot("audit-vaccine-dose-picker")
+        app.buttons["vaccine-picker-cancel"].tap()
+        XCTAssertTrue(chooser.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["取消"].tap()
     }
 
     func testCatalogueSavesWaterAndStopsBathTimer() {
@@ -1468,8 +1563,18 @@ final class SmokeUITests: XCTestCase {
 
         tab("趋势").tap()
         XCTAssertFalse(app.staticTexts["今日记录"].exists)
+        let info = app.buttons["trends-info"]
+        XCTAssertTrue(reveal("trends-info", swiping: .up))
+        info.tap()
+        let infoDone = app.buttons["trends-info-done"]
+        XCTAssertTrue(infoDone.waitForExistence(timeout: 6))
+        infoDone.tap()
+        XCTAssertTrue(infoDone.waitForNonExistence(timeout: 6))
+        let metricPicker = app.buttons["trends-metric-picker"]
+        XCTAssertTrue(reveal("trends-metric-picker", swiping: .up))
+        metricPicker.tap()
         let bottle = app.buttons["trends-metric-bottle"]
-        XCTAssertTrue(reveal("trends-metric-bottle", swiping: .up))
+        XCTAssertTrue(bottle.waitForExistence(timeout: 5))
         bottle.tap()
         let historyLink = app.buttons["trends-open-history-day"]
         XCTAssertTrue(reveal("trends-open-history-day", swiping: .up))
@@ -1481,7 +1586,8 @@ final class SmokeUITests: XCTestCase {
     }
 
     func testReviewSurfacesLeaveScreenshots() throws {
-        app.launchArguments += ["-lbl-ui-reset"]
+        // Clear preview deliberately excludes CloudKit-backed stores. Keep this fixture local.
+        app.launchArguments += ["-lbl-ui-reset", "-cloudSyncEnabled", "NO"]
         app.launch()
         let name = app.textFields["baby-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
@@ -1500,8 +1606,8 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(breast.exists)
         let breastWasOn = breast.value as? String == "1"
         shot("review-02b-home-cards")
-        setSwitch(sleep, on: false)
-        setSwitch(breast, on: false)
+        setHomeCardSwitch(sleep, on: false)
+        setHomeCardSwitch(breast, on: false)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.buttons["summary-sleep"].exists)
@@ -1528,9 +1634,9 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(reveal("home-cards-config", swiping: .down))
         app.buttons["home-cards-config"].tap()
         XCTAssertTrue(sleep.waitForExistence(timeout: 4))
-        XCTAssertEqual(sleep.value as? String, "0")
-        setSwitch(breast, on: breastWasOn)
-        setSwitch(sleep, on: true)
+        assertHomeCardSwitchValue(sleep, on: false)
+        setHomeCardSwitch(breast, on: breastWasOn)
+        setHomeCardSwitch(sleep, on: true)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertTrue(reveal("summary-sleep", swiping: .up))
@@ -1655,6 +1761,21 @@ final class SmokeUITests: XCTestCase {
         let importer = app.descendants(matching: .any)["import-ordinary"]
         XCTAssertTrue(importer.waitForExistence(timeout: 4), "import-ordinary")
         shot("review-23-sync-import")
+        let clear = app.buttons["settings-clear-records"]
+        for _ in 0..<5 where !clear.isHittable { app.swipeUp() }
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+        let allRecords = app.buttons["clear-records-all"]
+        let reviewClear = app.buttons["clear-records-review"]
+        XCTAssertTrue(allRecords.waitForExistence(timeout: 8), app.staticTexts["clear-records-status"].exists
+                      ? app.staticTexts["clear-records-status"].label : "Expected synthetic records in the clear preview")
+        XCTAssertFalse(reviewClear.isEnabled)
+        allRecords.tap()
+        XCTAssertTrue(reviewClear.isEnabled)
+        shot("review-23b-clear-records-preview")
+        app.navigationBars.buttons["关闭"].tap()
+        XCTAssertTrue(reviewClear.waitForNonExistence(timeout: 5))
+
 
         openWidgetPreview()
         assertWidgetSample("widget-sample-small-1", cards: ["breast"])
@@ -1679,6 +1800,27 @@ final class SmokeUITests: XCTestCase {
         control.tap()
         ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: control)
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 4), .completed, "switch stayed \(control.value ?? "nil")")
+    }
+
+    /// Home Cards usually expose the full settings row as the switch AX frame.
+    /// The visual track is centered about 44 points from that row's trailing edge.
+    private func setHomeCardSwitch(_ control: XCUIElement, on: Bool) {
+        if control.value as? String == (on ? "1" : "0") { return }
+        let width = control.frame.width
+        XCTAssertGreaterThan(width, 0, "Home Card switch has no frame")
+        guard width > 0 else { return }
+        let x = width > 100 ? 1 - 44 / width : 0.5
+        control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        // A slow AX query isn't a missed tap. A second tap may undo the first.
+        assertHomeCardSwitchValue(control, on: on)
+    }
+
+    private func assertHomeCardSwitchValue(_ control: XCUIElement, on: Bool) {
+        let wanted = on ? "1" : "0"
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: control)
+        if XCTWaiter().wait(for: [ready], timeout: 15) != .completed {
+            XCTAssertEqual(control.value as? String, wanted, "Home Card switch did not settle at \(wanted)")
+        }
     }
 
     /// A tall form keeps the wheel below the first screen. Scroll until it is in the tree.

@@ -179,7 +179,12 @@ public struct EventDraft: Equatable {
         case .bath, .outing, .custom:
             if kind == .custom, Self.trimmedOrNil(activityName) == nil { return "Enter a name." }
             if let endDate, endDate < startDate { return "The end time must be after the start time." }
-        case .solids, .diaper:
+        case .solids:
+            let amounts = [solids.waterML].compactMap { $0 } + solids.items.compactMap(\.spoons)
+            if !amounts.allSatisfy({ $0.isFinite && $0 >= 0 }) {
+                return "Enter a valid solids amount."
+            }
+        case .diaper:
             break
         }
         return nil

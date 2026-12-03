@@ -10,7 +10,12 @@ public enum CSVExporter {
         "Medicine", "Dose", "Notes",
     ]
 
-    public static let columns = legacyColumns + ["Temperature (°C)", "Name"]
+    static let measurementColumns = legacyColumns + ["Temperature (°C)", "Name"]
+    static let identityColumns = measurementColumns + ["Baby ID", "Record ID"]
+    static let vaccineColumns = identityColumns + ["Vaccine Dose ID"]
+    public static let columns = vaccineColumns + ["Solids Detail (JSON)", "Stool Detail (JSON)"]
+
+    static func recordID(_ uuid: UUID) -> String { "littlebabylog:" + uuid.uuidString.lowercased() }
 
     /// RFC 4180 quoting (CRLF line endings); ISO-8601 dates with offset; text fields starting with
     /// `= + - @` (or tab/CR) get a leading `'` (formula injection). Rows are sorted by start date ascending.
@@ -43,8 +48,15 @@ public enum CSVExporter {
                 row[8] = event.bottleContent?.title ?? ""
             case .solids:
                 row[9] = guarded(event.foodName ?? "")
+                if let raw = event.solidsDetail,
+                   let saved = try? JSONDecoder().decode(SolidsDetail.self, from: Data(raw.utf8)) {
+                    row[24] = saved.json ?? ""
+                }
             case .diaper:
                 row[10] = event.diaperKind?.title ?? ""
+                if !event.stoolDetail.isEmpty, let data = try? JSONEncoder().encode(event.stoolDetail) {
+                    row[25] = String(decoding: data, as: UTF8.self)
+                }
             case .pump:
                 row[11] = number(event.leftML)
                 row[12] = number(event.rightML)
@@ -65,6 +77,10 @@ public enum CSVExporter {
                 break
             }
             row[18] = guarded(event.notes ?? "")
+            row[21] = event.baby?.uuid?.uuidString ?? ""
+            // Preserve an imported source ID across exports, including on a second device.
+            row[22] = guarded(event.externalID ?? event.uuid.map(recordID) ?? "")
+            row[23] = guarded(event.vaccineDoseID ?? "")
             lines.append(row.map(field).joined(separator: ","))
         }
         return lines.joined(separator: "\r\n") + "\r\n"

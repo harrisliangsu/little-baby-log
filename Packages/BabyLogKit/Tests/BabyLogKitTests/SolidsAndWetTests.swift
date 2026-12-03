@@ -25,6 +25,19 @@ struct SolidsAndWetTests {
         #expect(again.reused().items.allSatisfy { $0.id != detail.items[0].id })
     }
 
+    @Test func optionalSolidMeasurementsRejectNegativeAndNonFiniteValues() {
+        var draft = EventDraft(kind: .solids)
+        draft.solids = SolidsDetail(items: [SolidsFood(name: "米糊")])
+        #expect(draft.validationMessage == nil)
+        draft.solids.waterML = -1
+        #expect(draft.validationMessage != nil)
+        draft.solids.waterML = nil
+        draft.solids.items[0].spoons = .infinity
+        #expect(draft.validationMessage != nil)
+        draft.solids.items[0].spoons = 1.5
+        #expect(draft.validationMessage == nil)
+    }
+
     @Test func newWetWritesOneChangeAndASecondSaveDoesNot() throws {
         let (_, context) = TestSupport.makeContext()
         let baby = Baby.create(name: "Ada", birthDate: .now, in: context)

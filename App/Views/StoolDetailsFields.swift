@@ -99,10 +99,19 @@ struct StoolDetailsFields: View {
                                     .accessibilityHidden(true)
                             }
                         }
+                        .font(.footnote.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? theme.accent : theme.primaryText)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background {
+                            if isSelected {
+                                Capsule().fill(theme.accent.opacity(0.12))
+                            }
+                        }
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityIdentifier("\(id)-\(value.rawValue)")
                 }

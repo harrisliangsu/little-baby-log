@@ -154,7 +154,7 @@ struct BljdImportTests {
         let sleepAction = plan.first { $0.line == sleepLine }?.action
         #expect(urineAction == .insert)
         #expect(sleepAction == .unmappedBaby)
-        _ = try ImportCommit.apply(file: file, plan: plan, babies: [ada.uuid!: ada, bo.uuid!: bo], in: context)
+        _ = try ImportCommit.apply(file: file, plan: plan, babies: [ada.uuid!: ada, bo.uuid!: bo], in: context, assign: assign)
         let events = try context.fetch(LogEvent.fetchRequest())
         let keptUrine = events.contains { $0.externalID == "bljd:urines:u1" && $0.diaperKind == .wet }
         #expect(keptUrine)

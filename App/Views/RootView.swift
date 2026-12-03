@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreData
 import BabyLogKit
+import os
 
 private struct RequestBabySwitchKey: EnvironmentKey {
     static let defaultValue: @MainActor (UUID) -> Void = { _ in }
@@ -14,6 +15,7 @@ extension EnvironmentValues {
 }
 
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
@@ -46,7 +48,10 @@ struct RootView: View {
                     Text(error.localizedDescription)
                 }
             } else if let baby = selectedBaby {
-                MainTabView(baby: baby, link: linkBinding(for: baby.uuid))
+                // Read the route in the parent body so changes invalidate the mounted tab.
+                // A closure-backed binding that reads state later can miss a cold-launch update.
+                let route = pendingLink
+                MainTabView(baby: baby, link: linkBinding(for: baby.uuid, snapshot: route))
                     .environment(\.requestBabySwitch, requestBabySwitch)
                     .environmentObject(desk)
                     .environmentObject(voice)
@@ -75,17 +80,31 @@ struct RootView: View {
                  : "Save or cancel the open record, recording, or AI action before switching babies or opening a new page.")
         }
         .background(alignment: .topLeading) { AppearanceSchemeProbe() }
+        #if DEBUG && targetEnvironment(simulator)
+        .overlay(alignment: .topTrailing) {
+            if ProcessInfo.processInfo.arguments.contains("-lblUITestReminderTap"), let id = selectedBaby?.uuid {
+                ReminderTestControl(babyID: id)
+            }
+        }
+        #endif
         .onOpenURL { url in
-            if let link = DeepLink(url: url) { open(link) }
+            if let link = DeepLink(url: url) { DeepLinkRouter.open(link) }
         }
         // A tapped reminder notification asks for Today (see `ReminderResponder`). The link may have been parked
         // before this view existed, so also look when it appears.
         .onReceive(NotificationCenter.default.publisher(for: DeepLinkRouter.didReceiveLink)) { _ in
-            if let link = DeepLinkRouter.take() { open(link) }
+            deliverPendingLink()
         }
-        .task {
-            if let link = DeepLinkRouter.take() { open(link) }
-        }
+        .onChange(of: scenePhase, initial: true) { _, _ in deliverPendingLink() }
+        .onChange(of: selectedBaby?.uuid) { _, _ in deliverPendingLink() }
+    }
+
+    private func deliverPendingLink() {
+        // Launch callbacks may arrive before the window is active or before @FetchRequest has its baby.
+        // Leave the request parked until it can actually be routed; do not consume it during onboarding.
+        guard scenePhase == .active, selectedBaby != nil,
+              let link = DeepLinkRouter.take() else { return }
+        open(link)
     }
 
     private func createBaby(name: String, birthDate: Date) {
@@ -115,12 +134,12 @@ struct RootView: View {
         return allowed
     }
 
-    private func linkBinding(for baby: UUID?) -> Binding<DeepLink?> {
+    private func linkBinding(for baby: UUID?, snapshot: BabySwitch.RoutedLink?) -> Binding<DeepLink?> {
         Binding(
-            get: { pendingLink?.link(for: baby) },
+            get: { snapshot?.link(for: baby) },
             set: { newLink in
-                // The outgoing Today view must neither open nor clear the incoming baby's link.
-                if newLink == nil, pendingLink?.link(for: baby) != nil {
+                // An outgoing view cannot consume a newer request or another baby's link.
+                if newLink == nil, snapshot?.link(for: baby) != nil, pendingLink == snapshot {
                     pendingLink = nil
                 }
             }
@@ -141,6 +160,11 @@ struct RootView: View {
 
         showMissingBaby = false
         pendingLink = BabySwitch.RoutedLink(link: link, owner: id)
+        #if DEBUG && targetEnvironment(simulator)
+        if case .timeline = link {
+            Logger(subsystem: "app.littlebabylog", category: "reminders").notice("Foreground reminder routed into the selected tab")
+        }
+        #endif
         if id != selectedBaby?.uuid { selectedBabyID = id.uuidString }
     }
 }
@@ -163,3 +187,27 @@ private struct AppearanceSchemeProbe: View {
     RootView()
         .previewEnvironment()
 }
+
+
+#if DEBUG && targetEnvironment(simulator)
+private struct ReminderTestControl: View {
+    let babyID: UUID
+    @State private var status: Bool?
+    @State private var scheduling = false
+
+    var body: some View {
+        if let status {
+            Text(status ? "Scheduled" : "Could not schedule")
+                .accessibilityIdentifier(status ? "test-reminder-scheduled" : "test-reminder-schedule-failed")
+        } else {
+            Button("Schedule test reminder") {
+                scheduling = true
+                Task { status = await DebugHooks.scheduleUITestReminder(babyID: babyID) }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(scheduling)
+            .accessibilityIdentifier("test-reminder-arm")
+        }
+    }
+}
+#endif

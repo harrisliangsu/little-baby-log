@@ -95,6 +95,10 @@ private struct DailySummaryCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
 
+    // Reserve a common leading column so the amounts line up across days.
+    @ScaledMetric(relativeTo: .body) private var chineseLabelWidth: CGFloat = 85
+    @ScaledMetric(relativeTo: .body) private var englishLabelWidth: CGFloat = 135
+
     private struct Metric: Identifiable {
         let kind: EventKind
         let title: String
@@ -109,7 +113,7 @@ private struct DailySummaryCard: View {
                 HStack(spacing: 7) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.headline)
                             .foregroundStyle(theme.primaryText)
                         if let age, dynamicTypeSize.isAccessibilitySize {
                             Text(age).font(.caption).foregroundStyle(theme.secondary)
@@ -145,38 +149,43 @@ private struct DailySummaryCard: View {
     }
 
     private func metricRow(_ metric: Metric) -> some View {
-        let label = Text(metric.title)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(theme.secondary)
+        // Category is spelled out. Use the glyph alone, not a bright circular badge.
+        let category = HStack(spacing: 5) {
+            RecordGlyph(
+                name: RecordIcons.name(kind: metric.kind, diaper: diaperIcon(metric.id)),
+                color: theme.color(for: metric.kind)
+            )
+            .frame(width: 11, height: 11)
+            .accessibilityHidden(true)
+            Text(metric.title)
+                .font(.body)
+                .foregroundStyle(theme.primaryText)
+        }
         let value = Text(metric.value)
-            .font(.subheadline.weight(.semibold))
+            .font(.title3.weight(.semibold))
             .foregroundStyle(theme.primaryText)
             .monospacedDigit()
         let detail = metric.detail.map { text in
-            Text(text).font(.caption).foregroundStyle(theme.secondary).monospacedDigit()
+            Text(text).font(.subheadline).foregroundStyle(theme.secondary).monospacedDigit()
         }
-        return HStack(alignment: .top, spacing: 7) {
-            KindIcon(kind: metric.kind, diaper: diaperIcon(metric.id), size: 15)
-                .padding(.top, 2)
+        let stacked = VStack(alignment: .leading, spacing: 2) {
+            category
+            value
+            if let detail { detail }
+        }
+        return Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 2) {
-                    label
-                    value
-                    if let detail { detail }
-                }
+                stacked
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        label.frame(minWidth: language == .zh ? 52 : 104, alignment: .leading)
+                        category.frame(minWidth: language == .zh ? chineseLabelWidth : englishLabelWidth,
+                                       alignment: .leading)
                         value
                         if let detail { detail }
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    VStack(alignment: .leading, spacing: 2) {
-                        label
-                        value
-                        if let detail { detail }
-                    }
+                    stacked
                 }
             }
         }

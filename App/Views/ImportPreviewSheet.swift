@@ -33,6 +33,7 @@ struct ImportPreviewSheet: View {
     @State private var includeCandidates: Set<Int> = []
     @State private var plan: [PlannedImport] = []
     @State private var eventSnapshot: [KnownEvent] = []
+    @State private var summary: ImportMergePreview?
 
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
@@ -46,25 +47,14 @@ struct ImportPreviewSheet: View {
     }
 
     private func loadKnownEvents() throws -> [KnownEvent] {
-        let request = LogEvent.fetchRequest()
-        let events = try context.fetch(request)
-        return events.compactMap { event in
-            guard let babyID = event.baby?.uuid, let start = event.startDate else { return nil }
-            return KnownEvent(
-                babyID: babyID, externalID: event.externalID, kind: event.kind, start: start,
-                amountML: event.amountML, bottleContent: event.bottleContent, diaper: event.diaperKind,
-                food: event.foodName ?? "", medicine: event.medicineName ?? "", dose: event.dose ?? "",
-                end: event.endDate, leftSeconds: event.leftSeconds, rightSeconds: event.rightSeconds,
-                pumpedLeftML: event.leftML, pumpedRightML: event.rightML, weightKg: event.weightKg,
-                lengthCm: event.lengthCm, headCm: event.headCm, notes: event.notes ?? "",
-                temperatureC: event.temperatureC, activityName: event.activityName
-            )
-        }
+        let possible = StandardImporter.plan(file: file, babies: knownBabies, events: [], assign: assign)
+        return try ImportCommit.knownEvents(for: Set(possible.compactMap(\.babyID)), in: context)
     }
 
     private func rebuildPlan() {
         plan = StandardImporter.plan(file: file, babies: knownBabies, events: eventSnapshot,
                                      assign: assign, includeCandidates: includeCandidates)
+        summary = ImportMergePreview(file: file, plan: plan)
     }
 
     private func refreshSnapshot() {
@@ -74,6 +64,7 @@ struct ImportPreviewSheet: View {
             rebuildPlan()
         } catch {
             plan = []
+            summary = nil
             errorText = error.localizedDescription
         }
     }
@@ -81,7 +72,7 @@ struct ImportPreviewSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                let counts = Dictionary(grouping: plan, by: \.action).mapValues(\.count)
+                let counts = summary?.actions ?? [:]
                 if !file.fileProblems.isEmpty {
                     Section {
                         ForEach(file.fileProblems.indices, id: \.self) { index in
@@ -91,19 +82,31 @@ struct ImportPreviewSheet: View {
                         Text(language == .zh ? "文件不能导入" : "This file cannot be imported")
                     }
                 }
-                Section {
-                    LabeledContent(language == .zh ? "将新增" : "Will add", value: "\(counts[.insert, default: 0])")
-                    LabeledContent(language == .zh ? "已导入过" : "Already imported", value: "\(counts[.skipIdempotent, default: 0])")
-                    LabeledContent(language == .zh ? "可能重复" : "Possible duplicates", value: "\(counts[.skipCandidate, default: 0])")
-                    LabeledContent(language == .zh ? "有问题" : "Problems", value: "\(counts[.blocked, default: 0])")
-                    LabeledContent(language == .zh ? "不写入" : "Not imported", value: "\(counts[.hold, default: 0])")
+                if let summary {
+                    Section {
+                        LabeledContent(language == .zh ? "新增记录" : "New records", value: "\(counts[.insert, default: 0])")
+                            .font(.headline).accessibilityIdentifier("import-preview-new")
+                        statusRow(.skipIdempotent, zh: "已存在", en: "Already present", counts: counts)
+                        statusRow(.skipCandidate, zh: "疑似重复", en: "Possible duplicates", counts: counts)
+                        statusRow(.unmappedBaby, zh: "未匹配宝宝", en: "Unmatched baby", counts: counts)
+                        statusRow(.blocked, zh: "无效记录", en: "Invalid records", counts: counts)
+                        statusRow(.hold, zh: "不支持导入", en: "Unsupported", counts: counts)
+                    } header: {
+                        Text(language == .zh ? "增量合并" : "Add new records")
+                    } footer: {
+                        Text(language == .zh ? "只添加新记录，不覆盖或删除已有记录。" : "Existing records will not be replaced or deleted.")
+                    }
+                    ForEach(babies, id: \.objectID) { baby in
+                        if let id = baby.uuid, let target = summary.targets[id] {
+                            targetSection(baby, target: target)
+                        }
+                    }
                 }
                 let missing = Set(plan.filter { $0.action == .unmappedBaby }.map(\.line))
                 if !missing.isEmpty || !assign.isEmpty {
                     Section {
-                        let names = Array(Set(file.rows.filter { missing.contains($0.line) || assign[$0.field.babyName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] != nil }.map { $0.field.babyName })).sorted()
-                        ForEach(names, id: \.self) { name in
-                            Picker(name.isEmpty ? (language == .zh ? "未命名" : "Unnamed") : name, selection: assignment(name)) {
+                        ForEach(assignmentRows(missing)) { row in
+                            Picker(sourceName(row.field), selection: assignment(StandardImporter.assignmentKey(row.field))) {
                                 Text(language == .zh ? "先不导入" : "Skip for now").tag(Optional<UUID>.none)
                                 ForEach(babies, id: \.objectID) { baby in
                                     if let id = baby.uuid {
@@ -131,7 +134,7 @@ struct ImportPreviewSheet: View {
                             )) {
                                 VStack(alignment: .leading) {
                                     Text(language == .zh ? "仍导入第 \(row.line) 行" : "Import line \(row.line) anyway")
-                                    Text([row.field.babyName, row.field.kind?.title ?? "",
+                                    Text([row.field.babyName, row.field.kind.map { UICopy.kind($0, language) } ?? "",
                                           row.field.start?.formatted(date: .abbreviated, time: .shortened) ?? ""]
                                         .filter { !$0.isEmpty }.joined(separator: " · "))
                                         .font(.footnote)
@@ -175,13 +178,16 @@ struct ImportPreviewSheet: View {
                 }
             }
             .onAppear { refreshSnapshot() }
-            .onChange(of: assign) { _, _ in rebuildPlan() }
+            .onChange(of: assign) { _, _ in
+                includeCandidates = []
+                refreshSnapshot()
+            }
             .onChange(of: includeCandidates) { _, _ in rebuildPlan() }
             .onChange(of: file) { _, _ in
                 includeCandidates = []
                 refreshSnapshot()
             }
-            .navigationTitle(language == .zh ? "检查导入" : "Check import")
+            .navigationTitle(language == .zh ? "导入预览" : "Import preview")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showMappingChat) {
                 if let baby = babies.first {
@@ -200,16 +206,52 @@ struct ImportPreviewSheet: View {
                     Button(language == .zh ? "取消" : "Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(language == .zh ? "导入" : "Import") { commit() }
+                    Button(language == .zh ? "确认合并" : "Merge") { commit() }
+                        .accessibilityIdentifier("import-confirm-merge")
                         .disabled(plan.allSatisfy { $0.action != .insert } || !file.fileProblems.isEmpty)
                 }
             }
         }
     }
 
-    private func assignment(_ name: String) -> Binding<UUID?> {
-        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return Binding(
+    @ViewBuilder private func statusRow(_ action: ImportAction, zh: String, en: String, counts: [ImportAction: Int]) -> some View {
+        if let count = counts[action], count > 0 {
+            LabeledContent(language == .zh ? zh : en, value: "\(count)")
+        }
+    }
+
+    private func targetSection(_ baby: Baby, target: ImportMergePreview.Target) -> some View {
+        Section {
+            if let range = target.dateRange {
+                let first = range.lowerBound.formatted(date: .abbreviated, time: .omitted)
+                let last = range.upperBound.formatted(date: .abbreviated, time: .omitted)
+                LabeledContent(language == .zh ? "记录日期" : "Dates", value: first == last ? first : "\(first) – \(last)")
+            }
+            ForEach(EventKind.allCases) { kind in
+                if let count = target.byKind[kind] {
+                    LabeledContent(UICopy.kind(kind, language), value: "\(count)")
+                }
+            }
+        } header: {
+            Text("\(baby.displayName) · \(target.count)")
+        }
+    }
+
+    private func assignmentRows(_ missing: Set<Int>) -> [ImportRow] {
+        var seen = Set<String>()
+        return file.rows.filter { row in
+            let key = StandardImporter.assignmentKey(row.field)
+            return (missing.contains(row.line) || assign[key] != nil) && seen.insert(key).inserted
+        }
+    }
+
+    private func sourceName(_ field: ImportField) -> String {
+        let name = field.babyName.isEmpty ? (language == .zh ? "未命名" : "Unnamed") : field.babyName
+        return field.babyId.map { "\(name) · \($0.uuidString.prefix(8))" } ?? name
+    }
+
+    private func assignment(_ key: String) -> Binding<UUID?> {
+        Binding(
             get: { assign[key] },
             set: { assign[key] = $0 }
         )
@@ -231,15 +273,13 @@ struct ImportPreviewSheet: View {
             if let id = baby.uuid { map[id] = baby }
         }
         do {
-            eventSnapshot = try loadKnownEvents()
-            rebuildPlan()
-            guard plan.contains(where: { $0.action == .insert }) else {
-                errorText = language == .zh ? "没有可新增的记录。" : "No new records to import."
-                return
-            }
-            let result = try ImportCommit.apply(file: file, plan: plan, babies: map, in: context)
+            let result = try ImportCommit.apply(file: file, plan: plan, babies: map, in: context,
+                                                assign: assign, includeCandidates: includeCandidates)
             onCommitted(result.batchID)
             dismiss()
+        } catch ImportMergeError.previewChanged {
+            refreshSnapshot()
+            errorText = language == .zh ? "已有记录发生变化，请重新核对预览。" : "Records changed. Review the updated preview."
         } catch {
             errorText = error.localizedDescription
         }

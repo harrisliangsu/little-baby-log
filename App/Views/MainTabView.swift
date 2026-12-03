@@ -1,10 +1,11 @@
 import SwiftUI
 import UIKit
 import BabyLogKit
+import os
 
 struct MainTabView: View {
     let baby: Baby
-    /// A deep link to act on. Any link brings Today forward; Today consumes it.
+    /// A deep link to act on. The tab owns history navigation; Today presents record editors.
     @Binding var link: DeepLink?
 
     @Environment(\.scenePhase) private var scenePhase
@@ -23,16 +24,28 @@ struct MainTabView: View {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
     }
     @State private var tab: MainTab = .today
+    @State private var todayPath: [HomeCard] = []
+
+    private var timelineCard: Binding<HomeCard?> {
+        let current = todayPath.last
+        return Binding(get: { current }, set: { card in
+            todayPath = card.map { [$0] } ?? []
+        })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                NavigationStack {
+                NavigationStack(path: $todayPath) {
                     TodayView(
-                        baby: baby, day: day, link: $link,
+                        baby: baby, day: day, link: $link, timelineCard: timelineCard,
                         isTabActive: tab == .today && !voice.isPresented && !showChat && !showVoiceNotice
                     )
                         .id(day)
+                        .navigationDestination(for: HomeCard.self) { card in
+                            CategoryTimelineView(baby: baby, card: card)
+                                .toolbar(.visible, for: .navigationBar)
+                        }
                 }
                 .modifier(DockPage(active: tab == .today))
 
@@ -102,7 +115,21 @@ struct MainTabView: View {
             }
         }
         .onChange(of: link, initial: true) { _, newLink in
-            if newLink != nil { tab = .today }
+            guard let newLink else { return }
+            tab = .today
+            switch newLink {
+            case .timeline(let target, _):
+                // A reminder may arrive before Today has appeared. Navigate on the same
+                // stable stack that owns the destination instead of waiting for its root view.
+                todayPath = [target]
+                link = nil
+                #if DEBUG && targetEnvironment(simulator)
+                Logger(subsystem: "app.littlebabylog", category: "reminders").notice("Foreground reminder routed into the timeline stack")
+                #endif
+            default:
+                // Pop the drill-down before Today tries to present a sheet on its root.
+                todayPath = []
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refreshDay() }

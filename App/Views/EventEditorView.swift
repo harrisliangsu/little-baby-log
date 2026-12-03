@@ -54,7 +54,20 @@ struct EventEditorView: View {
     @State private var showRecordReminder = false
     @AppStorage("metricWeightGrams") private var weightInGrams = false
     @State private var recentNames: [String] = []
-    @State private var showNotes = false
+    @State private var accessory: EditorAccessory?
+
+    private enum EditorAccessory: Identifiable {
+        case notes, endTime, medicine, vaccine, food(SolidsFood?)
+        var id: String {
+            switch self {
+            case .notes: return "notes"
+            case .endTime: return "end-time"
+            case .medicine: return "medicine"
+            case .vaccine: return "vaccine"
+            case .food(let item): return item?.id.uuidString ?? "new-food"
+            }
+        }
+    }
     @State private var attemptedSave = false
     @State private var storageFailed = false
     @State private var vaccineLinkConflict = false
@@ -108,15 +121,7 @@ struct EventEditorView: View {
             Form {
                 kindFields
                 if !hasAdditionalFields {
-                    Section {
-                        DisclosureGroup(isExpanded: $showNotes) {
-                            TextField(language == .zh ? "备注" : "Notes", text: $draft.notes, axis: .vertical)
-                                .lineLimit(2...5)
-                                .accessibilityIdentifier("record-notes")
-                        } label: {
-                            Label(language == .zh ? "添加备注" : "Add note", systemImage: "text.bubble")
-                        }
-                    }
+                    Section { notesRow }
                     .themedSection()
                 }
                 if isEditing {
@@ -146,7 +151,6 @@ struct EventEditorView: View {
             }
             .onAppear {
                 seedNewRecordIfNeeded()
-                if !draft.notes.isEmpty { showNotes = true }
                 activity.beginForm(baby.uuid)
                 SaveTrace.shared.record("appear form=\(SaveTrace.babyID(formID)) baby=\(SaveTrace.babyID(baby.uuid)) ctx=\(SaveTrace.contextID(context))")
             }
@@ -186,6 +190,10 @@ struct EventEditorView: View {
             .confirmationDialog(UICopy.t(.deleteConfirm, language), isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(UICopy.t(.delete, language), role: .destructive) { deleteEntry() }
                 Button(UICopy.t(.cancel, language), role: .cancel) {}
+            }
+            .sheet(item: $accessory) { route in
+                accessorySheet(route)
+                    .adoptedAppearance()
             }
             .sheet(isPresented: $showRecordReminder) {
                 RecordReminderSheet(
@@ -250,7 +258,12 @@ struct EventEditorView: View {
             medicineFields
         case .temperature, .water, .supplement, .vaccine, .memo, .bath, .outing, .custom:
             Section {
-                AdditionalRecordFields(draft: $draft, baby: baby)
+                AdditionalRecordFields(
+                    draft: $draft, baby: baby,
+                    editEnd: { openAccessory(.endTime) },
+                    editNote: { openAccessory(.notes) },
+                    editVaccine: { openAccessory(.vaccine) }
+                )
                 saveError
             }
         }
@@ -260,10 +273,11 @@ struct EventEditorView: View {
         Section {
             TimeValueRow(title: UICopy.t(.start, language), date: $draft.startDate)
             Toggle(UICopy.t(.stillAsleep, language), isOn: stillAsleep)
-            if draft.endDate != nil {
-                TimeValueRow(title: UICopy.t(.end, language), date: endDateBinding)
-                LabeledContent(UICopy.t(.duration, language), value: DurationFormat.short(sleepSeconds))
-            }
+            RecordEndTimeRow(
+                end: draft.endDate,
+                supportingValue: draft.endDate == nil ? nil : DurationFormat.short(sleepSeconds),
+                onTap: { openAccessory(.endTime) }
+            )
             saveError
         }
     }
@@ -322,58 +336,121 @@ struct EventEditorView: View {
     }
 
     private var solidsFields: some View {
-        Section {
-            TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
-            optionalEndRow
-            if draft.solids.items.isEmpty {
-                TextField(UICopy.t(.food, language), text: $draft.foodName,
-                          prompt: Text(UICopy.t(.food, language)).foregroundColor(.secondary))
-                    .accessibilityIdentifier("solids-name")
-                recentNameMenu { draft.foodName = $0 }
+        Group {
+            Section {
+                TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
+                optionalEndRow
             }
-            ForEach(draft.solids.items.indices, id: \.self) { index in
-                TextField(language == .zh ? "食物" : "Food", text: $draft.solids.items[index].name,
-                          prompt: Text(language == .zh ? "食物" : "Food").foregroundColor(.secondary))
-                    .accessibilityIdentifier("solids-name-\(index)")
-                TextField(language == .zh ? "勺" : "Spoons", value: spoonBinding(index), format: .number)
-                    .accessibilityIdentifier("solids-spoons-\(index)")
-                Button(language == .zh ? "移除" : "Remove") {
-                    draft.solids.items.remove(at: index)
+            .themedSection()
+            Section {
+                ForEach(currentFoods) { item in
+                    accessoryRow(
+                        item.name,
+                        value: item.spoons.map { $0.formatted() + (language == .zh ? " 勺" : " spoons") },
+                        identifier: "solids-item-\(item.id)"
+                    ) { openAccessory(.food(item)) }
                 }
+                TextField(language == .zh ? "水 ml" : "Water ml", value: $draft.solids.waterML, format: .number)
+                    .keyboardType(.decimalPad)
+                    .accessibilityIdentifier("solids-water")
+                saveError
+            } header: {
+                HStack {
+                    Text(language == .zh ? "食物" : "Foods")
+                    Spacer()
+                    Button {
+                        openAccessory(.food(nil))
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(language == .zh ? "添加食物" : "Add food")
+                    .accessibilityIdentifier("solids-add")
+                }
+                .textCase(nil)
             }
-            Button(language == .zh ? "添加食物" : "Add a food") {
-                draft.solids.items.append(SolidsFood(name: ""))
-            }
-            .accessibilityIdentifier("solids-add")
-            TextField(language == .zh ? "水 ml" : "Water ml", value: $draft.solids.waterML, format: .number)
-                .accessibilityIdentifier("solids-water")
-            saveError
+            .themedSection()
         }
+    }
+
+    private var currentFoods: [SolidsFood] { draft.solids.items }
+
+    private var optionalEndRow: some View {
+        RecordEndTimeRow(end: draft.endDate, onTap: { openAccessory(.endTime) })
+    }
+
+    private var notesRow: some View {
+        accessoryRow(
+            draft.notes.isEmpty ? (language == .zh ? "添加备注" : "Add note") : (language == .zh ? "备注" : "Note"),
+            value: draft.notes.isEmpty ? nil : draft.notes,
+            icon: "text.bubble", identifier: "record-notes-button"
+        ) { openAccessory(.notes) }
+    }
+
+    private func accessoryRow(_ title: String, value: String? = nil, icon: String? = nil,
+                              identifier: String, onTap: @escaping () -> Void) -> some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                if let icon { Image(systemName: icon).imageScale(.small) }
+                Text(title).foregroundStyle(theme.primaryText)
+                Spacer(minLength: 8)
+                if let value {
+                    Text(value).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func openAccessory(_ route: EditorAccessory) {
+        UIApplication.endEditing()
+        accessory = route
     }
 
     @ViewBuilder
-    private var optionalEndRow: some View {
-        if draft.endDate != nil {
-            TimeValueRow(title: UICopy.t(.end, language), date: endDateBinding)
-            Button(language == .zh ? "移除结束时间" : "Remove end time") { draft.endDate = nil }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("remove-record-end")
-        } else {
-            Button {
-                draft.endDate = max(draft.startDate, Date.now)
-            } label: {
-                Label(language == .zh ? "添加结束时间" : "Add end time", systemImage: "clock")
+    private func accessorySheet(_ route: EditorAccessory) -> some View {
+        switch route {
+        case .notes:
+            RecordNoteSheet(note: draft.notes) { draft.notes = $0 }
+        case .endTime:
+            let current = draft.endDate == draft.startDate && (draft.kind == .bath || draft.kind == .outing)
+                ? nil : draft.endDate
+            RecordEndTimeSheet(start: draft.startDate, end: current) { end in
+                draft.endDate = end ?? ((draft.kind == .bath || draft.kind == .outing) ? draft.startDate : nil)
             }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("add-record-end")
+        case .medicine:
+            RecordNameSheet(kind: .medicine, name: draft.medicineName, recent: recentNames) { name, _ in
+                draft.medicineName = name
+            }
+        case .vaccine:
+            RecordVaccinePicker(baby: baby, initialName: draft.activityName, initialDoseID: draft.vaccineDoseID) { name, doseID in
+                draft.activityName = name
+                draft.vaccineDoseID = doseID
+            }
+        case .food(let item):
+            let remove: (() -> Void)? = item.map { old in { removeFood(old.id) } }
+            RecordNameSheet(kind: .food, name: item?.name ?? "", spoons: item?.spoons, recent: recentNames,
+                            remove: remove) { name, spoons in
+                if let item, let index = draft.solids.items.firstIndex(where: { $0.id == item.id }) {
+                    draft.solids.items[index] = SolidsFood(id: item.id, name: name, spoons: spoons)
+                } else {
+                    draft.solids.items.append(SolidsFood(name: name, spoons: spoons))
+                }
+                draft.foodName = draft.solids.namesSummary
+            }
         }
     }
 
-    private func spoonBinding(_ index: Int) -> Binding<Double?> {
-        Binding(
-            get: { draft.solids.items.indices.contains(index) ? draft.solids.items[index].spoons : nil },
-            set: { draft.solids.items[index].spoons = $0 }
-        )
+    private func removeFood(_ id: UUID) {
+        draft.solids.items.removeAll { $0.id == id }
+        draft.foodName = draft.solids.namesSummary
     }
 
     private var diaperFields: some View {
@@ -437,11 +514,12 @@ struct EventEditorView: View {
     private var medicineFields: some View {
         Section {
             TimeValueRow(title: UICopy.t(.time, language), date: $draft.startDate)
-            TextField(UICopy.t(.medicine, language), text: $draft.medicineName,
-                      prompt: Text(UICopy.t(.medicine, language)).foregroundColor(.secondary))
-                .textInputAutocapitalization(.words)
-                .frame(minHeight: 56)
-            recentNameMenu { draft.medicineName = $0 }
+            accessoryRow(
+                draft.medicineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? (language == .zh ? "选择或添加药品" : "Choose or add medication")
+                    : draft.medicineName,
+                identifier: "medicine-select"
+            ) { openAccessory(.medicine) }
             TextField(UICopy.t(.dose, language), text: $draft.dose,
                       prompt: Text(UICopy.t(.dose, language)).foregroundColor(.secondary))
                 .frame(minHeight: 56)
@@ -478,20 +556,24 @@ struct EventEditorView: View {
     private func seedNewRecordIfNeeded() {
         guard !seededFormula else { return }
         seededFormula = true
-        guard isManualNew else { return }
-        let events = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? []
         if draft.kind == .medicine || draft.kind == .solids {
-            var seen = Set<String>()
-            recentNames = Array(events.filter { $0.kind == draft.kind }
-                .sorted { ($0.startDate ?? .distantPast) > ($1.startDate ?? .distantPast) }
-                .compactMap { event -> String? in
-                    let rawName = draft.kind == .medicine ? event.medicineName : event.foodName
-                    let name = rawName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    guard !name.isEmpty, seen.insert(name.lowercased()).inserted else { return nil }
-                    return name
-                }
-                .prefix(12))
+            let request = LogEvent.requestAll(baby: baby, kinds: [draft.kind])
+            request.fetchLimit = 80
+            var seen: Set<String> = []
+            recentNames = Array(((try? context.fetch(request)) ?? []).flatMap { event -> [String] in
+                if draft.kind == .medicine { return [event.medicineName ?? ""] }
+                return SolidsDetail.reading(foodName: event.foodName, json: event.solidsDetail).items.map(\.name)
+            }.compactMap { text -> String? in
+                let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, seen.insert(name.lowercased()).inserted else { return nil }
+                return name
+            }.prefix(12))
         }
+        if !isManualNew {
+            normalizeFoodDraft()
+            return
+        }
+        let events = (try? context.fetch(LogEvent.requestAll(baby: baby))) ?? []
         switch target {
         case .edit, .seeded:
             return
@@ -519,20 +601,18 @@ struct EventEditorView: View {
                 draft = RecordDefaults.newDraft(kind: card.eventKind, events: events, now: .now, formulaBaby: baby)
             }
         }
+        normalizeFoodDraft()
+        if draft.kind == .vaccine, draft.activityName.isEmpty, draft.vaccineDoseID == nil,
+           let next = VaccineRecordChoices.next(for: baby, events: events, language: language) {
+            draft.activityName = next.name
+            draft.vaccineDoseID = next.doseID
+        }
     }
 
-    @ViewBuilder
-    private func recentNameMenu(select: @escaping (String) -> Void) -> some View {
-        if !recentNames.isEmpty {
-            Menu {
-                ForEach(recentNames, id: \.self) { name in
-                    Button(name) { select(name) }
-                }
-            } label: {
-                Label(language == .zh ? "最近用过" : "Recent names", systemImage: "clock.arrow.circlepath")
-            }
-            .accessibilityIdentifier("record-recent-names")
-        }
+    private func normalizeFoodDraft() {
+        guard draft.kind == .solids, draft.solids.items.isEmpty else { return }
+        let legacy = draft.foodName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !legacy.isEmpty { draft.solids.items = [SolidsFood(name: legacy)] }
     }
 
     // MARK: Bindings
@@ -559,13 +639,6 @@ struct EventEditorView: View {
                     draft.endDate = max(Date.now, draft.startDate.addingTimeInterval(60))
                 }
             }
-        )
-    }
-
-    private var endDateBinding: Binding<Date> {
-        Binding(
-            get: { draft.endDate ?? draft.startDate },
-            set: { draft.endDate = $0 }
         )
     }
 
@@ -806,6 +879,7 @@ private struct InlineAmountEditor: View {
     let amountLabel: String?
     let onInput: () -> Void
     @Environment(\.uiLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var amountTextSize: CGFloat = 40
     @State private var text = ""
     @FocusState private var focused: Bool
@@ -817,7 +891,10 @@ private struct InlineAmountEditor: View {
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("formula-amount-label")
             }
-            HStack(spacing: 4) {
+            let amountLayout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 4))
+            amountLayout {
                 TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
                     .font(.system(size: max(40, amountTextSize), weight: .semibold, design: .rounded))
@@ -826,66 +903,77 @@ private struct InlineAmountEditor: View {
                     .focused($focused)
                     .frame(minWidth: 56, minHeight: 56)
                     .accessibilityIdentifier("bottle-amount")
-                Button {
-                    apply(0)
-                    focused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(text.isEmpty)
-                .opacity(text.isEmpty ? 0 : 1)
-                .accessibilityHidden(text.isEmpty)
-                .accessibilityIdentifier("bottle-amount-clear")
-                .accessibilityLabel(language == .zh ? "清空奶量" : "Clear amount")
-                Menu {
-                    ForEach(VolumeUnit.allCases) { choice in
-                        Button {
-                            unit = choice
-                        } label: {
-                            if unit == choice {
-                                Label(choice.label(language), systemImage: "checkmark")
-                            } else {
-                                Text(choice.label(language))
+                HStack(spacing: 4) {
+                    Button {
+                        apply(0)
+                        focused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(text.isEmpty)
+                    .opacity(text.isEmpty ? 0 : 1)
+                    .accessibilityHidden(text.isEmpty)
+                    .accessibilityIdentifier("bottle-amount-clear")
+                    .accessibilityLabel(language == .zh ? "清空奶量" : "Clear amount")
+                    Menu {
+                        ForEach(VolumeUnit.allCases) { choice in
+                            Button {
+                                unit = choice
+                            } label: {
+                                if unit == choice {
+                                    Label(choice.label(language), systemImage: "checkmark")
+                                } else {
+                                    Text(choice.label(language))
+                                }
                             }
+                            .accessibilityIdentifier("bottle-unit-\(choice.rawValue)")
                         }
-                        .accessibilityIdentifier("bottle-unit-\(choice.rawValue)")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(unit.symbol).font(.subheadline.weight(.medium))
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(unit.symbol).font(.subheadline.weight(.medium))
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("bottle-unit")
-                .accessibilityLabel(language == .zh ? "单位：\(unit.symbol)" : "Unit: \(unit.symbol)")
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("bottle-unit")
+                    .accessibilityLabel(language == .zh ? "单位：\(unit.symbol)" : "Unit: \(unit.symbol)")
 
-                if amountLabel != nil {
-                    stepButton(delta: -10, icon: "chevron.down", identifier: "bottle-amount-down")
-                    stepButton(delta: 10, icon: "chevron.up", identifier: "bottle-amount-up")
+                    if amountLabel != nil {
+                        stepButton(delta: -10, icon: "chevron.down", identifier: "bottle-amount-down")
+                        stepButton(delta: 10, icon: "chevron.up", identifier: "bottle-amount-up")
+                    }
                 }
             }
             if !shortcuts.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 6), count: 4), spacing: 6) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 4),
+                                             count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 0) {
                     ForEach(shortcuts, id: \.self) { amount in
                         Button {
                             apply(amount)
                         } label: {
                             Text(formatted(amount))
-                                .font(.subheadline.weight(.semibold))
+                                .font(.footnote.weight(milliliters == amount ? .semibold : .regular))
                                 .monospacedDigit()
+                                .foregroundStyle(milliliters == amount ? Color.accentColor : Color.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background {
+                                    if milliliters == amount {
+                                        Capsule().fill(Color.accentColor.opacity(0.10))
+                                    }
+                                }
                                 .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.bordered)
-                        .tint(milliliters == amount ? .accentColor : .secondary)
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("bottle-preset-\(Int(amount))")
                         .accessibilityLabel(unit.format(milliliters: amount))
                         .accessibilityAddTraits(milliliters == amount ? .isSelected : [])
