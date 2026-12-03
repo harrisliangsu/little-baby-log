@@ -1601,8 +1601,8 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(breast.exists)
         let breastWasOn = breast.value as? String == "1"
         shot("review-02b-home-cards")
-        setSwitch(sleep, on: false)
-        setSwitch(breast, on: false)
+        setHomeCardSwitch(sleep, on: false)
+        setHomeCardSwitch(breast, on: false)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.buttons["summary-sleep"].exists)
@@ -1629,9 +1629,9 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(reveal("home-cards-config", swiping: .down))
         app.buttons["home-cards-config"].tap()
         XCTAssertTrue(sleep.waitForExistence(timeout: 4))
-        XCTAssertEqual(sleep.value as? String, "0")
-        setSwitch(breast, on: breastWasOn)
-        setSwitch(sleep, on: true)
+        assertHomeCardSwitchValue(sleep, on: false)
+        setHomeCardSwitch(breast, on: breastWasOn)
+        setHomeCardSwitch(sleep, on: true)
         app.buttons["home-cards-done"].tap()
         XCTAssertTrue(app.buttons["home-cards-done"].waitForNonExistence(timeout: 4))
         XCTAssertTrue(reveal("summary-sleep", swiping: .up))
@@ -1795,6 +1795,27 @@ final class SmokeUITests: XCTestCase {
         control.tap()
         ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: control)
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 4), .completed, "switch stayed \(control.value ?? "nil")")
+    }
+
+    /// Home Cards usually expose the full settings row as the switch AX frame.
+    /// The visual track is centered about 44 points from that row's trailing edge.
+    private func setHomeCardSwitch(_ control: XCUIElement, on: Bool) {
+        if control.value as? String == (on ? "1" : "0") { return }
+        let width = control.frame.width
+        XCTAssertGreaterThan(width, 0, "Home Card switch has no frame")
+        guard width > 0 else { return }
+        let x = width > 100 ? 1 - 44 / width : 0.5
+        control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        // A slow AX query isn't a missed tap. A second tap may undo the first.
+        assertHomeCardSwitchValue(control, on: on)
+    }
+
+    private func assertHomeCardSwitchValue(_ control: XCUIElement, on: Bool) {
+        let wanted = on ? "1" : "0"
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: control)
+        if XCTWaiter().wait(for: [ready], timeout: 15) != .completed {
+            XCTAssertEqual(control.value as? String, wanted, "Home Card switch did not settle at \(wanted)")
+        }
     }
 
     /// A tall form keeps the wheel below the first screen. Scroll until it is in the tree.
