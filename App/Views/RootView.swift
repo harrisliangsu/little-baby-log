@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreData
 import BabyLogKit
+import os
 
 private struct RequestBabySwitchKey: EnvironmentKey {
     static let defaultValue: @MainActor (UUID) -> Void = { _ in }
@@ -47,7 +48,10 @@ struct RootView: View {
                     Text(error.localizedDescription)
                 }
             } else if let baby = selectedBaby {
-                MainTabView(baby: baby, link: linkBinding(for: baby.uuid))
+                // Read the route in the parent body so changes invalidate the mounted tab.
+                // A closure-backed binding that reads state later can miss a cold-launch update.
+                let route = pendingLink
+                MainTabView(baby: baby, link: linkBinding(for: baby.uuid, snapshot: route))
                     .environment(\.requestBabySwitch, requestBabySwitch)
                     .environmentObject(desk)
                     .environmentObject(voice)
@@ -128,12 +132,12 @@ struct RootView: View {
         return allowed
     }
 
-    private func linkBinding(for baby: UUID?) -> Binding<DeepLink?> {
+    private func linkBinding(for baby: UUID?, snapshot: BabySwitch.RoutedLink?) -> Binding<DeepLink?> {
         Binding(
-            get: { pendingLink?.link(for: baby) },
+            get: { snapshot?.link(for: baby) },
             set: { newLink in
-                // The outgoing Today view must neither open nor clear the incoming baby's link.
-                if newLink == nil, pendingLink?.link(for: baby) != nil {
+                // An outgoing view cannot consume a newer request or another baby's link.
+                if newLink == nil, snapshot?.link(for: baby) != nil, pendingLink == snapshot {
                     pendingLink = nil
                 }
             }
@@ -154,6 +158,11 @@ struct RootView: View {
 
         showMissingBaby = false
         pendingLink = BabySwitch.RoutedLink(link: link, owner: id)
+        #if DEBUG && targetEnvironment(simulator)
+        if case .timeline = link {
+            Logger(subsystem: "app.littlebabylog", category: "reminders").notice("Foreground reminder routed into the selected tab")
+        }
+        #endif
         if id != selectedBaby?.uuid { selectedBabyID = id.uuidString }
     }
 }

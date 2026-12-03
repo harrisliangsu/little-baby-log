@@ -217,6 +217,12 @@ jobs:
               --predicate 'subsystem == "app.littlebabylog" AND category == "reminders" AND eventMessage BEGINSWITH "Foreground reminder routed"' \
               > artifacts/reminder-entry.log 2>&1 || true
             cat artifacts/reminder-entry.log
+            xcrun simctl spawn "$UDID" log show --last 2h --style compact \
+              --predicate '(process == "SpringBoard" OR process == "runningboardd" OR process == "ReportCrash") AND eventMessage CONTAINS "com.harrisliangsu.littlebabylog"' \
+              > artifacts/reminder-process.log 2>&1 || true
+            (find "$HOME/Library/Logs/DiagnosticReports" "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/Logs/CrashReporter" \
+              -type f \( -name 'LittleBabyLog*.ips' -o -name 'LittleBabyLog*.crash' \) \
+              -exec cp {} artifacts/ \; ) 2>/dev/null || true
           fi
           find artifacts -type f | head -100
 

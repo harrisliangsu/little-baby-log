@@ -27,7 +27,8 @@ final class ExternalEntryUITests: XCTestCase {
         if title.exists && title.isHittable { title.tap() } else { banner.tap() }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45))
         // The notification response may arrive well after the app first appears on a loaded runner.
-        XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 90), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 90),
+                      "App state: \(app.state.rawValue)\n\(app.debugDescription)")
         XCTAssertTrue(app.navigationBars["小便"].exists)
         XCTAssertFalse(app.buttons["save-entry"].exists)
         let image = XCTAttachment(screenshot: app.screenshot())

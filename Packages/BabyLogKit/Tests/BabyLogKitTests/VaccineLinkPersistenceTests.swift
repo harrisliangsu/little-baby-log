@@ -47,9 +47,14 @@ struct VaccineLinkPersistenceTests {
             return
         }
         #expect(file.rows.first { $0.field.kind == .vaccine }?.field.vaccineDoseID == "nip.hepb.1")
+        let addedColumns = CSVExporter.columns.count - CSVExporter.identityColumns.count
         let oldExport = native.components(separatedBy: "\r\n").map { line in
-            guard let last = line.lastIndex(of: ",") else { return line }
-            return String(line[..<last])
+            var prefix = line[...]
+            for _ in 0..<addedColumns {
+                guard let last = prefix.lastIndex(of: ",") else { return line }
+                prefix = prefix[..<last]
+            }
+            return String(prefix)
         }.joined(separator: "\r\n")
         guard case .schema(let oldFile) = ImportIntake.openOrdinary(data: Data(oldExport.utf8),
                                                                    filename: "previous.csv") else {
