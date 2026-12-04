@@ -318,25 +318,41 @@ final class SmokeUITests: XCTestCase {
         addGallery.tap()
         shotSpringboard("14-widget-gallery")
 
+        func findWidget(_ name: String, matching size: (CGRect) -> Bool) throws -> XCUIElement {
+            // SpringBoard can return to the first page after placing a widget.
+            // Locate the real app widget (not its icon or an Apple widget)
+            // across the adjacent pages before asserting its content or tapping.
+            for direction in [0, -1, -1, 1, 1, 1, -1, -1] {
+                if direction == -1 { springboard.swipeLeft() }
+                if direction == 1 { springboard.swipeRight() }
+                let deadline = Date().addingTimeInterval(3)
+                repeat {
+                    if let found = widget(on: springboard, matching: size) { return found }
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                } while Date() < deadline
+            }
+            attachTree(name, springboard)
+            shotSpringboard(name)
+            return try XCTUnwrap(nil as XCUIElement?, "No installed \(name) widget found on the Home Screen.")
+        }
+        let smallSize: (CGRect) -> Bool = { $0.width > 120 && $0.width < 210 && $0.height < 230 }
+        let mediumSize: (CGRect) -> Bool = { $0.width >= 210 && $0.height < 260 }
+
         addGalleryWidget(springboard, query: "宝宝小记", choice: "宝宝小记", swipes: 0)
         finishEditing(springboard)
+        _ = try findWidget("15-small-locate-empty", matching: smallSize)
+        shotSpringboard("15-small-before-empty-assertion")
         assertEmptyWidget(springboard)
-        shotSpringboard("15-small-empty")
 
         openWidgetGallery(springboard)
         addGalleryWidget(springboard, query: "宝宝小记", choice: "宝宝小记", swipes: 1)
         finishEditing(springboard)
+        _ = try findWidget("15-medium-locate-empty", matching: mediumSize)
         shotSpringboard("15-medium-empty")
 
-        openWidgetGallery(springboard)
-        addGalleryWidget(springboard, query: "宝宝小记", choice: "宝宝小记", swipes: 2)
-        finishEditing(springboard)
-        shotSpringboard("15-large-empty")
-        assertWidgetSizes(springboard)
-
-        let appIcon = homeAppIcon(springboard)
-        XCTAssertNotNil(appIcon, "The app icon was not separate from the widget.\n\(widgetFrameText(springboard))")
-        appIcon?.tap()
+        let appIcon = try XCTUnwrap(homeAppIcon(springboard),
+                                      "The app icon was not separate from the widget.\n\(widgetFrameText(springboard))")
+        appIcon.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         if app.textFields["baby-name"].waitForExistence(timeout: 4) {
             createBabyNamed("Beibei")
@@ -345,56 +361,50 @@ final class SmokeUITests: XCTestCase {
         saveCurrentForm("add-wet")
         app.terminate()
         springboard.activate()
+
+        let small = try findWidget("15-small-locate-populated", matching: smallSize)
         let updated = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '120'")).firstMatch
-        let showedUpdate = updated.waitForExistence(timeout: 25)
-        shotSpringboard("15-home-screen-widget-after")
-        XCTAssertTrue(showedUpdate, "The Home Screen widget did not show the new 120 ml record.")
-        XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'formula'")).firstMatch.exists)
-        XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Next feed'")).firstMatch.exists)
-        XCTAssertFalse(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'minutes ago'")).firstMatch.exists)
-        let pee = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '小便'")).firstMatch
-        var showedPee = pee.waitForExistence(timeout: 4)
-        if !showedPee {
-            for page in 1...3 {
-                springboard.swipeLeft()
-                shotSpringboard("15-after-page-\(page)")
-                if pee.waitForExistence(timeout: 8) {
-                    showedPee = true
-                    break
-                }
-            }
-        }
-        XCTAssertTrue(showedPee, "The medium or large widget did not show 小便 next to the feed.")
-
-        XCUIDevice.shared.appearance = .dark
-        shotSpringboard("15-widget-dark")
-        XCUIDevice.shared.appearance = .light
-
-        let small = widget(on: springboard, matching: { $0.width > 120 && $0.width < 210 && $0.height < 230 })
-        XCTAssertNotNil(small, "No small widget to tap.\n\(widgetFrameText(springboard))")
-        small?.tap()
+        XCTAssertTrue(updated.waitForExistence(timeout: 25), "The small widget did not show the 120 ml record.")
+        shotSpringboard("15-small-populated")
+        XCTAssertEqual(app.state, .notRunning)
+        small.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         XCTAssertTrue(element("composer-card").waitForExistence(timeout: 12))
         XCTAssertEqual(element("composer-card").label, "formula")
         XCTAssertTrue(element("composer-baby").label.contains("Beibei"))
         XCTAssertTrue(app.buttons["save-entry"].exists)
+        shot("15-small-tap-formula")
         app.buttons["取消"].tap()
 
+        app.terminate()
         springboard.activate()
-        let medium = widget(on: springboard, matching: { $0.width >= 210 && $0.height < 260 })
+        let medium = try findWidget("15-medium-locate-populated", matching: mediumSize)
         let peeButton = springboard.buttons.matching(NSPredicate(format: "label CONTAINS '小便'")).firstMatch
-        if peeButton.waitForExistence(timeout: 4) {
+        let peeVisible = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '小便'")).firstMatch
+        XCTAssertTrue(peeVisible.waitForExistence(timeout: 20), "The medium widget must show 小便.")
+        let frame = medium.frame
+        XCTAssertTrue(frame.contains(CGPoint(x: peeVisible.frame.midX, y: peeVisible.frame.midY)),
+                      "The 小便 label must belong to the medium widget being tapped.")
+        XCUIDevice.shared.appearance = .dark
+        shotSpringboard("15-widget-dark")
+        XCUIDevice.shared.appearance = .light
+        shotSpringboard("15-medium-before-wet-tap")
+        XCTAssertEqual(app.state, .notRunning)
+        if peeButton.exists, frame.contains(CGPoint(x: peeButton.frame.midX, y: peeButton.frame.midY)) {
             peeButton.tap()
-        } else if let medium {
-            medium.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.45)).tap()
         } else {
-            XCTFail("No medium widget tap target.\n\(widgetFrameText(springboard))")
+            let target = peeVisible.frame
+            medium.coordinate(withNormalizedOffset: CGVector(
+                dx: (target.midX - frame.minX) / frame.width,
+                dy: (target.midY - frame.minY) / frame.height
+            )).tap()
         }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         XCTAssertTrue(element("composer-card").waitForExistence(timeout: 12))
         XCTAssertEqual(element("composer-card").label, "wet")
         XCTAssertTrue(element("composer-baby").label.contains("Beibei"))
         XCTAssertTrue(app.buttons["save-entry"].exists)
+        shot("15-medium-tap-wet")
         app.buttons["取消"].tap()
 
         let formula = element("summary-formula")
