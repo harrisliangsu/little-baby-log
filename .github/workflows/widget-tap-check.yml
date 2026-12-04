@@ -1,0 +1,128 @@
+name: iOS Home Screen widget check
+
+# Isolated check of the released app source. No distribution job or credentials.
+on:
+  push:
+    branches: [check/home-screen-widget-1.1.14]
+
+permissions:
+  contents: read
+
+jobs:
+  widget:
+    name: Actual Home Screen widget taps
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    env:
+      TEST_RUNNER_LBL_HOME_SCREEN_WIDGET: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: |
+          if [ -d /Applications/Xcode_26.6.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          elif [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+          uname -m
+          xcrun simctl list devices available
+
+      - name: XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Choose simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          DEVICES=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-26-5", [])
+          for device in devices:
+              if device.get("isAvailable"):
+                  print("{} ({})".format(device["name"], device["udid"]))
+          ')
+          NAME=""
+          for candidate in "iPhone 16" "iPhone 17" "iPhone 15"; do
+            if grep -F "$candidate (" >/dev/null <<< "$DEVICES"; then
+              NAME="$candidate"
+              break
+            fi
+          done
+          if [ -z "$NAME" ]; then
+            echo "No known iPhone simulator. Available devices:"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          LINE=$(grep -m 1 -F "$NAME (" <<< "$DEVICES")
+          UDID=$(printf '%s\n' "$LINE" | sed -E 's/.*\(([0-9A-Fa-f-]+)\).*/\1/')
+          test -n "$UDID"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Using $NAME $UDID"
+
+      - name: Install and tap widgets in SpringBoard
+        run: |
+          set -euo pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
+          DERIVED="$RUNNER_TEMP/Derived"
+          xcodebuild build-for-testing \
+            -project LittleBabyLog.xcodeproj \
+            -scheme LittleBabyLog \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$DERIVED" \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance light
+          APP=$(find "$DERIVED/Build/Products" -type d -name 'LittleBabyLog.app' | head -1)
+          test -d "$APP"
+          xcrun simctl install "$UDID" "$APP"
+          # The gallery stays empty, including system widgets, until chronod has scanned the new extension.
+          xcrun simctl launch "$UDID" com.harrisliangsu.littlebabylog || true
+          sleep 5
+          xcrun simctl terminate "$UDID" com.harrisliangsu.littlebabylog || true
+          # system/com.apple.chronod is the wrong domain. The simulator says to use the user one.
+          xcrun simctl spawn "$UDID" launchctl kickstart -k user/foreground/com.apple.chronod || true
+          sleep 3
+          xcode_test() {
+            xcodebuild test-without-building \
+              -project LittleBabyLog.xcodeproj \
+              -scheme LittleBabyLog \
+              -destination "platform=iOS Simulator,id=$UDID" \
+              -derivedDataPath "$DERIVED" \
+              "$@" \
+              CODE_SIGN_IDENTITY=- \
+              CODE_SIGNING_ALLOWED=YES \
+              CODE_SIGNING_REQUIRED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES
+          }
+          xcode_test -parallel-testing-enabled NO \
+            -only-testing:LittleBabyLogUITests/SmokeUITests/testAddHomeScreenWidget \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 1200 \
+            -maximum-test-execution-time-allowance 1200 \
+            -resultBundlePath "$RUNNER_TEMP/WidgetTaps.xcresult" \
+            | tee "$RUNNER_TEMP/widget-test.log"
+          grep -F "testAddHomeScreenWidget]' passed" "$RUNNER_TEMP/widget-test.log"
+
+      - name: Export widget test evidence
+        if: always()
+        run: |
+          mkdir -p evidence
+          cp "$RUNNER_TEMP/widget-test.log" evidence/ || true
+          if [ -d "$RUNNER_TEMP/WidgetTaps.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/WidgetTaps.xcresult" --output-path evidence/screenshots || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: home-screen-widget-tap-evidence
+          path: evidence
+          retention-days: 7
