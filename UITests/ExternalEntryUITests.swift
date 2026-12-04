@@ -1,3 +1,4 @@
+import Vision
 import XCTest
 
 /// Exercise Launch Services rather than an in-app shortcut. The separate, optional gallery
@@ -85,27 +86,67 @@ final class ExternalEntryUITests: XCTestCase {
                 dy: (point.y - bounds.minY) / bounds.height
             ))
         }
-        // iOS may consume the first tap to expand a group. Reacquire the
-        // fixture's full row before tapping again; its position can change.
+        // On this simulator SpringBoard can reveal Open for about three
+        // seconds, without exposing it as a hittable AX button. Confirm the
+        // visible label and fixture title on the same row before tapping it.
+        func tapVisibleOpen(near rect: CGRect, in bounds: CGRect) -> Bool {
+            let deadline = Date().addingTimeInterval(2.4)
+            let normalizedY = (rect.midY - bounds.minY) / bounds.height
+            let lowerY = max(0, 1 - normalizedY - 0.06)
+            let upperY = min(1, 1 - normalizedY + 0.095)
+            repeat {
+                let screenshot = XCUIScreen.main.screenshot()
+                guard let image = screenshot.image.cgImage else { return false }
+                let imageHeight = CGFloat(image.height)
+                let strip = CGRect(x: 0, y: (1 - upperY) * imageHeight,
+                                   width: CGFloat(image.width), height: (upperY - lowerY) * imageHeight).integral
+                guard let cropped = image.cropping(to: strip) else { return false }
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .fast
+                request.recognitionLanguages = ["en-US"]
+                request.usesLanguageCorrection = false
+                let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
+                if (try? handler.perform([request])) != nil, let matches = request.results {
+                    let action = matches.first { match in
+                        guard let label = match.topCandidates(1).first?.string else { return false }
+                        return label == "Open" && (0.04...0.24).contains(match.boundingBox.midX)
+                    }
+                    if let action, matches.contains(where: { match in
+                        guard let label = match.topCandidates(1).first?.string else { return false }
+                        return label.contains(fixtureTitle)
+                            && match.boundingBox.minX > action.boundingBox.maxX
+                            && abs(match.boundingBox.midY - action.boundingBox.midY) * strip.height / imageHeight < 0.04
+                    }) {
+                        let center = CGPoint(
+                            x: bounds.minX + action.boundingBox.midX * bounds.width,
+                            y: bounds.minY + (strip.minY + (1 - action.boundingBox.midY) * strip.height) / imageHeight * bounds.height
+                        )
+                        screenCoordinate(center, in: bounds).tap()
+                        let proof = XCTAttachment(screenshot: screenshot)
+                        proof.name = "notification-center-open-action"
+                        proof.lifetime = .keepAlways
+                        add(proof)
+                        return true
+                    }
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            } while Date() < deadline
+            return false
+        }
+
+        // The first tap may expand a group. Find the same full fixture row
+        // again for each attempt; do not reuse its earlier position.
         XCTAssertEqual(app.state, .notRunning, "The tap must start a terminated app")
         var tapped = false
         for _ in 0..<3 {
             if app.state == .runningForeground { break }
-            if tapped {
-                let systemOpen = springboard.buttons.matching(NSPredicate(
-                    format: "label IN %@", ["Open", "打开", "打開"]
-                )).firstMatch
-                if systemOpen.exists && systemOpen.isHittable {
-                    systemOpen.tap()
-                    break
-                }
-            }
             guard let rect = stableNotificationRect(timeout: tapped ? 8 : 25) else { break }
             let bounds = springboard.frame
             guard bounds.contains(rect) else { break }
             screenCoordinate(CGPoint(x: rect.midX, y: rect.midY), in: bounds).tap()
             tapped = true
-            if app.wait(for: .runningForeground, timeout: 6) { break }
+            if tapVisibleOpen(near: rect, in: bounds) { break }
+            if app.wait(for: .runningForeground, timeout: 2) { break }
         }
         XCTAssertTrue(tapped, "The exact delivered notification must be stable in Notification Center.")
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45), "The real notification did not open the app")
