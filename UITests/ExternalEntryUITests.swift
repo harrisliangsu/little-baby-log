@@ -3,7 +3,7 @@ import XCTest
 /// Exercise Launch Services rather than an in-app shortcut. The separate, optional gallery
 /// test covers installing/tapping a real widget; these tests always exercise its actual URL.
 final class ExternalEntryUITests: XCTestCase {
-    func testDeliveredReminderColdLaunchShowsScopedTimelineWithoutCrash() {
+    func testDeliveredReminderColdLaunchShowsScopedTimelineWithoutCrash() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-lbl-ui-reset", "-lblSeedHistory", "-lbl-language", "zh-Hans", "-cloudSyncEnabled", "NO", "-lblUITestReminderTap"]
@@ -35,27 +35,51 @@ final class ExternalEntryUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launchArguments = [] // SpringBoard should open the existing store, not repeat setup.
-        // Banners can vanish between an accessibility snapshot and its hit test
-        // on a busy simulator. The same real delivery stays in Notification
-        // Center. Open it after the 60-second trigger, then tap the visible
-        // notification without asking AX for the nested title's activation point.
-        Thread.sleep(forTimeInterval: 65)
-        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.001))
-        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.72))
+        // Do not tap a transient top banner: if it vanishes between AX lookup
+        // and injection, the tap can open an unrelated Home Screen icon.
+        // Let the 60-second delivery and its banner finish before opening the
+        // persistent Notification Center.
+        Thread.sleep(forTimeInterval: 82)
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.001))
+        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.76))
         top.press(forDuration: 0.05, thenDragTo: bottom)
-        let title = springboard.staticTexts["Baby Log routing test"].firstMatch
+        let fixtureTitle = "Baby Log routing test"
         let body = springboard.staticTexts["Open the wet diaper timeline"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 45), "iOS must actually deliver the notification")
-        XCTAssertTrue(body.waitForExistence(timeout: 15), "The real notification body must be present")
+        let title = springboard.staticTexts[fixtureTitle].firstMatch
+        let row = springboard.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "ListCell", fixtureTitle
+        )).firstMatch
 
-        func visibleNotificationBody() -> CGRect {
+        func notificationRect() -> CGRect? {
             let bounds = springboard.frame
-            let rect = body.frame.intersection(bounds)
-            XCTAssertFalse(rect.isNull, "The notification body must be visible on screen")
-            XCTAssertGreaterThan(rect.width, 4)
-            XCTAssertGreaterThan(rect.height, 4)
-            XCTAssertLessThan(rect.height, bounds.height * 0.65, "Do not tap the containing screen")
-            return rect
+            let candidates = [body, row, title]
+            for candidate in candidates where candidate.exists {
+                let rect = candidate.frame.intersection(bounds)
+                // Notification Center places this fresh notification below the
+                // lock-screen header; the fleeting banner is at the very top.
+                if !rect.isNull && rect.width > 4 && rect.height > 4 &&
+                    rect.height < bounds.height * 0.25 &&
+                    rect.midY > bounds.minY + bounds.height * 0.25 {
+                    return rect
+                }
+            }
+            return nil
+        }
+
+        func stableNotificationRect(timeout: TimeInterval) -> CGRect? {
+            let deadline = Date().addingTimeInterval(timeout)
+            var previous: CGRect?
+            repeat {
+                if let rect = notificationRect() {
+                    if let previous, abs(previous.midY - rect.midY) < 2,
+                       abs(previous.midX - rect.midX) < 2 { return rect }
+                    previous = rect
+                } else {
+                    previous = nil
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            } while Date() < deadline
+            return nil
         }
 
         func screenCoordinate(_ point: CGPoint, in bounds: CGRect) -> XCUICoordinate {
@@ -73,16 +97,17 @@ final class ExternalEntryUITests: XCTestCase {
         }
 
         XCTAssertEqual(app.state, .notRunning, "The tap must start a terminated app")
-        let initialBody = visibleNotificationBody()
+        let initialBody = try XCTUnwrap(stableNotificationRect(timeout: 25),
+                                      "The exact delivered notification must be stable in Notification Center.")
         let stackedY = initialBody.midY
         screenCoordinate(CGPoint(x: initialBody.midX, y: stackedY), in: springboard.frame).tap()
         if !app.wait(for: .runningForeground, timeout: 8) {
-            XCTAssertTrue(body.exists && title.exists, "The notification disappeared without opening the app")
             let open = openAction()
             if !open.exists {
                 // The same still-visible notification is the swipe target, never
                 // an unrelated notification or the home-screen app icon.
-                let rect = visibleNotificationBody()
+                let rect = try XCTUnwrap(stableNotificationRect(timeout: 12),
+                                         "The same notification must still be visible before swiping.")
                 let bounds = springboard.frame
                 let start = CGPoint(x: rect.midX, y: rect.midY)
                 let finish = CGPoint(x: min(start.x + bounds.width * 0.26, bounds.maxX - 4), y: start.y)
