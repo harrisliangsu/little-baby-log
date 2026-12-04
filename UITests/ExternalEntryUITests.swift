@@ -44,26 +44,23 @@ final class ExternalEntryUITests: XCTestCase {
         let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.76))
         top.press(forDuration: 0.05, thenDragTo: bottom)
         let fixtureTitle = "Baby Log routing test"
-        let body = springboard.staticTexts["Open the wet diaper timeline"].firstMatch
-        let title = springboard.staticTexts[fixtureTitle].firstMatch
+        let fixtureBody = "Open the wet diaper timeline"
         let row = springboard.buttons.matching(NSPredicate(
-            format: "identifier == %@ AND label CONTAINS %@", "ListCell", fixtureTitle
+            format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
+            "ListCell", fixtureTitle, fixtureBody
         )).firstMatch
 
         func notificationRect() -> CGRect? {
             let bounds = springboard.frame
-            let candidates = [body, row, title]
-            for candidate in candidates where candidate.exists {
-                let rect = candidate.frame.intersection(bounds)
-                // Notification Center places this fresh notification below the
-                // lock-screen header; the fleeting banner is at the very top.
-                if !rect.isNull && rect.width > 4 && rect.height > 4 &&
-                    rect.height < bounds.height * 0.25 &&
-                    rect.midY > bounds.minY + bounds.height * 0.25 {
-                    return rect
-                }
-            }
-            return nil
+            guard row.exists else { return nil }
+            let rect = row.frame
+            // Restrict taps to a fully visible, persistent Notification Center
+            // row for this exact fixture, not its independently animated text.
+            guard !rect.isNull, bounds.contains(rect),
+                  rect.width > bounds.width * 0.5, rect.height >= 40,
+                  rect.height < bounds.height * 0.25,
+                  rect.minY > bounds.minY + bounds.height * 0.25 else { return nil }
+            return rect
         }
 
         func stableNotificationRect(timeout: TimeInterval) -> CGRect? {
@@ -88,44 +85,29 @@ final class ExternalEntryUITests: XCTestCase {
                 dy: (point.y - bounds.minY) / bounds.height
             ))
         }
-        // iOS 26 can expand the stack and then hint a side swipe when a
-        // notification is tapped. Reveal its real system Open action explicitly.
-        func openAction() -> XCUIElement {
-            springboard.buttons.matching(NSPredicate(
-                format: "label IN %@", ["Open", "打开", "打開"]
-            )).firstMatch
-        }
-
+        // iOS may consume the first tap to expand a group. Reacquire the
+        // fixture's full row before tapping again; its position can change.
         XCTAssertEqual(app.state, .notRunning, "The tap must start a terminated app")
-        let initialBody = try XCTUnwrap(stableNotificationRect(timeout: 25),
-                                      "The exact delivered notification must be stable in Notification Center.")
-        let stackedY = initialBody.midY
-        screenCoordinate(CGPoint(x: initialBody.midX, y: stackedY), in: springboard.frame).tap()
-        if !app.wait(for: .runningForeground, timeout: 8) {
-            let open = openAction()
-            if !open.exists {
-                // The same still-visible notification is the swipe target, never
-                // an unrelated notification or the home-screen app icon.
-                let rect = try XCTUnwrap(stableNotificationRect(timeout: 12),
-                                         "The same notification must still be visible before swiping.")
-                let bounds = springboard.frame
-                let start = CGPoint(x: rect.midX, y: rect.midY)
-                let finish = CGPoint(x: min(start.x + bounds.width * 0.26, bounds.maxX - 4), y: start.y)
-                XCTAssertGreaterThan(finish.x - start.x, bounds.width * 0.15)
-                // Use two independently anchored points. Chaining withOffset on
-                // a coordinate can resolve the endpoint relative to the screen
-                // origin rather than the positioned start on some test runners.
-                screenCoordinate(start, in: bounds).press(forDuration: 0.05,
-                    thenDragTo: screenCoordinate(finish, in: bounds))
+        var tapped = false
+        for _ in 0..<3 {
+            if app.state == .runningForeground { break }
+            if tapped {
+                let systemOpen = springboard.buttons.matching(NSPredicate(
+                    format: "label IN %@", ["Open", "打开", "打開"]
+                )).firstMatch
+                if systemOpen.exists && systemOpen.isHittable {
+                    systemOpen.tap()
+                    break
+                }
             }
-            if !app.wait(for: .runningForeground, timeout: 5) {
-                let systemOpen = openAction()
-                XCTAssertTrue(systemOpen.waitForExistence(timeout: 12),
-                              "The notification's Open action was not offered. Initial Y: \(stackedY); \(springboard.debugDescription)")
-                XCTAssertEqual(app.state, .notRunning, "Showing Open must not start the app")
-                systemOpen.tap()
-            }
+            guard let rect = stableNotificationRect(timeout: tapped ? 8 : 25) else { break }
+            let bounds = springboard.frame
+            guard bounds.contains(rect) else { break }
+            screenCoordinate(CGPoint(x: rect.midX, y: rect.midY), in: bounds).tap()
+            tapped = true
+            if app.wait(for: .runningForeground, timeout: 6) { break }
         }
+        XCTAssertTrue(tapped, "The exact delivered notification must be stable in Notification Center.")
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45), "The real notification did not open the app")
         // The notification response may arrive well after the app first appears on a loaded runner.
         XCTAssertTrue(app.descendants(matching: .any)["timeline-total"].firstMatch.waitForExistence(timeout: 90),
