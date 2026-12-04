@@ -26,6 +26,8 @@ public struct ScopedDraftQueue<Draft> {
         })
     }
 
+    public mutating func discardAll(for babyID: UUID) { entries[babyID] = nil }
+
     public mutating func finish(_ item: Item, saved: Bool) {
         guard var queue = entries[item.babyID], queue.first?.id == item.id else { return }
         queue.removeFirst()

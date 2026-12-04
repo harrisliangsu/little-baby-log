@@ -48,16 +48,21 @@ final class ExternalEntryUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 45), "iOS must actually deliver the notification")
         XCTAssertTrue(body.waitForExistence(timeout: 15), "The real notification body must be present")
 
-        func notificationPoint() -> XCUICoordinate {
+        func visibleNotificationBody() -> CGRect {
             let bounds = springboard.frame
             let rect = body.frame.intersection(bounds)
             XCTAssertFalse(rect.isNull, "The notification body must be visible on screen")
             XCTAssertGreaterThan(rect.width, 4)
             XCTAssertGreaterThan(rect.height, 4)
             XCTAssertLessThan(rect.height, bounds.height * 0.65, "Do not tap the containing screen")
-            return springboard.coordinate(withNormalizedOffset: .zero).withOffset(
-                CGVector(dx: rect.midX - bounds.minX, dy: rect.midY - bounds.minY)
-            )
+            return rect
+        }
+
+        func screenCoordinate(_ point: CGPoint, in bounds: CGRect) -> XCUICoordinate {
+            springboard.coordinate(withNormalizedOffset: CGVector(
+                dx: (point.x - bounds.minX) / bounds.width,
+                dy: (point.y - bounds.minY) / bounds.height
+            ))
         }
         // iOS 26 can expand the stack and then hint a side swipe when a
         // notification is tapped. Reveal its real system Open action explicitly.
@@ -68,18 +73,25 @@ final class ExternalEntryUITests: XCTestCase {
         }
 
         XCTAssertEqual(app.state, .notRunning, "The tap must start a terminated app")
-        let stackedY = body.frame.midY
-        notificationPoint().tap()
+        let initialBody = visibleNotificationBody()
+        let stackedY = initialBody.midY
+        screenCoordinate(CGPoint(x: initialBody.midX, y: stackedY), in: springboard.frame).tap()
         if !app.wait(for: .runningForeground, timeout: 8) {
             XCTAssertTrue(body.exists && title.exists, "The notification disappeared without opening the app")
             let open = openAction()
             if !open.exists {
                 // The same still-visible notification is the swipe target, never
                 // an unrelated notification or the home-screen app icon.
-                let origin = notificationPoint()
-                origin.press(forDuration: 0.05, thenDragTo: origin.withOffset(
-                    CGVector(dx: springboard.frame.width * 0.26, dy: 0)
-                ))
+                let rect = visibleNotificationBody()
+                let bounds = springboard.frame
+                let start = CGPoint(x: rect.midX, y: rect.midY)
+                let finish = CGPoint(x: min(start.x + bounds.width * 0.26, bounds.maxX - 4), y: start.y)
+                XCTAssertGreaterThan(finish.x - start.x, bounds.width * 0.15)
+                // Use two independently anchored points. Chaining withOffset on
+                // a coordinate can resolve the endpoint relative to the screen
+                // origin rather than the positioned start on some test runners.
+                screenCoordinate(start, in: bounds).press(forDuration: 0.05,
+                    thenDragTo: screenCoordinate(finish, in: bounds))
             }
             if !app.wait(for: .runningForeground, timeout: 5) {
                 let systemOpen = openAction()

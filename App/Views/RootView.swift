@@ -26,7 +26,7 @@ struct RootView: View {
     @State private var showBlockedNavigation = false
     @State private var showMissingBaby = false
     @State private var onboardingError: String?
-    @StateObject private var desk = AIDesk()
+    @StateObject private var desk = AIDesk.shared
     @StateObject private var voice = VoiceSession()
     @StateObject private var activity = BabyActivity()
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue

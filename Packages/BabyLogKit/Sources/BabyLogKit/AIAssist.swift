@@ -117,7 +117,16 @@ public enum AITask: String, Codable, Sendable {
 }
 
 public struct AISendPreview: Equatable, Identifiable, Sendable {
-    public var id: String { host + task.rawValue + userText }
+    public var id: String {
+        let route = selection.map { $0.configuration.id.uuidString + ":" + $0.model + ":" + $0.depth.rawValue } ?? ""
+        return host + ":" + route + ":" + task.rawValue + ":" + userText
+    }
+    public private(set) var selection: AIChatRequestSelection?
+    public func selecting(_ selection: AIChatRequestSelection) -> Self {
+        var copy = self
+        copy.selection = selection
+        return copy
+    }
     public var provider: AIProviderID
     public var host: String
     public var task: AITask
@@ -374,13 +383,13 @@ public enum AIChatFailure: String, Equatable, Sendable {
 
 public enum AIRequestBuilder {
     /// Builds the chat request. `tools` is never set. The token is only the Authorization header.
-    public static func request(provider: AIProviderID, model explicit: String? = nil, userText: String, token: String) -> URLRequest {
+    public static func request(provider: AIProviderID, model explicit: String? = nil, userText: String, token: String, depth: AIThinkingDepth? = nil) -> URLRequest {
         var request = URLRequest(url: provider.endpoint)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = depth == nil || depth == .off ? 30 : 300
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let system = "Reply in the person's language. Do not describe your role or the data format. Do not give medical advice. Do not invent times or amounts."
+        let system = "Return a JSON object. Reply in the person's language. Do not describe your role or the data format. Do not give medical advice. Do not invent times or amounts."
         var body: [String: Any] = [
             "model": AIModelCatalog.resolve(explicit, for: provider),
             "messages": [
@@ -388,13 +397,29 @@ public enum AIRequestBuilder {
                 ["role": "user", "content": userText],
             ],
         ]
-        switch provider {
-        case .kimiAI, .kimiCN:
+        // Chat with an explicitly chosen model uses vendor-default reasoning unless the person
+        // chooses a supported effort. Other app features keep their existing lightweight request.
+        if let depth {
             body["response_format"] = ["type": "json_object"]
-        case .deepseek:
-            body["response_format"] = ["type": "json_object"]
-            body["thinking"] = ["type": "disabled"]
-            body["max_tokens"] = 800
+            let model = AIModelCatalog.resolve(explicit, for: provider)
+            if AIModelCatalog.depths(for: provider, model: model).contains(depth) {
+                switch depth {
+                case .automatic: break
+                case .off: body["thinking"] = ["type": "disabled"]  // DeepSeek only
+                case .low, .high, .max:
+                    body["reasoning_effort"] = depth.rawValue
+                    if provider == .deepseek { body["thinking"] = ["type": "enabled"] }
+                }
+            }
+        } else {
+            switch provider {
+            case .kimiAI, .kimiCN:
+                body["response_format"] = ["type": "json_object"]
+            case .deepseek:
+                body["response_format"] = ["type": "json_object"]
+                body["thinking"] = ["type": "disabled"]
+                body["max_tokens"] = 800
+            }
         }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         return request
@@ -429,9 +454,14 @@ public struct AIClient {
         flight: AIFlight? = nil,
         ticket: Int = 0
     ) async throws -> Data {
-        guard preview == approved, preview.provider == provider else { throw AIClientError.wrongHost }
+        guard preview == approved, preview.provider == provider, preview.host == provider.endpoint.host else { throw AIClientError.wrongHost }
         guard AISendGuard.shouldSend(access: access, flight: flight, ticket: ticket) else { throw AIClientError.cancelled }
-        let request = AIRequestBuilder.request(provider: provider, model: model, userText: preview.userText, token: token)
+        if let selection = preview.selection {
+            guard selection.configuration.provider == provider, selection.isSupported,
+                  model == nil || model == selection.model else { throw AIClientError.noActiveProvider }
+        }
+        let request = AIRequestBuilder.request(provider: provider, model: preview.selection?.model ?? model,
+                                               userText: preview.userText, token: token, depth: preview.selection?.depth)
         guard !AIRequestBuilder.refusesOtherHost(request, provider: provider) else { throw AIClientError.wrongHost }
         let (data, response) = try await transport.data(for: request)
         guard AISendGuard.shouldSend(access: access, flight: flight, ticket: ticket) else { throw AIClientError.cancelled }
