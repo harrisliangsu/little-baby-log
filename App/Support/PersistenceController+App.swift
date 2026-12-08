@@ -62,12 +62,31 @@ enum ActivePersistence {
     )
 
     /// Closes the open store and opens it again. The sqlite file is not copied or deleted.
-    static func replace(cloudSyncEnabled: Bool) -> PersistenceController {
-        current.closeStores()
+    /// Returns `nil` if the previous store could not be unloaded cleanly, preventing dual-open corruption.
+    static func replace(cloudSyncEnabled: Bool) -> PersistenceController? {
+        guard current.closeStores() else { return nil }
         UserDefaults.standard.set(cloudSyncEnabled, forKey: Prefs.cloudSyncEnabled)
         let next = PersistenceController.makeAppStore(cloudSyncEnabled: cloudSyncEnabled)
         current = next
         return next
+    }
+
+    /// Rebuilds local `private.sqlite` without CloudKit metadata or delete history, then reopens local mode.
+    static func rebuildCleanLocalStore() throws -> PersistenceController {
+        guard !current.isCloudSyncEnabled else { throw RecordClear.Failure.unavailable }
+        guard !current.isInMemory, let directory = current.storeDirectory else { return current }
+        guard current.closeStores() else { throw RecordClear.Failure.unavailable }
+        let storeURL = directory.appendingPathComponent("private.sqlite")
+        var rebuildError: Error?
+        do {
+            try RecordClear.rebuildCleanLocalStore(at: storeURL)
+        } catch {
+            rebuildError = error
+        }
+        let reopened = PersistenceController.makeAppStore(cloudSyncEnabled: false)
+        current = reopened
+        if let rebuildError { throw rebuildError }
+        return reopened
     }
 }
 

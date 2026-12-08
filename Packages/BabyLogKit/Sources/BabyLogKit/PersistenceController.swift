@@ -20,6 +20,8 @@ public final class PersistenceController {
     public private(set) var sharedStore: NSPersistentStore?
     public private(set) var loadError: Error?
     public let cloudKitContainerIdentifier: String?
+    public let storeDirectory: URL?
+    public let isInMemory: Bool
 
     public var viewContext: NSManagedObjectContext { container.viewContext }
 
@@ -29,11 +31,27 @@ public final class PersistenceController {
     public var isCloudSyncEnabled: Bool { cloudKitContainer != nil }
 
     /// Drops the open stores so another controller can open the same files. Does not delete them.
-    public func closeStores() {
-        let coordinator = container.persistentStoreCoordinator
-        for store in coordinator.persistentStores {
-            try? coordinator.remove(store)
+    /// Returns `true` only when every store was removed cleanly.
+    @discardableResult
+    public func closeStores() -> Bool {
+        viewContext.performAndWait {
+            viewContext.reset()
         }
+        let coordinator = container.persistentStoreCoordinator
+        var allRemoved = true
+        for store in coordinator.persistentStores {
+            do {
+                try coordinator.remove(store)
+            } catch {
+                allRemoved = false
+                BabyLogLog.persistence.error("Couldn't remove persistent store: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if allRemoved {
+            privateStore = nil
+            sharedStore = nil
+        }
+        return allRemoved
     }
 
     private static let storeName = "LittleBabyLog"
@@ -49,9 +67,11 @@ public final class PersistenceController {
         let trimmedID = cloudKitContainerIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cloudID = (trimmedID?.isEmpty == false && !inMemory && cloudSyncEnabled) ? trimmedID : nil
         self.cloudKitContainerIdentifier = cloudID
+        self.isInMemory = inMemory
 
         let model = BabyLogModel.model
         let directory = storeDirectory ?? NSPersistentContainer.defaultDirectoryURL()
+        self.storeDirectory = inMemory ? nil : directory
         let privateURL: URL
         let sharedURL = directory.appendingPathComponent("shared.sqlite")
         if inMemory {
@@ -91,7 +111,6 @@ public final class PersistenceController {
         }
         container.persistentStoreDescriptions = descriptions
 
-        let isCloud = cloudID != nil
         container.loadPersistentStores { [weak self] description, error in
             guard let self else { return }
             if let error {
@@ -101,11 +120,14 @@ public final class PersistenceController {
             }
             guard let url = description.url,
                   let store = self.container.persistentStoreCoordinator.persistentStore(for: url) else { return }
-            if isCloud && url == sharedURL {
+            if description.cloudKitContainerOptions?.databaseScope == .shared {
                 self.sharedStore = store
             } else {
                 self.privateStore = store
             }
+        }
+        if loadError != nil {
+            _ = closeStores()
         }
 
         let context = container.viewContext
@@ -145,9 +167,10 @@ public final class PersistenceController {
         if let existing = existingShare(for: baby) {
             return (existing, CKContainer(identifier: identifier))
         }
-        let name = baby.displayName
+        let name: String = baby.managedObjectContext?.performAndWait { baby.displayName } ?? "Baby"
         let (_, share, ckContainer) = try await cloud.share([baby], to: nil)
         share[CKShare.SystemFieldKey.title] = name
+        persistUpdatedShare(share, for: baby)
         return (share, ckContainer)
     }
 
@@ -166,14 +189,20 @@ public final class PersistenceController {
         }
     }
 
-    /// Persists a share that was modified by the system sharing UI into the private store.
-    public func persistUpdatedShare(_ share: CKShare) {
-        guard let cloud = cloudKitContainer, let privateStore else { return }
-        cloud.persistUpdatedShare(share, in: privateStore) { _, error in
+    /// Persists a share that was modified by the system sharing UI into its owning store.
+    public func persistUpdatedShare(_ share: CKShare, in store: NSPersistentStore? = nil) {
+        guard let cloud = cloudKitContainer, let targetStore = store ?? privateStore else { return }
+        cloud.persistUpdatedShare(share, in: targetStore) { _, error in
             if let error {
                 BabyLogLog.persistence.error("persistUpdatedShare failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    /// Persists a share modified for `object` into whichever store (`privateStore` or `sharedStore`) owns it.
+    public func persistUpdatedShare(_ share: CKShare, for object: NSManagedObject) {
+        let owningStore = object.objectID.persistentStore ?? (isInSharedStore(object) ? sharedStore : privateStore)
+        persistUpdatedShare(share, in: owningStore)
     }
 
     /// A participant left a share: purge its zone from the shared store.

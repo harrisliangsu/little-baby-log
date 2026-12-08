@@ -73,6 +73,8 @@ public enum StoreMigration {
         let stagedURL = staging.appendingPathComponent(name)
 
         let options: [AnyHashable: Any] = [
+            NSMigratePersistentStoresAutomaticallyOption: true,
+            NSInferMappingModelAutomaticallyOption: true,
             NSPersistentHistoryTrackingKey: true,
             NSPersistentStoreRemoteChangeNotificationPostOptionKey: true,
         ]

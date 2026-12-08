@@ -118,7 +118,7 @@ enum ReminderResponder {
                 let request = Baby.fetchRequest()
                 request.predicate = NSPredicate(format: "uuid == %@", babyID as CVarArg)
                 request.fetchLimit = 1
-                guard let baby = try writer.fetch(request).first else { return }
+                guard let baby = try writer.fetch(request).first, persistence.canEdit(baby) else { return }
                 // Start means start: if this side is already running, don't pause it.
                 let running = try writer.fetch(LogEvent.requestRunning(baby: baby)).first { $0.kind == .breastfeed }
                 guard running?.activeSide != side else { return }

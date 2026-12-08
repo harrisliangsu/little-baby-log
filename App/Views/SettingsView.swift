@@ -91,6 +91,10 @@ struct SettingsView: View {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
     }
 
+    private var selectedBaby: Baby? {
+        babies.first { $0.uuid?.uuidString == selectedBabyID } ?? babies.first
+    }
+
     var body: some View {
         Form {
             if let chatDataMode {
@@ -291,7 +295,7 @@ struct SettingsView: View {
     private var babiesSection: some View {
         ForEach(babies, id: \.objectID) { baby in
             Section {
-                let isSelected = baby.uuid?.uuidString == selectedBabyID
+                let isSelected = baby.objectID == selectedBaby?.objectID
                 HStack(spacing: 12) {
                     Button {
                         switchBaby(baby)
@@ -487,7 +491,7 @@ struct SettingsView: View {
                     undoLastImport()
                 }
             }
-            DataClearRecordsEntry(baby: babies.first { $0.uuid?.uuidString == selectedBabyID }, language: language)
+            DataClearRecordsEntry(baby: selectedBaby, language: language)
         } header: {
             Text(language == .zh ? "你的数据" : "Your data")
         }
@@ -566,7 +570,12 @@ struct SettingsView: View {
         let known = Set(babies.compactMap(\.uuid))
         let current = UUID(uuidString: selectedBabyID).flatMap { known.contains($0) ? $0 : nil }
             ?? babies.first?.uuid
-        guard id != current else { return }
+        if id == current {
+            if selectedBabyID != id.uuidString {
+                selectedBabyID = id.uuidString
+            }
+            return
+        }
         if voice.isPresented {
             pendingSwitch = id
             return
@@ -741,9 +750,12 @@ struct CaregiverRow: View {
             return
         }
         isWorking = true
-        let newCoordinator = CloudSharingCoordinator(persistence: persistence, baby: baby) {
-            refreshTick += 1
-        }
+        let newCoordinator = CloudSharingCoordinator(
+            persistence: persistence,
+            baby: baby,
+            onChange: { refreshTick += 1 },
+            onError: { error in problem = CloudSyncProblem.classify(error) }
+        )
         coordinator = newCoordinator
         Task {
             do {

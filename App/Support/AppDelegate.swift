@@ -83,12 +83,31 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     }
 
     private func accept(_ metadata: CKShare.Metadata) {
-        Task {
+        Task { @MainActor in
             do {
                 try await PersistenceController.shared.acceptShareInvitations(from: [metadata])
+                CloudSyncStatus.shared.refreshAccount()
             } catch {
                 Self.log.error("Could not accept share: \(error.localizedDescription, privacy: .public)")
+                ShareAcceptanceRouter.report(error)
             }
         }
+    }
+}
+
+/// Parks CloudKit share acceptance failures so `RootView` can present an alert even on cold launch.
+@MainActor
+enum ShareAcceptanceRouter {
+    static let didFail = Notification.Name("LittleBabyLogShareAcceptanceFailed")
+    private(set) static var pendingProblem: CloudSyncProblem?
+
+    static func report(_ error: Error) {
+        pendingProblem = CloudSyncProblem.classify(error)
+        NotificationCenter.default.post(name: didFail, object: nil)
+    }
+
+    static func take() -> CloudSyncProblem? {
+        defer { pendingProblem = nil }
+        return pendingProblem
     }
 }

@@ -171,4 +171,30 @@ struct EventDraftTests {
         draft.apply(to: event)
         #expect(event.notes == nil)
     }
+
+    @Test func extremeAndNonFiniteValuesAreRejected() {
+        var bottle = EventDraft(kind: .bottle, now: now)
+        bottle.amountML = .nan
+        #expect(bottle.validationMessage != nil)
+        bottle.amountML = 1e20
+        #expect(bottle.validationMessage != nil)
+
+        var growth = EventDraft(kind: .growth, now: now)
+        growth.weightKg = .infinity
+        #expect(growth.validationMessage != nil)
+        growth.weightKg = 600
+        #expect(growth.validationMessage != nil)
+
+        var nurse = EventDraft(kind: .breastfeed, now: now)
+        nurse.leftSeconds = 25 * 3600
+        #expect(nurse.validationMessage != nil)
+
+        var temp = EventDraft(kind: .temperature, now: now)
+        temp.temperatureC = 99
+        #expect(temp.validationMessage != nil)
+
+        var solids = EventDraft(kind: .solids, now: now)
+        solids.solids.waterML = .infinity
+        #expect(solids.validationMessage != nil)
+    }
 }

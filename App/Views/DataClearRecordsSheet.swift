@@ -35,6 +35,7 @@ private struct DataClearRecordsSheet: View {
     let language: ResolvedLanguage
 
     @Environment(\.persistence) private var store
+    @Environment(PersistenceGate.self) private var gate
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID = ""
     @State private var preview: RecordClearPreview?
@@ -51,8 +52,8 @@ private struct DataClearRecordsSheet: View {
         let groups = all ? (zh ? "全部记录" : "All records") : (preview?.groups ?? [])
             .filter { selected.contains($0) }.map(title).joined(separator: zh ? "、" : ", ")
         return zh
-            ? "将永久删除「\(name)」的 \(count) 条记录（\(groups)）。此操作无法撤销。"
-            : "Permanently delete \(count) records for \(name) (\(groups))? This cannot be undone."
+            ? "将永久删除本机「\(name)」的 \(count) 条记录（\(groups)），并重建干净的本地数据库。此操作不会删除 iCloud 云端数据；日后若重新开启 iCloud 同步，云端未删除的旧记录可能会同步回本机。"
+            : "Permanently delete \(count) local records for \(name) (\(groups)) and rebuild a clean local database? This does not delete iCloud data; if you turn iCloud sync back on later, cloud records may sync back to this device."
     }
 
     var body: some View {
@@ -82,7 +83,9 @@ private struct DataClearRecordsSheet: View {
                                 }
                             }
                         } footer: {
-                            Text(zh ? "保留宝宝资料、提醒和设置，不影响其他宝宝。" : "Profiles, reminders, settings and other babies are kept.")
+                            Text(zh
+                                 ? "保留宝宝资料、提醒和设置，不影响其他宝宝。清空后会重建本地数据库以避免同步删除云端记录；日后重开 iCloud 时，云端已有记录可能会重新同步回本机。"
+                                 : "Profiles, reminders, settings and other babies are kept. The local store is rebuilt after clearing so deletions are never pushed to iCloud; re-enabling iCloud later may pull cloud records back.")
                         }
                     }
                 } else if busy {
@@ -148,6 +151,10 @@ private struct DataClearRecordsSheet: View {
         }
     }
 
+    private var matchesSelectedBaby: Bool {
+        selectedBabyID.isEmpty || selectedBabyID == uuid.uuidString
+    }
+
     @MainActor
     private func reload(keeping status: String? = nil) async {
         preview = nil
@@ -155,7 +162,7 @@ private struct DataClearRecordsSheet: View {
         message = status
         busy = true
         defer { busy = false }
-        guard selectedBabyID == uuid.uuidString else { dismiss(); return }
+        guard matchesSelectedBaby else { dismiss(); return }
         guard !store.isCloudSyncEnabled else {
             message = zh ? "此功能仅适用于本机记录，不能清空 iCloud 同步记录。" : "This action is for local records only, not iCloud-synced records."
             return
@@ -170,16 +177,20 @@ private struct DataClearRecordsSheet: View {
     @MainActor
     private func commit() async {
         guard !busy, let preview, count > 0 else { return }
-        guard selectedBabyID == uuid.uuidString else { dismiss(); return }
+        guard matchesSelectedBaby else { dismiss(); return }
         let scope: RecordClear.Scope = all ? .all : .groups(selected)
         busy = true
         do {
             let deleted = try await RecordClear.apply(preview, scope: scope, in: store)
-            await reload(keeping: zh ? "已清空 \(deleted) 条记录。" : "Cleared \(deleted) records.")
+            UserDefaults.standard.removeObject(forKey: "lastImportBatchID")
+            try gate.rebuildCleanLocalStore()
+            busy = false
+            dismiss()
+            _ = deleted
         } catch RecordClear.Failure.stalePreview {
             await reload(keeping: zh ? "记录已变化，未删除任何记录。请重新选择。" : "The records changed. Nothing was deleted. Review your selection again.")
         } catch {
-            await reload(keeping: zh ? "清空未完成，未删除任何记录。请重试。" : "Nothing was deleted. Please try again.")
+            await reload(keeping: zh ? "清空未完成或本地库隔离重建失败，请重试。" : "Clearing or local store rebuild did not finish. Please try again.")
         }
     }
 }

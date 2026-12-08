@@ -91,10 +91,11 @@ public enum Copy {
 
     public static func ago(_ date: Date, now: Date = .now, _ language: ResolvedLanguage) -> String {
         let seconds = now.timeIntervalSince(date)
-        if seconds < 60 {
+        if !seconds.isFinite || seconds < 60 {
             return language == .zh ? "刚刚" : "Just now"
         }
-        let minutes = Int(seconds / 60)
+        let maxMinutes = 365.0 * 100.0 * 1440.0
+        let minutes = Int(min(seconds / 60, maxMinutes))
         if minutes < 60 {
             return language == .zh ? "\(minutes)分钟前" : (minutes == 1 ? "1 min ago" : "\(minutes) min ago")
         }
@@ -113,8 +114,9 @@ public enum Copy {
     /// A complete short clock for a widget column. It does not drop characters with an ellipsis.
     public static func widgetAgo(_ date: Date, now: Date = .now, _ language: ResolvedLanguage) -> String {
         let seconds = now.timeIntervalSince(date)
-        if seconds < 60 { return language == .zh ? "刚刚" : "Just now" }
-        let minutes = Int(seconds / 60)
+        if !seconds.isFinite || seconds < 60 { return language == .zh ? "刚刚" : "Just now" }
+        let maxMinutes = 365.0 * 100.0 * 1440.0
+        let minutes = Int(min(seconds / 60, maxMinutes))
         if minutes < 60 { return language == .zh ? "\(minutes)分" : "\(minutes)m ago" }
         let hours = minutes / 60
         let remain = minutes % 60
@@ -127,7 +129,13 @@ public enum Copy {
     }
 
     public static func duration(_ interval: TimeInterval, _ language: ResolvedLanguage) -> String {
-        let minutes = max(0, Int((interval / 60).rounded()))
+        let safeMinutes: Double
+        if interval.isFinite, interval > 0 {
+            safeMinutes = min(interval / 60, 365.0 * 100.0 * 1440.0)
+        } else {
+            safeMinutes = 0
+        }
+        let minutes = max(0, Int(safeMinutes.rounded()))
         if language == .zh {
             if minutes < 60 { return "\(minutes)分钟" }
             return "\(minutes / 60)小时\(minutes % 60)分"

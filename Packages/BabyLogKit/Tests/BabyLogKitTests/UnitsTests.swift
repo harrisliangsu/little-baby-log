@@ -62,4 +62,13 @@ struct UnitsTests {
         #expect(UnitSystem.metric.lengthSymbol == "cm")
         #expect(UnitSystem.imperial.lengthSymbol == "in")
     }
+
+    @Test func poundsOuncesClampsNonFiniteAndExtremeValues() {
+        for bad in [Double.nan, Double.infinity, -Double.infinity, -3.5] {
+            let result = UnitSystem.poundsOunces(fromKilograms: bad)
+            #expect(result.pounds == 0 && result.ounces == 0)
+        }
+        let huge = UnitSystem.poundsOunces(fromKilograms: 1e20)
+        #expect(huge.pounds > 0 && huge.ounces >= 0 && huge.ounces < 16)
+    }
 }

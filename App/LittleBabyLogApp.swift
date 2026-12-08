@@ -13,15 +13,15 @@ struct LittleBabyLogApp: App {
         #endif
         AppearanceMigration.apply(UserDefaults.standard)
         AIKeyStore.migrateLegacyConfigurations()
-        let arguments = ProcessInfo.processInfo.arguments
         #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-lbl-ui-reset") {
             Self.resetInterfaceForUITest()
         }
-        #endif
         if let index = arguments.firstIndex(of: "-lbl-language"), arguments.indices.contains(index + 1) {
             UserDefaults.standard.set(arguments[index + 1], forKey: AppLanguage.storageKey)
         }
+        #endif
         AppServices.start()
         #if DEBUG
         DebugSampleHistory.seedIfRequested()

@@ -16,6 +16,7 @@ struct BreastTimerView: View {
     let suggestedSide: BreastSide?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
@@ -26,6 +27,14 @@ struct BreastTimerView: View {
 
     private var isGone: Bool {
         event.isDeleted || event.managedObjectContext == nil
+    }
+
+    private var canEdit: Bool {
+        guard !isGone else { return false }
+        if let baby = event.baby {
+            return persistence.canEdit(baby)
+        }
+        return persistence.canEdit(event)
     }
 
     private var hasStarted: Bool {
@@ -73,6 +82,14 @@ struct BreastTimerView: View {
 
     private func content(now: Date) -> some View {
         VStack(spacing: 20) {
+            if !canEdit && !isGone {
+                Label(
+                    language == .zh ? "此共享记录为只读权限，仅可查看" : "This shared record is view-only",
+                    systemImage: "lock"
+                )
+                .font(.footnote)
+                .foregroundStyle(theme.secondary)
+            }
             VStack(spacing: 4) {
                 Text(UICopy.t(.total, language))
                     .font(.subheadline)
@@ -95,30 +112,32 @@ struct BreastTimerView: View {
 
             Spacer(minLength: 0)
 
-            VStack(spacing: 8) {
-                Button {
-                    finish()
-                } label: {
-                    Text(UICopy.t(.finish, language))
-                        .font(.title3.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .themedOnColor()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(theme.color(for: .breastfeed))
-                .accessibilityIdentifier("breast-done")
+            if canEdit {
+                VStack(spacing: 8) {
+                    Button {
+                        finish()
+                    } label: {
+                        Text(UICopy.t(.finish, language))
+                            .font(.title3.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .themedOnColor()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(theme.color(for: .breastfeed))
+                    .accessibilityIdentifier("breast-done")
 
-                Button(role: .destructive) {
-                    confirmDiscard = true
-                } label: {
-                    Text(UICopy.t(.discard, language))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .themedDestructive()
+                    Button(role: .destructive) {
+                        confirmDiscard = true
+                    } label: {
+                        Text(UICopy.t(.discard, language))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .themedDestructive()
+                    }
+                    .buttonStyle(.borderless)
                 }
-                .buttonStyle(.borderless)
             }
         }
         .padding(.horizontal, 20)
@@ -156,6 +175,7 @@ struct BreastTimerView: View {
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(!canEdit)
         .accessibilityIdentifier(side == .left ? "breast-left" : "breast-right")
         .accessibilityLabel(UICopy.side(side, language))
         .accessibilityValue((active ? (language == .zh ? "计时中" : "Running") : (language == .zh ? "已暂停" : "Paused")) + ", \(DurationFormat.clock(seconds))")
@@ -181,7 +201,7 @@ struct BreastTimerView: View {
     // MARK: Actions
 
     private func toggle(_ side: BreastSide) {
-        guard !isGone else { return }
+        guard canEdit else { return }
         performWrite {
             let id = event.objectID
             try context.performIsolatedWrite { writer in
@@ -198,6 +218,7 @@ struct BreastTimerView: View {
             dismiss()
             return
         }
+        guard canEdit else { return }
         performWrite {
             let id = event.objectID
             try context.performIsolatedWrite { writer in
@@ -219,6 +240,7 @@ struct BreastTimerView: View {
             dismiss()
             return
         }
+        guard canEdit else { return }
         performWrite {
             let id = event.objectID
             try context.performIsolatedWrite { writer in
@@ -231,6 +253,10 @@ struct BreastTimerView: View {
     }
 
     private func close() {
+        guard canEdit else {
+            dismiss()
+            return
+        }
         performWrite {
             try removeIfNeverStarted()
             dismiss()
@@ -238,7 +264,7 @@ struct BreastTimerView: View {
     }
 
     private func removeIfNeverStarted() throws {
-        guard !isGone, !hasStarted else { return }
+        guard canEdit, !hasStarted else { return }
         let id = event.objectID
         try context.performIsolatedWrite { writer in
             let current = try writer.savedRecord(id, as: LogEvent.self)

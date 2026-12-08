@@ -48,7 +48,11 @@ enum AppIntentActions {
             throw IsolatedWriteError.storeUnavailable
         }
         let changed = try persistence.viewContext.performIsolatedWrite { writer in
-            action(id, writer)
+            let request = Baby.fetchRequest()
+            request.predicate = NSPredicate(format: "uuid == %@", id as CVarArg)
+            request.fetchLimit = 1
+            guard let baby = try writer.fetch(request).first, persistence.canEdit(baby) else { return false }
+            return action(id, writer)
         }
         if !changed {
             log.notice("\(name, privacy: .public): no matching state change")

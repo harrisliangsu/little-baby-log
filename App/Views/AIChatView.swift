@@ -17,6 +17,7 @@ struct AIChatView: View {
     @EnvironmentObject private var sharedDesk: AIDesk
     @StateObject private var scopedDesk = AIDesk(persistsHistory: false)
     @EnvironmentObject private var voice: VoiceSession
+    @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
@@ -611,6 +612,12 @@ struct AIChatView: View {
         guard thread.id == session, baby.uuid == babyID, !baby.isDeleted else { return }
         switch plan {
         case .direct:
+            guard persistence.canEdit(baby) else {
+                desk.completeLocally(baby: babyID, message: id, text: language == .zh
+                    ? "这是只读共享宝宝，无法写入记录。"
+                    : "This shared baby is view-only and cannot be edited.")
+                return
+            }
             do {
                 let inserted = try ChatWriteCommit.record(plan, babyID: babyID, requestID: id, in: context)
                 desk.completeLocally(baby: babyID, message: id, text: inserted

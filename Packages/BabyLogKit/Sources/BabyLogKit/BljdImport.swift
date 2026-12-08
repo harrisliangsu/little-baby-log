@@ -19,18 +19,28 @@ public enum BljdImporter {
     ]
 
     public static func parseIfWrapped(_ data: Data) -> ImportFile? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let cleaned = stripUTF8BOM(data)
+        guard let object = try? JSONSerialization.jsonObject(with: cleaned) as? [String: Any] else { return nil }
         guard keys.allSatisfy({ object[$0] is String }) else { return nil }
         return ImportFile(rows: rows(from: object), fileProblems: [])
     }
 
+    private static func stripUTF8BOM(_ data: Data) -> Data {
+        if data.count >= 3, data[data.startIndex] == 0xEF,
+           data[data.index(after: data.startIndex)] == 0xBB,
+           data[data.index(data.startIndex, offsetBy: 2)] == 0xBF {
+            return data.dropFirst(3)
+        }
+        return data
+    }
+
     private static func rows(from object: [String: Any]) -> [ImportRow] {
         let infos = arrays(object["kExportKeyBabyInfos"])
-        let names = Dictionary(uniqueKeysWithValues: infos.compactMap { item -> (String, String)? in
+        let names = Dictionary(infos.compactMap { item -> (String, String)? in
             let id = text(item["hashid"])
             guard !id.isEmpty else { return nil }
             return (id, text(item["name"]))
-        })
+        }, uniquingKeysWith: { first, _ in first })
         var rows: [ImportRow] = []
         var line = 1
         func add(_ row: ImportRow) {

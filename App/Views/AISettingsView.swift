@@ -183,6 +183,7 @@ private struct ProviderConfigSheet: View {
     @State private var model: String
     @State private var draft = ""
     @State private var choosing = true
+    @State private var keySaveFailed = false
 
     init(mode: ProviderSheet, catalog: Binding<AIConfigurationCatalog>) {
         self.mode = mode
@@ -222,6 +223,11 @@ private struct ProviderConfigSheet: View {
                     .accessibilityIdentifier("ai-model")
                     SecureField(language == .zh ? "API Key" : "API key", text: $draft)
                         .accessibilityIdentifier("ai-key-field")
+                    if keySaveFailed {
+                        Text(language == .zh ? "无法将 Key 保存到钥匙串，请解锁设备后重试。" : "Couldn't save the API key to the Keychain. Unlock your device and try again.")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
                     Button(language == .zh ? "保存在这台设备" : "Save on this device") { save() }
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && modeID == nil)
                         .accessibilityIdentifier("ai-save-key")
@@ -257,10 +263,14 @@ private struct ProviderConfigSheet: View {
     }
 
     private func save() {
+        keySaveFailed = false
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = modeID ?? UUID()
         if !trimmed.isEmpty {
-            AIKeyStore.save(trimmed, account: id.uuidString)
+            guard AIKeyStore.save(trimmed, account: id.uuidString) else {
+                keySaveFailed = true
+                return
+            }
         }
         var next = catalog
         if let index = next.items.firstIndex(where: { $0.id == id }) {

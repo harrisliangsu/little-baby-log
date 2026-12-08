@@ -96,4 +96,125 @@ public enum RecordClear {
         for event in events { rows[RecordClearGroup(event: event), default: []].insert(event.objectID) }
         return rows
     }
+
+    /// Rebuilds the local `private.sqlite` store containing only surviving rows, stripped of CloudKit
+    /// mirroring metadata (`ANSCK*`) and persistent delete history. Must be called only while the store
+    /// is closed by `PersistenceController.closeStores()`.
+    public static func rebuildCleanLocalStore(at storeURL: URL) throws {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: storeURL.path) else { return }
+
+        let model = BabyLogModel.model
+        let directory = storeURL.deletingLastPathComponent()
+        let staging = directory.appendingPathComponent(".rebuilding-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: staging) }
+        let stagedURL = staging.appendingPathComponent(storeURL.lastPathComponent)
+
+        let sourceOptions: [AnyHashable: Any] = [
+            NSMigratePersistentStoresAutomaticallyOption: true,
+            NSInferMappingModelAutomaticallyOption: true,
+            NSPersistentHistoryTrackingKey: true,
+        ]
+        // Plain local SQLite with no history tracking and no CloudKit options: guaranteed clean slate.
+        let cleanOptions: [AnyHashable: Any] = [
+            NSMigratePersistentStoresAutomaticallyOption: true,
+            NSInferMappingModelAutomaticallyOption: true,
+        ]
+
+        let sourceCoordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        let sourceStore = try sourceCoordinator.addPersistentStore(type: .sqlite, at: storeURL, options: sourceOptions)
+        let sourceContext = NSManagedObjectContext(.privateQueue)
+        sourceContext.persistentStoreCoordinator = sourceCoordinator
+
+        let targetCoordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        let targetStore = try targetCoordinator.addPersistentStore(type: .sqlite, at: stagedURL, options: cleanOptions)
+        let targetContext = NSManagedObjectContext(.privateQueue)
+        targetContext.persistentStoreCoordinator = targetCoordinator
+
+        var expectedBabies = 0
+        var expectedEvents = 0
+        var copyError: Error?
+
+        sourceContext.performAndWait {
+            do {
+                let babies = try sourceContext.fetch(Baby.fetchRequest())
+                let allEvents = try sourceContext.fetch(LogEvent.fetchRequest())
+                expectedBabies = babies.count
+                expectedEvents = allEvents.count
+
+                let babyAttrNames: [String] = model.entitiesByName["Baby"].map { Array($0.attributesByName.keys) } ?? []
+                let eventAttrNames: [String] = model.entitiesByName["LogEvent"].map { Array($0.attributesByName.keys) } ?? []
+
+                let babySnapshots: [(NSManagedObjectID, [String: Any])] = babies.map { baby in
+                    var values: [String: Any] = [:]
+                    for key in babyAttrNames {
+                        if let val = baby.value(forKey: key) { values[key] = val }
+                    }
+                    return (baby.objectID, values)
+                }
+                let eventSnapshots: [(NSManagedObjectID?, [String: Any])] = allEvents.map { event in
+                    var values: [String: Any] = [:]
+                    for key in eventAttrNames {
+                        if let val = event.value(forKey: key) { values[key] = val }
+                    }
+                    return (event.baby?.objectID, values)
+                }
+
+                targetContext.performAndWait {
+                    do {
+                        var clonedBabies: [NSManagedObjectID: Baby] = [:]
+                        for (oldID, values) in babySnapshots {
+                            let clone = Baby(context: targetContext)
+                            for (key, val) in values { clone.setValue(val, forKey: key) }
+                            clonedBabies[oldID] = clone
+                        }
+                        for (ownerOldID, values) in eventSnapshots {
+                            let clone = LogEvent(context: targetContext)
+                            for (key, val) in values { clone.setValue(val, forKey: key) }
+                            if let ownerOldID { clone.baby = clonedBabies[ownerOldID] }
+                        }
+                        if targetContext.hasChanges { try targetContext.save() }
+                    } catch {
+                        copyError = error
+                    }
+                }
+            } catch {
+                copyError = error
+            }
+        }
+
+        try? sourceCoordinator.remove(sourceStore)
+        try? targetCoordinator.remove(targetStore)
+        if let copyError { throw copyError }
+
+        // Verify row counts on the fresh clean store before touching the live file.
+        let verifyCoordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        let verifyStore = try verifyCoordinator.addPersistentStore(type: .sqlite, at: stagedURL, options: cleanOptions)
+        let verifyContext = NSManagedObjectContext(.privateQueue)
+        verifyContext.persistentStoreCoordinator = verifyCoordinator
+        var verified = false
+        var verifyError: Error?
+        verifyContext.performAndWait {
+            do {
+                let b = try verifyContext.count(for: Baby.fetchRequest())
+                let e = try verifyContext.count(for: LogEvent.fetchRequest())
+                verified = (b == expectedBabies && e == expectedEvents)
+            } catch {
+                verifyError = error
+            }
+        }
+        try? verifyCoordinator.remove(verifyStore)
+        if let verifyError { throw verifyError }
+        guard verified else { throw Failure.unavailable }
+
+        let replaceCoordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        try replaceCoordinator.replacePersistentStore(
+            at: storeURL,
+            destinationOptions: cleanOptions,
+            withPersistentStoreFrom: stagedURL,
+            sourceOptions: cleanOptions,
+            type: .sqlite
+        )
+    }
 }

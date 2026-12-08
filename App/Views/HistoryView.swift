@@ -22,6 +22,7 @@ struct HistoryView: View {
     let baby: Baby
 
     @AppStorage(Prefs.historyMode) private var mode: HistoryMode = .dailySummary
+    @Environment(\.persistence) private var persistence
     @Environment(\.uiLanguage) private var language
     @State private var addEntry: EditorTarget?
     // nil means “today”, not the date on which this tab happened to be created.
@@ -77,20 +78,22 @@ struct HistoryView: View {
         .systemBarChrome()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    ForEach(EventKind.allCases) { kind in
-                        Button {
-                            addEntry = .new(kind)
-                        } label: {
-                            Label(UICopy.kind(kind, language), systemImage: kind.symbolName)
+            if persistence.canEdit(baby) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(EventKind.allCases) { kind in
+                            Button {
+                                addEntry = .new(kind)
+                            } label: {
+                                Label(UICopy.kind(kind, language), systemImage: kind.symbolName)
+                            }
                         }
+                    } label: {
+                        Image(systemName: "plus")
                     }
-                } label: {
-                    Image(systemName: "plus")
+                    .accessibilityLabel(language == .zh ? "补记一条" : "Log a past entry")
+                    .accessibilityIdentifier("history-add-record")
                 }
-                .accessibilityLabel(language == .zh ? "补记一条" : "Log a past entry")
-                .accessibilityIdentifier("history-add-record")
             }
         }
         .sheet(item: $addEntry) { target in
@@ -105,6 +108,7 @@ private struct HistoryListView: View {
     let baby: Baby
 
     @FetchRequest private var events: FetchedResults<LogEvent>
+    @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @Binding var filter: EventKind?
@@ -112,6 +116,8 @@ private struct HistoryListView: View {
     @State private var editor: EditorTarget?
     @State private var nursing: NursingSheetItem?
     @State private var deleteFailed = false
+
+    private var canEditBaby: Bool { persistence.canEdit(baby) }
 
     init(baby: Baby, filter: Binding<EventKind?>, query: Binding<String>) {
         self.baby = baby
@@ -205,10 +211,12 @@ private struct HistoryListView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("history-entry")
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                delete(event)
-                            } label: {
-                                Label(UICopy.t(.delete, language), systemImage: "trash")
+                            if canEditBaby {
+                                Button(role: .destructive) {
+                                    delete(event)
+                                } label: {
+                                    Label(UICopy.t(.delete, language), systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -307,6 +315,7 @@ private struct HistoryListView: View {
     }
 
     private func delete(_ event: LogEvent) {
+        guard canEditBaby else { return }
         do {
             try WetDiaperLink.deleteRecords([event.objectID], in: context)
         } catch {

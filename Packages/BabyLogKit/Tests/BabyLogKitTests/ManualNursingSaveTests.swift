@@ -179,4 +179,20 @@ struct ManualNursingSaveTests {
         #expect(unsavedBaby.isInserted)
         #expect(try context.fetch(LogEvent.fetchRequest()).isEmpty)
     }
+
+    @Test func emptyFieldsPreserveRunningBreastfeedDraft() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var draft = EventDraft(kind: .breastfeed, now: now)
+        draft.endDate = nil
+        draft.leftSeconds = 300
+        #expect(draft.isRunning)
+
+        ManualNursingSave.commit(
+            fields: .init(leftMinutesText: "", rightMinutesText: ""),
+            into: &draft
+        )
+        #expect(draft.endDate == nil)
+        #expect(draft.isRunning)
+        #expect(draft.leftSeconds == 300)
+    }
 }

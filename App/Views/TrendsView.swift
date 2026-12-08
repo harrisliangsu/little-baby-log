@@ -289,7 +289,8 @@ private struct TrendsContent: View {
     let days: Int
     let dayAnchor: Date
     let metric: TrendMetric
-    @State private var selectedDate: Date?
+    @State private var rawSelectedDate: Date?
+    @State private var pinnedDate: Date?
 
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.appTheme) private var theme
@@ -317,12 +318,23 @@ private struct TrendsContent: View {
         let complete = recorded.filter { !$0.isToday }
 
         comparisonCard(points, recorded: recorded, complete: complete)
-            .onChange(of: metric) { _, _ in selectedDate = nil }
+            .onChange(of: rawSelectedDate) { _, newValue in
+                if let newValue { pinnedDate = newValue }
+            }
+            .onChange(of: metric) { _, _ in
+                rawSelectedDate = nil
+                pinnedDate = nil
+            }
+            .onChange(of: days) { _, _ in
+                rawSelectedDate = nil
+                pinnedDate = nil
+            }
     }
 
     private func comparisonCard(_ points: [DailyTrendPoint], recorded: [DailyTrendPoint], complete: [DailyTrendPoint]) -> some View {
         let average = complete.isEmpty ? nil : complete.map { value($0) }.reduce(0, +) / Double(complete.count)
-        let selected = selectedDate.flatMap { day in
+        let activeDate = rawSelectedDate ?? pinnedDate
+        let selected = activeDate.flatMap { day in
             points.first { Calendar.current.isDate($0.day, inSameDayAs: day) }
         }
         return VStack(alignment: .leading, spacing: 12) {
@@ -344,7 +356,7 @@ private struct TrendsContent: View {
             }
 
             if !recorded.isEmpty, let first = points.first, let last = points.last {
-                chart(recorded, domain: first.day...last.end.addingTimeInterval(-1), average: average)
+                chart(recorded, domain: first.day...last.end.addingTimeInterval(-1), average: average, highlight: selected?.day)
                 if let day = selected ?? recorded.last {
                     historyLink(day)
                 }
@@ -389,7 +401,7 @@ private struct TrendsContent: View {
         .accessibilityIdentifier("trends-open-history-day")
     }
 
-    private func chart(_ points: [DailyTrendPoint], domain: ClosedRange<Date>, average: Double?) -> some View {
+    private func chart(_ points: [DailyTrendPoint], domain: ClosedRange<Date>, average: Double?, highlight: Date?) -> some View {
         let strideDays = days <= 7 ? 1 : (days <= 14 ? 2 : 5)
         let top = max(1, (points.map { value($0) }.max() ?? 0) * 1.15)
         let ink = theme.color(for: metric.colorKind)
@@ -403,8 +415,8 @@ private struct TrendsContent: View {
                 .accessibilityLabel(Text(point.day, format: .dateTime.month().day()))
                 .accessibilityValue(Text(formatted(value(point), metric: metric)))
             }
-            if let selectedDate {
-                RuleMark(x: .value("Selected date", Calendar.current.startOfDay(for: selectedDate), unit: .day))
+            if let highlight {
+                RuleMark(x: .value("Selected date", Calendar.current.startOfDay(for: highlight), unit: .day))
                     .foregroundStyle(theme.accent)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .accessibilityHidden(true)
@@ -417,7 +429,7 @@ private struct TrendsContent: View {
         }
         .chartXScale(domain: domain)
         .chartYScale(domain: 0...top)
-        .chartXSelection(value: $selectedDate)
+        .chartXSelection(value: $rawSelectedDate)
         .accessibilityHint(language == .zh ? "选择日期后可以打开当天记录" : "Select a date to open its records")
         .chartXAxis {
             AxisMarks(values: .stride(by: .day, count: strideDays)) { _ in

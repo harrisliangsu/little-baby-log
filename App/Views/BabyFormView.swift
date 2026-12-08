@@ -67,6 +67,11 @@ struct BabyFormView: View {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var canEditBaby: Bool {
+        guard let baby else { return true }
+        return persistence.canEdit(baby)
+    }
+
     private var canDelete: Bool {
         guard let baby else { return false }
         return !persistence.isInSharedStore(baby)
@@ -82,7 +87,16 @@ struct BabyFormView: View {
 
     private var editor: some View {
         Form {
+            if !canEditBaby {
+                Section {
+                    Text(language == .zh ? "此宝宝为只读共享，仅可查看资料。" : "This shared baby is view-only.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .themedSection()
+            }
             avatarSection
+                .disabled(!canEditBaby)
             Section {
                 TextField(UICopy.t(.babyName, language), text: $name,
                           prompt: Text(UICopy.t(.babyName, language)).foregroundColor(.secondary))
@@ -113,6 +127,7 @@ struct BabyFormView: View {
                     }
                     cultureSection
                 }
+                .disabled(!canEditBaby)
                 .themedSection()
 
                 if let id = baby?.uuid {
@@ -148,7 +163,7 @@ struct BabyFormView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(UICopy.t(.save, language)) { save() }
                         .fontWeight(.semibold)
-                        .disabled(trimmedName.isEmpty || isLoadingPhoto)
+                        .disabled(!canEditBaby || trimmedName.isEmpty || isLoadingPhoto)
                         .accessibilityIdentifier("baby-form-save")
                 }
             }
@@ -240,6 +255,7 @@ struct BabyFormView: View {
     }
 
     private func save() {
+        guard canEditBaby else { return }
         let trimmed = trimmedName
         guard !trimmed.isEmpty else { return }
         let existingID = savedAvatarTarget ?? baby?.objectID
@@ -312,12 +328,23 @@ struct BabyFormView: View {
         let id = baby.objectID
         let uuid = baby.uuid
         do {
-            try context.performIsolatedWrite { writer in
+            let nextSelectedID: UUID? = try context.performIsolatedWrite { writer in
                 writer.delete(try writer.savedRecord(id, as: Baby.self))
+                let remaining = try writer.fetch(Baby.lblAllByCreation())
+                return remaining.first(where: { $0.objectID != id && !$0.isDeleted })?.uuid
             }
             if let uuid {
-                try AIDesk.shared.removeHistory(for: uuid)
+                try? AIDesk.shared.removeHistory(for: uuid)
                 try? BabyAvatarStore.remove(id: uuid)
+                ReminderSettingsStore().remove(babyID: uuid)
+                let relationStore = CaregiverRelationStore()
+                relationStore.clear(managerID: relationStore.managerID(), babyID: uuid)
+                let existingLayout = UserDefaults.standard.string(forKey: HomeLayoutStore.storageKey)
+                let updatedLayout = HomeLayoutStore.remove(babyID: uuid, from: existingLayout.map { Data($0.utf8) })
+                UserDefaults.standard.set(String(decoding: updatedLayout, as: UTF8.self), forKey: HomeLayoutStore.storageKey)
+                if UserDefaults.standard.string(forKey: Prefs.selectedBabyID) == uuid.uuidString {
+                    UserDefaults.standard.set(nextSelectedID?.uuidString ?? "", forKey: Prefs.selectedBabyID)
+                }
             }
             dismiss()
         } catch {

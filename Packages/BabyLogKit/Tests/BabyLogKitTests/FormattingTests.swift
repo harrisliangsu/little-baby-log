@@ -33,6 +33,22 @@ struct DurationFormatTests {
         #expect(DurationFormat.clock(0) == "0:00")
         #expect(DurationFormat.clock(-5) == "0:00")
     }
+
+    @Test func nonFiniteAndExtremeIntervalsNeverTrap() {
+        for bad in [Double.nan, Double.infinity, -Double.infinity] {
+            #expect(DurationFormat.short(bad) == "0m")
+            #expect(DurationFormat.compact(bad) == "0s")
+            #expect(DurationFormat.clock(bad) == "0:00")
+            #expect(Copy.duration(bad, .en) == "0 min")
+            #expect(Copy.duration(bad, .zh) == "0分钟")
+        }
+        #expect(!DurationFormat.short(1e20).isEmpty)
+        #expect(!DurationFormat.compact(1e20).isEmpty)
+        #expect(!DurationFormat.clock(1e20).isEmpty)
+        #expect(!Copy.duration(1e20, .en).isEmpty)
+        #expect(!Copy.ago(.distantPast, now: .distantFuture, .en).isEmpty)
+        #expect(!Copy.widgetAgo(.distantPast, now: .distantFuture, .zh).isEmpty)
+    }
 }
 
 struct BabyAgeTests {

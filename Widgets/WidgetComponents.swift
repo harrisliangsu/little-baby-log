@@ -120,8 +120,8 @@ struct NursingSideClock: View {
 enum Elapsed {
     static func since(_ date: Date) -> Text {
         if #available(iOS 18.0, *) {
-            // The input is "now"; the system re-evaluates it as time passes. `date` is the anchor.
-            return Text(Date.now, format: .offset(to: date, allowedFields: [.day, .hour, .minute], maxFieldCount: 2, sign: .never))
+            // `.currentDate` is a live TimeDataSource<Date> so the system advances it without timeline reloads.
+            return Text(.currentDate, format: .offset(to: date, allowedFields: [.day, .hour, .minute], maxFieldCount: 2, sign: .never))
         }
         return Text(date, style: .relative)
     }

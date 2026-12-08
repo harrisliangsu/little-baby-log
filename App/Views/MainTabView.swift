@@ -41,7 +41,6 @@ struct MainTabView: View {
                         baby: baby, day: day, link: $link, timelineCard: timelineCard,
                         isTabActive: tab == .today && !voice.isPresented && !showChat && !showVoiceNotice
                     )
-                        .id(day)
                         .navigationDestination(for: HomeCard.self) { card in
                             CategoryTimelineView(baby: baby, card: card)
                                 .toolbar(.visible, for: .navigationBar)
@@ -109,11 +108,13 @@ struct MainTabView: View {
             .presentationDetents([.height(220)])
             .adoptedAppearance()
         }
+        #if DEBUG
         .task {
             if ProcessInfo.processInfo.arguments.contains("-lbl-show-chat") {
                 showChat = true
             }
         }
+        #endif
         .onChange(of: link, initial: true) { _, newLink in
             guard let newLink else { return }
             tab = .today

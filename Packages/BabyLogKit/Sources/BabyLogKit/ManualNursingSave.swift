@@ -57,15 +57,19 @@ public enum ManualNursingSave {
     }
 
     /// A shown minute replaces a binding that is still 0. Blank text does not erase seconds already stored.
-    /// A positive duration finishes the session so `apply` cannot drop it as a running timer.
+    /// A positive typed duration finishes a manual draft so `apply` cannot drop it as a running timer,
+    /// without accidentally ending an active running timer whose minute boxes are hidden/empty.
     public static func commit(fields: Fields, into draft: inout EventDraft) {
+        var appliedTypedMinutes = false
         if let minutes = minutes(fromDisplayed: fields.leftMinutesText), minutes > 0 {
             draft.leftSeconds = minutes * 60
+            appliedTypedMinutes = true
         }
         if let minutes = minutes(fromDisplayed: fields.rightMinutesText), minutes > 0 {
             draft.rightSeconds = minutes * 60
+            appliedTypedMinutes = true
         }
-        if draft.leftSeconds + draft.rightSeconds > 0, draft.endDate == nil {
+        if appliedTypedMinutes, draft.leftSeconds + draft.rightSeconds > 0, draft.endDate == nil {
             draft.endDate = draft.startDate
         }
     }

@@ -12,6 +12,7 @@ struct TodayView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.managedObjectContext) private var context
+    @Environment(\.persistence) private var persistence
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @AppStorage(HomeLayoutStore.storageKey) private var layoutJSON = ""
@@ -61,6 +62,10 @@ struct TodayView: View {
         guard let id = baby.uuid else { return BabyHomeLayout() }
         let data = layoutJSON.isEmpty ? nil : Data(layoutJSON.utf8)
         return HomeLayoutStore.load(babyID: id, from: data)
+    }
+
+    private var canEditBaby: Bool {
+        persistence.canEdit(baby)
     }
 
     private var runningNursing: LogEvent? {
@@ -153,6 +158,7 @@ struct TodayView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
+                        .disabled(!canEditBaby)
                         .accessibilityIdentifier("open-record-catalog")
                         .accessibilityLabel(UICopy.t(.otherLog, language))
                         Button {
@@ -168,9 +174,13 @@ struct TodayView: View {
                         .accessibilityLabel(language == .zh ? "配置记录" : "Choose records")
                     }
                     .textCase(nil)
+                    #if DEBUG
                     Text(layout.recordCards.map(\.rawValue).joined(separator: ","))
                         .frame(width: 1, height: 1)
+                        .opacity(0.01)
+                        .clipped()
                         .accessibilityIdentifier("home-card-order")
+                    #endif
                     }
                 }
                 .themedSection()
@@ -178,12 +188,14 @@ struct TodayView: View {
                 UpNextView(baby: baby, now: now)
             }
             .themedList()
-            .id(day)
+            .onChange(of: day) { _, _ in savedRecords += 1 }
             .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { now = $0 }
         .navigationTitle(baby.displayName)
+        #if DEBUG
         .background(alignment: .topLeading) {
             SaveTraceProbe(babyID: SaveTrace.babyID(baby.uuid), contextID: SaveTrace.contextID(context))
         }
+        #endif
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showAIDraft) {
@@ -382,10 +394,12 @@ struct TodayView: View {
     }
 
     private func add(_ card: HomeCard) {
+        guard canEditBaby else { return }
         editor = .card(card)
     }
 
     private func wake(_ event: LogEvent) {
+        guard canEditBaby else { return }
         if event.kind == .bath || event.kind == .outing {
             finishActivity(event)
             return
@@ -405,6 +419,7 @@ struct TodayView: View {
     }
 
     private func finishActivity(_ event: LogEvent) {
+        guard canEditBaby else { return }
         let eventID = event.objectID
         let ownerID = baby.objectID
         do {
@@ -414,6 +429,7 @@ struct TodayView: View {
                       active.kind == .bath || active.kind == .outing,
                       let start = active.startDate else { return false }
                 active.endDate = max(Date.now, start)
+                active.modifiedAt = Date.now
                 return true
             }
             if stopped {
@@ -432,6 +448,7 @@ struct TodayView: View {
     }
 
     private func startNursing() {
+        guard canEditBaby else { return }
         if let existing = runningNursing {
             openNursing(existing)
             return
@@ -889,6 +906,7 @@ private final class ReorderInstallView: UIView {
     }
 }
 
+#if DEBUG
 /// Republishes the save chain so a failed UI assertion can show baby, context, draft, and who closed the sheet.
 private struct SaveTraceProbe: View {
     @ObservedObject private var trace = SaveTrace.shared
@@ -903,6 +921,7 @@ private struct SaveTraceProbe: View {
             .accessibilityLabel("\(trace.summary) todayBaby=\(babyID) todayCtx=\(contextID)")
     }
 }
+#endif
 
 #Preview {
     NavigationStack {

@@ -234,4 +234,10 @@ public enum HomeLayoutStore {
         map[babyID.uuidString] = layout
         return (try? JSONEncoder().encode(map)) ?? Data()
     }
+
+    public static func remove(babyID: UUID, from data: Data?) -> Data {
+        var map = (try? JSONDecoder().decode([String: BabyHomeLayout].self, from: data ?? Data())) ?? [:]
+        map.removeValue(forKey: babyID.uuidString)
+        return (try? JSONEncoder().encode(map)) ?? Data()
+    }
 }

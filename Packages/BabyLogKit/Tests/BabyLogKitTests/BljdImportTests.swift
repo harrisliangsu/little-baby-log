@@ -174,4 +174,22 @@ struct BljdImportTests {
         let againAction = again.first { $0.line == urineLine }?.action
         #expect(againAction == .skipIdempotent)
     }
+
+    @Test func utf8BomAndDuplicateBabyHashidsDoNotCrash() throws {
+        let raw = wrapped([
+            "kExportKeyBabyInfos": [[
+                "hashid": "dup-id", "name": "宝宝甲", "gender": 0, "birthday": "2024-02-10", "dueDate": NSNull(),
+            ], [
+                "hashid": "dup-id", "name": "宝宝乙", "gender": 1, "birthday": "2024-02-10", "dueDate": NSNull(),
+            ]],
+            "kExportKeyUrines": [[
+                "hashid": "u-bom", "babyHashid": "dup-id", "urineTime": "1700000000.0",
+            ]],
+        ])
+        var withBom = Data([0xEF, 0xBB, 0xBF])
+        withBom.append(raw)
+        let file = try #require(BljdImporter.parseIfWrapped(withBom))
+        let urine = try #require(file.rows.first { $0.field.externalId == "bljd:urines:u-bom" })
+        #expect(urine.field.babyName == "宝宝甲 dup-id")
+    }
 }

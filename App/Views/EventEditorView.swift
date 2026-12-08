@@ -44,6 +44,7 @@ struct EventEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var activity: BabyActivity
     @Environment(\.managedObjectContext) private var context
+    @Environment(\.persistence) private var persistence
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
@@ -108,6 +109,10 @@ struct EventEditorView: View {
         return false
     }
 
+    private var canEditBaby: Bool {
+        persistence.canEdit(baby)
+    }
+
     private var screenTitle: String {
         let name = target.homeCard.map { Copy.card($0, language) }
             ?? (draft.kind == .bottle && draft.bottleContent == .breastMilk
@@ -119,12 +124,22 @@ struct EventEditorView: View {
         NavigationStack {
             VStack(spacing: 0) {
             Form {
+                if !canEditBaby {
+                    Section {
+                        Text(language == .zh ? "此宝宝为只读共享，无法添加、修改或删除记录。" : "This shared baby is view-only and cannot be edited.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .themedSection()
+                }
                 kindFields
+                    .disabled(!canEditBaby)
                 if !hasAdditionalFields {
                     Section { notesRow }
                     .themedSection()
+                    .disabled(!canEditBaby)
                 }
-                if isEditing {
+                if isEditing, canEditBaby {
                     Section {
                         Button(role: .destructive) {
                             confirmDelete = true
@@ -135,6 +150,7 @@ struct EventEditorView: View {
                     .themedSection()
                 }
             }
+            #if DEBUG
             .background(alignment: .topLeading) {
                 VStack(alignment: .leading) {
                     Text(baby.displayName)
@@ -149,6 +165,7 @@ struct EventEditorView: View {
                 .opacity(0.01)
                 .accessibilityElement(children: .contain)
             }
+            #endif
             .onAppear {
                 seedNewRecordIfNeeded()
                 activity.beginForm(baby.uuid)
@@ -180,7 +197,7 @@ struct EventEditorView: View {
                     Spacer()
                     Button(UICopy.t(.done, language)) {
                         SaveTrace.shared.record("keyboard-done form=\(SaveTrace.babyID(formID))")
-                        if draft.kind == .breastfeed {
+                        if draft.kind == .breastfeed, !draft.isRunning {
                             ManualNursingSave.commit(fields: minuteFieldsAtSave(), into: &draft)
                         }
                         UIApplication.endEditing()
@@ -210,6 +227,7 @@ struct EventEditorView: View {
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(!canEditBaby)
             .accessibilityIdentifier("save-entry")
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
@@ -695,6 +713,7 @@ struct EventEditorView: View {
     // MARK: Actions
 
     private func save() {
+        guard canEditBaby else { return }
         SaveTrace.shared.reset()
         storageFailed = false
         vaccineLinkConflict = false
@@ -705,7 +724,7 @@ struct EventEditorView: View {
                 draft.amountML = volumeUnit.milliliters(from: amount)
             }
         }
-        if draft.kind == .breastfeed {
+        if draft.kind == .breastfeed, !draft.isRunning {
             let fields = minuteFieldsAtSave()
             if case .edit = target {
                 ManualNursingSave.commit(fields: fields, into: &draft)
@@ -782,7 +801,7 @@ struct EventEditorView: View {
     }
 
     private func deleteEntry() {
-        guard case .edit(let event) = target else { return }
+        guard canEditBaby, case .edit(let event) = target else { return }
         do {
             try WetDiaperLink.deleteRecords([event.objectID], in: context)
             closeSheet("delete")

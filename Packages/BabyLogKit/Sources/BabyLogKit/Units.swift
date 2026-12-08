@@ -60,9 +60,11 @@ public enum UnitSystem: String, CaseIterable, Identifiable, Sendable {
     }
     public var lengthSymbol: String { self == .metric ? "cm" : "in" }
 
-    /// Ounces are rounded to 0.1.
+    /// Ounces are rounded to 0.1. Non-finite or huge inputs are clamped so Int conversion never traps.
     public static func poundsOunces(fromKilograms kg: Double) -> (pounds: Int, ounces: Double) {
-        let totalOunces = (max(0, kg) / kilogramsPerPound * 16 * 10).rounded() / 10
+        guard kg.isFinite, kg > 0 else { return (0, 0) }
+        let safeKg = min(kg, 1_000_000)
+        let totalOunces = (safeKg / kilogramsPerPound * 16 * 10).rounded() / 10
         var pounds = Int((totalOunces / 16).rounded(.down))
         var ounces = ((totalOunces - Double(pounds) * 16) * 10).rounded() / 10
         if ounces >= 16 { pounds += 1; ounces = 0 }

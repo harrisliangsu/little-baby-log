@@ -98,12 +98,17 @@ enum AppServices {
         }
     }
 
-    /// Drops the subscriptions bound to the previous store and watches the replacement.
-    static func restart(persistence: PersistenceController) {
+    /// Stops all store-bound subscriptions and resets background read contexts before closing stores.
+    static func stop() {
         cancellables.removeAll()
         started = false
         CloudSyncStatus.shared.stop()
         ReminderScheduler.shared.resetReadContext()
+    }
+
+    /// Drops the subscriptions bound to the previous store and watches the replacement.
+    static func restart(persistence: PersistenceController) {
+        stop()
         start(persistence: persistence)
     }
 

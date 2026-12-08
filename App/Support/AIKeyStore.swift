@@ -6,22 +6,41 @@ import BabyLogKit
 enum AIKeyStore {
     private static let service = "com.harrisliangsu.littlebabylog.ai"
 
-    static func save(_ token: String, provider: AIProviderID) {
+    enum ReadResult {
+        case found(String)
+        case notFound
+        case unavailable(OSStatus)
+    }
+
+    @discardableResult
+    static func save(_ token: String, provider: AIProviderID) -> Bool {
         save(token, account: provider.rawValue)
     }
 
-    static func save(_ token: String, account: String) {
-        delete(account: account)
+    @discardableResult
+    static func save(_ token: String, account: String) -> Bool {
         let data = Data(token.utf8)
-        let query: [String: Any] = [
+        let matchQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             kSecAttrSynchronizable as String: false,
         ]
-        SecItemAdd(query as CFDictionary, nil)
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        let updateStatus = SecItemUpdate(matchQuery as CFDictionary, attributesToUpdate as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        if updateStatus == errSecItemNotFound {
+            var addQuery = matchQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        }
+        return false
     }
 
     static func token(provider: AIProviderID) -> String? {
@@ -31,7 +50,7 @@ enum AIKeyStore {
         return token(account: provider.rawValue)
     }
 
-    static func token(account: String) -> String? {
+    static func readToken(account: String) -> ReadResult {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -40,9 +59,19 @@ enum AIKeyStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data, let value = String(data: data, encoding: .utf8) {
+            return .found(value)
+        }
+        if status == errSecItemNotFound {
+            return .notFound
+        }
+        return .unavailable(status)
+    }
+
+    static func token(account: String) -> String? {
+        if case .found(let value) = readToken(account: account) { return value }
+        return nil
     }
 
     static func delete(provider: AIProviderID) {
@@ -67,25 +96,37 @@ enum AIKeyStore {
         lastFour(account: AIConfigurationCatalog.load().active?.id.uuidString ?? provider.rawValue)
     }
 
-    /// Copies provider-keyed keys into configuration accounts once. The old item is removed only after the copy reads back.
+    /// Copies provider-keyed keys into configuration accounts once. If the Keychain is inaccessible
+    /// (for example during a locked-device background wakeup) or any move fails, aborts without
+    /// writing the catalog so migration retries cleanly on the next unlocked launch.
     static func migrateLegacyConfigurations() {
         let defaults = UserDefaults.standard
         guard defaults.data(forKey: AIConfigurationCatalog.storageKey) == nil else { return }
         var keys: [String: String] = [:]
         for provider in AIProviderID.allCases {
-            if let token = token(account: provider.rawValue) { keys[provider.rawValue] = token }
+            switch readToken(account: provider.rawValue) {
+            case .found(let token):
+                keys[provider.rawValue] = token
+            case .notFound:
+                continue
+            case .unavailable:
+                return
+            }
         }
         let result = AIConfigurationMigration.migrate(
             storedProvider: defaults.string(forKey: AIPreferences.providerKey),
             modelJSON: defaults.string(forKey: AIPreferences.modelsKey) ?? "",
             keys: keys
         )
+        var allMoved = true
         for move in result.moves {
-            save(move.token, account: move.toAccount)
-            if token(account: move.toAccount) == move.token {
+            if save(move.token, account: move.toAccount), token(account: move.toAccount) == move.token {
                 delete(account: move.fromAccount)
+            } else {
+                allMoved = false
             }
         }
+        guard allMoved else { return }
         result.catalog.save()
     }
 }

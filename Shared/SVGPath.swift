@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import BabyLogKit
 
@@ -7,6 +8,9 @@ import BabyLogKit
 struct BundledIcon: View {
     var name: String
     var color: Color
+
+    private static let cacheLock = NSLock()
+    private static var pathCache: [String: Path] = [:]
 
     var body: some View {
         if let path = BundledIcon.path(named: name) {
@@ -18,13 +22,25 @@ struct BundledIcon: View {
     }
 
     static func path(named name: String) -> Path? {
+        cacheLock.lock()
+        if let cached = pathCache[name] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
         guard let url = Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "Icons")
                 ?? Bundle.main.url(forResource: name, withExtension: "svg") else { return nil }
         guard let text = try? String(contentsOf: url),
               let match = text.range(of: #"d="([^"]+)""#, options: .regularExpression) else { return nil }
         let raw = text[match]
         let d = raw.dropFirst(3).dropLast()
-        return SVGPath(source: String(d)).path()
+        let parsed = SVGPath(source: String(d)).path()
+
+        cacheLock.lock()
+        pathCache[name] = parsed
+        cacheLock.unlock()
+        return parsed
     }
 }
 
@@ -112,6 +128,7 @@ struct SVGPath {
                 index += 1
             }
             cubicControl = command.lowercased() == "c" || command.lowercased() == "s" ? cubicControl : current
+            quadControl = command.lowercased() == "q" || command.lowercased() == "t" ? quadControl : current
         }
         return path
     }
@@ -139,10 +156,15 @@ private extension SVGPath {
             if !number.isEmpty { tokens.append(number); number = "" }
         }
         for character in source {
-            if character.isLetter {
+            if (character == "e" || character == "E") && !number.isEmpty && !number.contains("e") && !number.contains("E") {
+                number.append(character)
+            } else if character.isLetter {
                 flush()
                 tokens.append(String(character))
-            } else if character == "-" && !number.isEmpty && number.last != "e" {
+            } else if (character == "-" || character == "+") && !number.isEmpty && number.last != "e" && number.last != "E" {
+                flush()
+                number.append(character)
+            } else if character == "." && number.contains(".") {
                 flush()
                 number.append(character)
             } else if character == "," || character.isWhitespace {

@@ -27,6 +27,7 @@ final class ReminderScheduler: ObservableObject {
 
     private var inFlight: Task<Void, Never>?
     private var runAgain = false
+    private var pendingPersistence: PersistenceController?
     private var readContext: NSManagedObjectContext?
     private let store: ReminderSettingsStore
     @Published private(set) var activeAlarmRuleIDs: Set<String> = []
@@ -91,6 +92,7 @@ final class ReminderScheduler: ObservableObject {
 
     /// Brings the notification center in line with the settings and the latest feeds, now.
     func refresh(persistence: PersistenceController = .shared) async {
+        pendingPersistence = persistence
         if let inFlight {
             runAgain = true
             await inFlight.value
@@ -99,7 +101,9 @@ final class ReminderScheduler: ObservableObject {
         let task = Task { @MainActor in
             repeat {
                 runAgain = false
-                await perform(persistence)
+                let active = pendingPersistence ?? .shared
+                pendingPersistence = nil
+                await perform(active)
             } while runAgain
             inFlight = nil
         }
