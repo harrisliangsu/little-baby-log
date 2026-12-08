@@ -524,7 +524,7 @@ struct AIChatView: View {
         } else if summaryTotal != nil {
             preview = AISendPreview(
                 provider: active.provider, task: .rangeSummary,
-                userText: HistorySummaryText.userText(total: message.text, facts: summaryFacts),
+                userText: HistorySummaryText.userText(total: message.text, facts: summaryFacts, language: language),
                 removedBabyNames: false
             )
         } else if reminder {

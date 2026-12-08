@@ -892,11 +892,13 @@ struct EventEditorView: View {
 /// A wheel that stays on the form. `DatePicker` inside a `Form` collapses into a control that opens another panel.
 private struct InlineTimeWheel: UIViewRepresentable {
     @Binding var date: Date
+    let locale: Locale
 
     func makeUIView(context: Context) -> UIDatePicker {
         let picker = UIDatePicker()
         picker.preferredDatePickerStyle = .wheels
         picker.datePickerMode = .dateAndTime
+        picker.locale = locale
         picker.accessibilityIdentifier = "time-wheel"
         picker.date = date
         picker.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
@@ -905,6 +907,9 @@ private struct InlineTimeWheel: UIViewRepresentable {
 
     func updateUIView(_ picker: UIDatePicker, context: Context) {
         context.coordinator.date = $date
+        if picker.locale != locale {
+            picker.locale = locale
+        }
         if abs(picker.date.timeIntervalSince(date)) > 0.5 {
             picker.date = date
         }
@@ -927,12 +932,16 @@ struct TimeValueRow: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var pickerLocale: Locale {
+        Locale(identifier: language == .zh ? "zh_Hans" : "en")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("time-heading")
-            InlineTimeWheel(date: $date)
+            InlineTimeWheel(date: $date, locale: pickerLocale)
                 .frame(maxWidth: .infinity)
                 .frame(height: typeSize.isAccessibilitySize ? 196 : 154)
                 .clipped()
@@ -972,7 +981,7 @@ private struct InlineAmountEditor: View {
     let onInput: () -> Void
     @Environment(\.uiLanguage) private var language
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var amountTextSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .largeTitle) private var amountTextSize: CGFloat = 36
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -983,17 +992,19 @@ private struct InlineAmountEditor: View {
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("formula-amount-label")
             }
-            let amountLayout = typeSize.isAccessibilitySize
+            let stackControls = typeSize >= .xxLarge
+            let amountLayout = stackControls
                 ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 4))
             amountLayout {
                 TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
-                    .font(.system(size: max(40, amountTextSize), weight: .semibold, design: .rounded))
+                    .font(.system(size: min(44, max(32, amountTextSize)), weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .focused($focused)
-                    .frame(minWidth: 56, minHeight: 56)
+                    .frame(minWidth: 64, minHeight: 52)
+                    .layoutPriority(1)
                     .accessibilityIdentifier("bottle-amount")
                 HStack(spacing: 4) {
                     Button {

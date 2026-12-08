@@ -25,7 +25,7 @@ struct CategoryTimelineView: View {
     @State private var deleteFailed = false
 
     init(baby: Baby, card: HomeCard) {
-        self.baby = baby
+        _baby = ObservedObject(wrappedValue: baby)
         self.card = card
         _events = FetchRequest(fetchRequest: LogEvent.requestAll(baby: baby))
     }
@@ -56,15 +56,18 @@ struct CategoryTimelineView: View {
     var body: some View {
         List {
             Section {
-                Picker(Copy.today(language), selection: $range) {
-                    Text(Copy.today(language)).tag(TimelineChoice.today)
-                    Text(Copy.yesterday(language)).tag(TimelineChoice.yesterday)
-                    Text(Copy.last7(language)).tag(TimelineChoice.last7)
-                    Text(Copy.all(language)).tag(TimelineChoice.all)
-                    Text(Copy.pickDate(language)).tag(TimelineChoice.pick)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        rangePill(.today, Copy.today(language))
+                        rangePill(.yesterday, Copy.yesterday(language))
+                        rangePill(.last7, Copy.last7(language))
+                        rangePill(.all, Copy.all(language))
+                        rangePill(.pick, Copy.pickDate(language))
+                    }
+                    .padding(.vertical, 2)
                 }
-                .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 if range == .pick {
                     DatePicker(Copy.pickDate(language), selection: $pickedDay, displayedComponents: .date)
                 }
@@ -132,6 +135,22 @@ struct CategoryTimelineView: View {
         .alert(language == .zh ? "未能删除记录" : "Couldn’t delete the record", isPresented: $deleteFailed) {
             Button(UICopy.t(.done, language), role: .cancel) {}
         }
+    }
+
+    private func rangePill(_ choice: TimelineChoice, _ title: String) -> some View {
+        let selected = range == choice
+        return Button {
+            range = choice
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? theme.onColor : theme.primary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(selected ? theme.accent : theme.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func open(_ event: LogEvent) {

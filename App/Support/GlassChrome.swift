@@ -2,10 +2,11 @@ import SwiftUI
 
 /// Glass belongs on bars and small controls. Content cards stay solid so text stays readable.
 struct ControlChrome: ViewModifier {
+    @Environment(\.interfaceStyle) private var interfaceStyle
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if reduceTransparency {
+        if interfaceStyle == .classic || reduceTransparency {
             content
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
@@ -26,7 +27,7 @@ struct ControlChrome: ViewModifier {
 
 extension View {
     /// Leaves iOS 26 navigation and tab bars on the system glass. Older systems get a material bar,
-    /// and Reduce Transparency keeps the system opaque bars.
+    /// and Classic or Reduce Transparency keeps the system opaque bars.
     func systemBarChrome() -> some View {
         modifier(SystemBarChrome())
     }
@@ -37,10 +38,11 @@ extension View {
 }
 
 private struct SystemBarChrome: ViewModifier {
+    @Environment(\.interfaceStyle) private var interfaceStyle
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if reduceTransparency {
+        if interfaceStyle == .classic || reduceTransparency {
             content
         } else if #available(iOS 26.0, *) {
             content

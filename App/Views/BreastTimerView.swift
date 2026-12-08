@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreData
 import BabyLogKit
 
@@ -20,6 +21,7 @@ struct BreastTimerView: View {
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Prefs.keepScreenOnWhileNursing) private var keepScreenOn = false
     @State private var confirmDiscard = false
     @State private var tapCount = 0
@@ -85,69 +87,75 @@ struct BreastTimerView: View {
     // MARK: Content
 
     private func content(now: Date) -> some View {
-        VStack(spacing: 20) {
-            if !canEdit && !isGone {
-                Label(
-                    language == .zh ? "此共享记录为只读权限，仅可查看" : "This shared record is view-only",
-                    systemImage: "lock"
-                )
-                .font(.footnote)
-                .foregroundStyle(theme.secondary)
-            }
-            VStack(spacing: 4) {
-                Text(UICopy.t(.total, language))
-                    .font(.subheadline)
+        let sideLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 14))
+        return ScrollView {
+            VStack(spacing: 20) {
+                if !canEdit && !isGone {
+                    Label(
+                        language == .zh ? "此共享记录为只读权限，仅可查看" : "This shared record is view-only",
+                        systemImage: "lock"
+                    )
+                    .font(.footnote)
                     .foregroundStyle(theme.secondary)
-                Text(DurationFormat.clock(isGone ? 0 : event.totalBreastSeconds(at: now)))
-                    .font(.system(size: 64, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                if let start = event.startDate, !isGone {
-                    Text(UICopy.t(.started, language) + " " + start.formatted(date: .omitted, time: .shortened))
-                        .font(.footnote)
+                }
+                VStack(spacing: 4) {
+                    Text(UICopy.t(.total, language))
+                        .font(.subheadline)
                         .foregroundStyle(theme.secondary)
+                    Text(DurationFormat.clock(isGone ? 0 : event.totalBreastSeconds(at: now)))
+                        .font(.system(size: 64, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                    if let start = event.startDate, !isGone {
+                        Text(UICopy.t(.started, language) + " " + start.formatted(date: .omitted, time: .shortened))
+                            .font(.footnote)
+                            .foregroundStyle(theme.secondary)
+                    }
+                }
+                .padding(.top, 8)
+
+                sideLayout {
+                    sideTile(.left, now: now)
+                    sideTile(.right, now: now)
+                }
+
+                if canEdit {
+                    VStack(spacing: 8) {
+                        Button {
+                            finish()
+                        } label: {
+                            Text(UICopy.t(.finish, language))
+                                .font(.title3.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .themedOnColor()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .tint(theme.color(for: .breastfeed))
+                        .disabled(isWriting)
+                        .accessibilityIdentifier("breast-done")
+
+                        Button(role: .destructive) {
+                            confirmDiscard = true
+                        } label: {
+                            Text(UICopy.t(.discard, language))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .themedDestructive()
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(isWriting)
+                    }
+                    .padding(.top, 8)
                 }
             }
-            .padding(.top, 8)
-
-            HStack(spacing: 14) {
-                sideTile(.left, now: now)
-                sideTile(.right, now: now)
-            }
-
-            Spacer(minLength: 0)
-
-            if canEdit {
-                VStack(spacing: 8) {
-                    Button {
-                        finish()
-                    } label: {
-                        Text(UICopy.t(.finish, language))
-                            .font(.title3.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .themedOnColor()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(theme.color(for: .breastfeed))
-                    .disabled(isWriting)
-                    .accessibilityIdentifier("breast-done")
-
-                    Button(role: .destructive) {
-                        confirmDiscard = true
-                    } label: {
-                        Text(UICopy.t(.discard, language))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .themedDestructive()
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(isWriting)
-                }
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
     }
 
     private func sideTile(_ side: BreastSide, now: Date) -> some View {
@@ -164,11 +172,15 @@ struct BreastTimerView: View {
                 Text(DurationFormat.clock(seconds))
                     .font(.system(size: 38, weight: .semibold, design: .rounded))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 Image(systemName: active ? "pause.fill" : "play.fill")
                     .font(.system(size: 30))
                 nextBadge(visible: showNext, active: active)
             }
-            .frame(maxWidth: .infinity, minHeight: 220)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 156 : 188)
             .foregroundStyle(active ? theme.onColor : theme.primaryText)
             .background(
                 RoundedRectangle(cornerRadius: 28, style: .continuous)

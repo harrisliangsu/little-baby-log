@@ -7,6 +7,8 @@ struct BabySwitcherMenu: View {
     @FetchRequest(fetchRequest: Baby.lblAllByCreation()) private var babies: FetchedResults<Baby>
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID: String = ""
     @Environment(\.requestBabySwitch) private var requestBabySwitch
+    @Environment(\.uiLanguage) private var language
+    @Environment(\.appTheme) private var theme
 
     private var selected: Baby? {
         babies.first(where: { $0.uuid?.uuidString == selectedBabyID }) ?? babies.first
@@ -27,8 +29,14 @@ struct BabySwitcherMenu: View {
                     }
                 }
             } label: {
-                Label(UICopy.t(.switchBaby, L10n.resolved), systemImage: "person.2.fill")
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(theme.surface, in: Circle())
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel(UICopy.t(.switchBaby, language))
         }
     }
 }

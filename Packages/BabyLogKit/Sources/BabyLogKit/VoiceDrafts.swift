@@ -494,8 +494,16 @@ public struct SummaryFact: Equatable, Sendable, Identifiable {
 
 public enum HistorySummaryText {
     /// Facts already counted on the phone. The model is told not to add percentiles or a health conclusion.
-    public static func userText(total: String, facts: [SummaryFact]) -> String {
+    public static func userText(total: String, facts: [SummaryFact], language: ResolvedLanguage = .zh) -> String {
         let body = facts.map(\.line).joined(separator: "\n")
+        if language == .en {
+            return """
+            Write a one-sentence summary based only on the recorded facts below. Do not add percentiles, medical conclusions, or counts/amounts not listed.
+            Total: \(total)
+            \(body)
+            Return JSON {"text":"..."}.
+            """
+        }
         return """
         只根据下面这些已经发生的记录写一句摘要。不要写百分位，不要下健康结论，不要补充没有出现的次数或数量。
         合计: \(total)

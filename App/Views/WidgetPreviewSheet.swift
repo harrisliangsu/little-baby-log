@@ -37,7 +37,7 @@ struct WidgetPreviewSheet: View {
                         densitySample(count: 6, size: .small, width: 158, height: 158, identifier: "widget-sample-dark-6")
                             .environment(\.colorScheme, .dark)
                     } else {
-                        Text(Zh.emptyBaby)
+                        Text(language == .zh ? Zh.emptyBaby : "No babies yet")
                             .accessibilityIdentifier("widget-summary")
                     }
                 }

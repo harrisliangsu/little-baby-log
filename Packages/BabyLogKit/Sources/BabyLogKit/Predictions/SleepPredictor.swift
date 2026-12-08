@@ -30,6 +30,7 @@ public enum SleepPredictor {
     /// already passed with nothing useful to say. With no usable wake-up (nothing logged, or an old log) the
     /// window counts from now and is labeled `typicalForAge`.
     public static func next(birthDate: Date, sleeps: [SleepSession], now: Date, calendar: Calendar) -> SleepPrediction? {
+        guard calendar.startOfDay(for: birthDate) <= calendar.startOfDay(for: now) else { return nil }
         let ageDays = AgeNorms.ageDays(birthDate: birthDate, now: now, calendar: calendar)
         let history = SleepHistory(sleeps: sleeps, ageDays: ageDays, now: now, calendar: calendar)
         guard !history.isSleeping else { return nil }
@@ -162,6 +163,10 @@ public enum SleepPredictor {
             let centre: Date
             switch (anchor, bedtime) {
             case (nil, let bedtime?):
+                centre = bedtime.date
+            case (_, let bedtime?) where napsToday == 0 && napCap == 0:
+                // A child who no longer naps stays awake all day; blending a short wake window from morning
+                // wake-up pulls bedtime into the afternoon.
                 centre = bedtime.date
             case (_, let bedtime?):
                 let share = bedtime.isPersonal ? SleepPredictor.personalBedtimeShare : SleepPredictor.typicalBedtimeShare

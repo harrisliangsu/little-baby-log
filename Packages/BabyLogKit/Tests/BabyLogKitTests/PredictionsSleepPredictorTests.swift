@@ -309,4 +309,62 @@ struct PredictionsSleepPredictorTests {
         #expect(prediction.basis == .blended(days: 3))
         #expect(prediction.window.duration == 30 * 60)
     }
+
+    @Test func futureBirthDateReturnsNoSleepOrFeedPrediction() {
+        let now = TestSupport.utc(2026, 3, 15, 10)
+        let dueNextMonth = TestSupport.utc(2026, 4, 20, 0)
+        #expect(SleepPredictor.next(birthDate: dueNextMonth, sleeps: [], now: now, calendar: calendar) == nil)
+        let feeds = [FeedSample(start: now.addingTimeInterval(-3600), kind: .bottle)]
+        #expect(FeedPredictor.next(birthDate: dueNextMonth, feeds: feeds, now: now, calendar: calendar) == nil)
+
+        // Born later on the same calendar day still counts as born today.
+        let bornToday = TestSupport.utc(2026, 3, 15, 22)
+        #expect(SleepPredictor.next(birthDate: bornToday, sleeps: [], now: now, calendar: calendar) != nil)
+    }
+
+    @Test func nightOnlyLoggerUnder18MonthsDoesNotCollapseNapCapToZero() throws {
+        // Five days of night-only sleep logs (20:00 -> 07:00), no daytime naps logged.
+        var nightOnly: [SleepSession] = []
+        for day in 10...14 {
+            nightOnly.append(SleepSession(
+                start: TestSupport.utc(2026, 3, day, 20, 0),
+                end: TestSupport.utc(2026, 3, day + 1, 7, 0)
+            ))
+        }
+        let morning = TestSupport.utc(2026, 3, 15, 7, 30)
+        let infantHistory = SleepHistory(sleeps: nightOnly, ageDays: 190, now: morning, calendar: calendar)
+        #expect(infantHistory.personalNapCount == nil)
+
+        let infantPrediction = try #require(SleepPredictor.next(
+            birthDate: s.birthDate(ageDays: 190, now: morning),
+            sleeps: nightOnly,
+            now: morning,
+            calendar: calendar
+        ))
+        #expect(infantPrediction.kind == .nap)
+
+        // At 2 years old (730 days), 0 naps per day is genuinely a zero-nap schedule.
+        let toddlerHistory = SleepHistory(sleeps: nightOnly, ageDays: 730, now: morning, calendar: calendar)
+        #expect(toddlerHistory.personalNapCount == 0)
+    }
+
+    @Test func zeroNapToddlerAnchorsBedtimeDirectlyToBedtimeClock() throws {
+        var nightOnly: [SleepSession] = []
+        for day in 10...14 {
+            nightOnly.append(SleepSession(
+                start: TestSupport.utc(2026, 3, day, 20, 0),
+                end: TestSupport.utc(2026, 3, day + 1, 7, 0)
+            ))
+        }
+        let morning = TestSupport.utc(2026, 3, 15, 8, 0)
+        let prediction = try #require(SleepPredictor.next(
+            birthDate: s.birthDate(ageDays: 730, now: morning),
+            sleeps: nightOnly,
+            now: morning,
+            calendar: calendar
+        ))
+        #expect(prediction.kind == .bedtime)
+        let minute = clockMinutes(prediction.centre, calendar)
+        #expect(abs(minute - 20 * 60) <= 5, "expected bedtime around 20:00, got \(clock(prediction.centre))")
+    }
 }

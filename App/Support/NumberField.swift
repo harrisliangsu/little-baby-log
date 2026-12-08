@@ -42,6 +42,7 @@ struct NumberField: View {
                 .focused($focused)
                 .frame(minWidth: 60)
                 .font(.title3.weight(.medium))
+                .accessibilityLabel(title)
                 .accessibilityIdentifierIfPresent(identifier)
             if let unit {
                 Text(unit)

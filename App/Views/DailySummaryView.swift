@@ -4,18 +4,23 @@ import BabyLogKit
 
 /// The History tab's date index. The details sheet reuses the interactive, hour-by-hour recap.
 struct DailySummaryView: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
+    var isTabActive = true
+    var todayAnchor = Calendar.current.startOfDay(for: .now)
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
     @State private var selectedDay: DaySelection?
 
-    init(baby: Baby) {
-        self.baby = baby
+    init(baby: Baby, isTabActive: Bool = true, todayAnchor: Date = Calendar.current.startOfDay(for: .now)) {
+        _baby = ObservedObject(wrappedValue: baby)
+        self.isTabActive = isTabActive
+        self.todayAnchor = todayAnchor
         _events = FetchRequest(fetchRequest: LogEvent.requestAll(baby: baby))
     }
 
     var body: some View {
+        let _ = todayAnchor
         let now = Date.now
         let days = HistoryDay.group(events, now: now)
         Group {
@@ -30,7 +35,7 @@ struct DailySummaryView: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         ForEach(days) { day in
-                            if Calendar.current.isDate(day.id, inSameDayAs: now) {
+                            if isTabActive, Calendar.current.isDate(day.id, inSameDayAs: now) {
                                 TimelineView(.everyMinute) { timeline in
                                     card(day, now: timeline.date)
                                 }

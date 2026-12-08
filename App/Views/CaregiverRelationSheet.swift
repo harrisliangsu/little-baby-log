@@ -55,11 +55,13 @@ struct CaregiverRelationSheet: View {
                          ? "只是这台手机上的称呼。不会变成管理员，也不会发出邀请。"
                          : "A label on this phone. It does not grant access or send an invite.")
                 }
+                .themedSection()
                 if draft.kind == .custom {
                     Section {
                         TextField(chinese ? "称呼" : "Name", text: $draft.customTitle)
                             .accessibilityIdentifier("caregiver-relation-custom")
                     }
+                    .themedSection()
                 }
                 if hasExisting {
                     Section {
@@ -69,6 +71,7 @@ struct CaregiverRelationSheet: View {
                         }
                         .accessibilityIdentifier("caregiver-relation-clear")
                     }
+                    .themedSection()
                 }
             }
             .themedList()

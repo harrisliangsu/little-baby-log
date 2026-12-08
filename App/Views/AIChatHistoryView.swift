@@ -34,48 +34,53 @@ struct AIChatHistoryView: View {
                             resetUnavailablePresented = true
                         }
                     }
+                    .themedSection()
                 }
-                ForEach(desk.sessions(for: babyID)) { thread in
-                    HStack {
-                        Button {
-                            desk.selectConversation(thread.id, for: babyID)
-                            if !desk.historyUnavailable(for: babyID) { dismiss() }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(title(thread)).lineLimit(2)
-                                    if thread.updatedAt != .distantPast {
-                                        Text(thread.updatedAt, format: .dateTime.month().day().hour().minute())
-                                            .font(.caption).foregroundStyle(.secondary)
+                Section {
+                    ForEach(desk.sessions(for: babyID)) { thread in
+                        HStack {
+                            Button {
+                                desk.selectConversation(thread.id, for: babyID)
+                                if !desk.historyUnavailable(for: babyID) { dismiss() }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(title(thread)).lineLimit(2)
+                                        if thread.updatedAt != .distantPast {
+                                            Text(thread.updatedAt, format: .dateTime.month().day().hour().minute())
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if desk.thread(for: babyID).id == thread.id {
+                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                            .accessibilityLabel(chinese ? "当前对话" : "Current chat")
                                     }
                                 }
-                                Spacer()
-                                if desk.thread(for: babyID).id == thread.id {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                                        .accessibilityLabel(chinese ? "当前对话" : "Current chat")
+                                .contentShape(Rectangle())
+                                .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("chat-history-select")
+                            Menu {
+                                Button(chinese ? "重命名" : "Rename", systemImage: "pencil") {
+                                    renameID = thread.id; renameText = title(thread); renamePresented = true
                                 }
+                                Button(role: .destructive) {
+                                    deleteID = thread.id; deletePresented = true
+                                } label: { Label(chinese ? "删除对话" : "Delete chat", systemImage: "trash") }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .frame(width: 44, height: 44)
+                                    .accessibilityLabel(chinese ? "对话选项" : "Conversation options")
                             }
-                            .contentShape(Rectangle())
-                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("chat-history-options")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("chat-history-select")
-                        Menu {
-                            Button(chinese ? "重命名" : "Rename", systemImage: "pencil") {
-                                renameID = thread.id; renameText = title(thread); renamePresented = true
-                            }
-                            Button(role: .destructive) {
-                                deleteID = thread.id; deletePresented = true
-                            } label: { Label(chinese ? "删除对话" : "Delete chat", systemImage: "trash") }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .frame(width: 44, height: 44)
-                                .accessibilityLabel(chinese ? "对话选项" : "Conversation options")
-                        }
-                        .accessibilityIdentifier("chat-history-options")
                     }
                 }
+                .themedSection()
             }
+            .themedList()
             .navigationTitle(chinese ? "历史会话" : "Chat history")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

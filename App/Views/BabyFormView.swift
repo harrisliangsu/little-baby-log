@@ -50,7 +50,7 @@ struct BabyFormView: View {
         guard let text else { return nil }
         let parts = text.split(separator: ":").compactMap { Int($0) }
         guard parts.count == 2 else { return nil }
-        return civilCalendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: .now)
+        return civilCalendar.date(from: DateComponents(year: 2020, month: 1, day: 1, hour: parts[0], minute: parts[1]))
     }
 
     private static var civilCalendar: Calendar {
@@ -77,6 +77,12 @@ struct BabyFormView: View {
         return !persistence.isInSharedStore(baby)
     }
 
+    private var formattedBirthClock: String? {
+        guard hasClock else { return nil }
+        let parts = Self.civilCalendar.dateComponents([.hour, .minute], from: birthClock)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
     private var hasUnsavedChanges: Bool {
         guard canEditBaby else { return false }
         if pendingImage != nil || removePhoto { return true }
@@ -85,7 +91,7 @@ struct BabyFormView: View {
         }
         return name != (baby.name ?? "")
             || gender != (baby.genderRaw ?? "")
-            || hasClock != (baby.birthClock?.isEmpty == false)
+            || formattedBirthClock != baby.birthClock
             || timeZoneID != (baby.birthTimeZoneID ?? "Asia/Shanghai")
             || !Self.civilCalendar.isDate(birthDate, inSameDayAs: baby.birthDate ?? birthDate)
     }

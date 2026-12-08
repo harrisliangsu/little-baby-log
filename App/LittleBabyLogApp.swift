@@ -69,11 +69,13 @@ private struct BabyLogWindow: View {
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
 
     var body: some View {
+        let resolvedLanguage = (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
         RootView()
             .environment(\.managedObjectContext, gate.controller.viewContext)
             .environment(\.persistence, gate.controller)
             .environment(gate)
-            .environment(\.uiLanguage, (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved())
+            .environment(\.uiLanguage, resolvedLanguage)
+            .environment(\.locale, Locale(identifier: resolvedLanguage == .zh ? "zh_Hans" : "en"))
             .id(ObjectIdentifier(gate.controller))
             .appearanceHost()
             .onChange(of: scenePhase, initial: true) { _, phase in

@@ -12,7 +12,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 BUILD="${1:?usage: scripts/testflight.sh <build-number>}"
-TEAM=$(sed -n 's/^DEVELOPMENT_TEAM *= *//p' Config/Local.xcconfig)
+TEAM=$(sed -n 's/^[[:space:]]*DEVELOPMENT_TEAM[[:space:]]*=[[:space:]]*//p' Config/Local.xcconfig | sed 's|[[:space:]]*//.*||; s|[[:space:]]*#.*||; s/[[:space:]]*$//' | head -n 1)
 [ -n "$TEAM" ] || { echo "Set DEVELOPMENT_TEAM in Config/Local.xcconfig" >&2; exit 1; }
 
 ARCHIVE=.build/archive/LittleBabyLog.xcarchive
@@ -37,6 +37,6 @@ xcodegen generate -q
 rm -rf "$ARCHIVE"
 xcodebuild -project LittleBabyLog.xcodeproj -scheme LittleBabyLog -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" -allowProvisioningUpdates \
-  CURRENT_PROJECT_VERSION="$BUILD" archive
+  APS_ENVIRONMENT=production CURRENT_PROJECT_VERSION="$BUILD" archive
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$EXPORT/ExportOptions.plist" \
   -exportPath "$EXPORT" -allowProvisioningUpdates

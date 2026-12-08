@@ -49,6 +49,42 @@ struct DurationFormatTests {
         #expect(!Copy.ago(.distantPast, now: .distantFuture, .en).isEmpty)
         #expect(!Copy.widgetAgo(.distantPast, now: .distantFuture, .zh).isEmpty)
     }
+
+    @Test func copyDurationOmitsZeroMinutesOnWholeHours() {
+        #expect(Copy.duration(3600, .zh) == "1小时")
+        #expect(Copy.duration(7200, .en) == "2h")
+        #expect(Copy.duration(5400, .zh) == "1小时30分")
+        #expect(Copy.duration(5400, .en) == "1h 30m")
+        #expect(Copy.duration(1800, .zh) == "30分钟")
+        #expect(Copy.duration(1800, .en) == "30 min")
+    }
+
+    @Test func validationTranslatesNursingDurationAndGenericAmount() {
+        #expect(UICopy.validation("Enter a valid nursing duration.", .zh) == "请输入有效的亲喂时长。")
+        #expect(UICopy.validation("Enter a valid nursing duration.", .en) == "Enter a valid nursing duration.")
+        #expect(UICopy.validation("Enter the amount.", .zh) == "请填写数量。")
+        #expect(UICopy.validation("Enter a valid solids amount.", .zh) == "请输入有效的勺数或水量。")
+    }
+
+    @Test func bilingualAIAndImportCopy() {
+        #expect(AIProviderID.kimiAI.displayName(chinese: true) == "Kimi 国际")
+        #expect(AIProviderID.kimiAI.displayName(chinese: false) == "Kimi Global")
+        #expect(AIProviderID.kimiCN.displayName(chinese: false) == "Kimi China")
+        let highspeed = AIModelCatalog.choices(for: .kimiAI).first { $0.rawID == "kimi-k3.1-pro-highspeed" }
+        #expect(highspeed?.title(chinese: true) == "K3.1 Pro 高速")
+        #expect(highspeed?.title(chinese: false) == "K3.1 Pro High-Speed")
+
+        #expect(!ImportIntake.ordinaryFormats(.en).contains("普通"))
+        #expect(!ImportIntake.assistedFormats(.en).contains("导入"))
+        if case .rejected(let message) = ImportIntake.openOrdinary(data: Data(), filename: "empty.csv", language: .en) {
+            #expect(message == "The file is empty.")
+        } else {
+            Issue.record("Expected empty file rejection")
+        }
+        let summaryPrompt = HistorySummaryText.userText(total: "2 times", facts: [SummaryFact(id: "1", line: "08:00 120 ml")], language: .en)
+        #expect(summaryPrompt.contains("Total: 2 times"))
+        #expect(!summaryPrompt.contains("合计"))
+    }
 }
 
 struct BabyAgeTests {

@@ -81,6 +81,7 @@ struct RecordReminderSheet: View {
                         }
                     }
                 }
+                .themedSection()
                 Section {
                     Button {
                         editedTitle = title
@@ -97,6 +98,7 @@ struct RecordReminderSheet: View {
                     }
                     .accessibilityIdentifier("record-reminder-advanced")
                 }
+                .themedSection()
                 if let errorText {
                     Section {
                         Text(errorText).foregroundStyle(.red)
@@ -106,8 +108,10 @@ struct RecordReminderSheet: View {
                             }
                         }
                     }
+                    .themedSection()
                 }
             }
+            .themedList()
             .disabled(saving)
             .navigationTitle(language == .zh ? "设置提醒" : "Set reminder")
             .navigationBarTitleDisplayMode(.inline)
@@ -153,6 +157,7 @@ struct RecordReminderSheet: View {
     private var timingPage: some View {
         Form {
             Section { timingOptions }
+                .themedSection()
         }
         .themedList()
         .navigationTitle(language == .zh ? "提醒时间" : "Reminder time")
@@ -160,7 +165,7 @@ struct RecordReminderSheet: View {
     }
 
     private var customPage: some View {
-        Form { Section { customTiming } }
+        Form { Section { customTiming }.themedSection() }
             .themedList()
             .navigationTitle(language == .zh ? "自定义时长" : "Custom delay")
             .navigationBarTitleDisplayMode(.inline)
@@ -191,6 +196,7 @@ struct RecordReminderSheet: View {
                     Text(language == .zh ? "系统闹钟需要 iOS 26 或更高版本。" : "System alarms require iOS 26 or later.")
                 }
             }
+            .themedSection()
         }
         .themedList()
         .navigationTitle(language == .zh ? "高级设置" : "Advanced settings")

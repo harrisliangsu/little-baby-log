@@ -136,12 +136,14 @@ public enum Copy {
             safeMinutes = 0
         }
         let minutes = max(0, Int(safeMinutes.rounded()))
+        let hours = minutes / 60
+        let remain = minutes % 60
         if language == .zh {
             if minutes < 60 { return "\(minutes)分钟" }
-            return "\(minutes / 60)小时\(minutes % 60)分"
+            return remain == 0 ? "\(hours)小时" : "\(hours)小时\(remain)分"
         }
         if minutes < 60 { return "\(minutes) min" }
-        return "\(minutes / 60)h \(minutes % 60)m"
+        return remain == 0 ? "\(hours)h" : "\(hours)h \(remain)m"
     }
 
     public static func none(_ language: ResolvedLanguage) -> String {

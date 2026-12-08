@@ -62,9 +62,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID: String = ""
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
     @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
-    @AppStorage(Prefs.nightStartMinutes) private var nightStartMinutes = NightSchedule.defaultStartMinutes
-    @AppStorage(Prefs.nightEndMinutes) private var nightEndMinutes = NightSchedule.defaultEndMinutes
-    @AppStorage(Prefs.dimScreenAtNight) private var dimScreenAtNight = false
     @AppStorage(Prefs.keepScreenOnWhileNursing) private var keepScreenOnWhileNursing = false
     @Environment(\.appTheme) private var theme
     @EnvironmentObject private var activity: BabyActivity
@@ -84,7 +81,6 @@ struct SettingsView: View {
     @State private var manualTable: ManualImport?
     @State private var assistExcerpt: AssistExcerpt?
     @AppStorage("lastImportBatchID") private var lastImportBatch = ""
-    @State private var remindersOn = false
     @State private var showWidgetPreview = false
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @Environment(PersistenceGate.self) private var gate
@@ -295,7 +291,7 @@ struct SettingsView: View {
                     Label(language == .zh ? "选取文件" : "Choose a file", systemImage: "square.and.arrow.down")
                 }
                 .accessibilityIdentifier("import-ordinary")
-                Text(ImportIntake.ordinaryFormats).font(.footnote).foregroundStyle(.secondary)
+                Text(ImportIntake.ordinaryFormats(language)).font(.footnote).foregroundStyle(.secondary)
             case .exportFile(let baby):
                 Button { exportCSV(for: baby) } label: {
                     let name = baby.displayName
@@ -389,38 +385,6 @@ struct SettingsView: View {
         .themedSection()
     }
 
-    private var remindersSection: some View {
-        Section {
-            NavigationLink {
-                RemindersSettingsView()
-            } label: {
-                HStack {
-                    Label(Copy.reminders(language), systemImage: "bell.badge.fill")
-                    Spacer()
-                    Text(remindersOn ? Copy.on(language) : Copy.off(language))
-                        .foregroundStyle(theme.secondary)
-                }
-            }
-            .accessibilityIdentifier("settings-reminders")
-            NavigationLink {
-                HomeCardsSettingsView()
-            } label: {
-                Label(Copy.homeCards(language), systemImage: "square.grid.2x2.fill")
-            }
-            .accessibilityIdentifier("settings-home-cards")
-            NavigationLink {
-                AISettingsView()
-            } label: {
-                Label(language == .zh ? "AI 助手" : "Assistant", systemImage: "sparkles")
-            }
-            .accessibilityIdentifier("settings-assistant")
-        } footer: {
-            Text(Copy.deviceReminders(language))
-        }
-        .themedSection()
-        .onAppear { remindersOn = ReminderSettingsStore().hasAnythingEnabled }
-    }
-
     private var syncSection: some View {
         Section {
             ICloudSyncRow()
@@ -496,7 +460,7 @@ struct SettingsView: View {
                 Label(language == .zh ? "普通导入" : "Import a file", systemImage: "square.and.arrow.down")
             }
             .accessibilityIdentifier("import-ordinary")
-            Text(ImportIntake.ordinaryFormats)
+            Text(ImportIntake.ordinaryFormats(language))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button {
@@ -513,7 +477,7 @@ struct SettingsView: View {
                 Label(language == .zh ? "用 AI 读取文件" : "Read a file with AI", systemImage: "sparkles")
             }
             .accessibilityIdentifier("import-assisted")
-            Text(ImportIntake.assistedFormats)
+            Text(ImportIntake.assistedFormats(language))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if !lastImportBatch.isEmpty {
@@ -535,7 +499,7 @@ struct SettingsView: View {
                 Label(language == .zh ? "GitHub 源代码" : "GitHub source", systemImage: "chevron.left.forwardslash.chevron.right")
             }
             Link(destination: AppConfig.upstreamSourceCodeURL) {
-                Label("上游 Little Baby Log", systemImage: "arrow.turn.up.right")
+                Label(language == .zh ? "上游 Little Baby Log" : "Upstream Little Baby Log", systemImage: "arrow.turn.up.right")
             }
         } header: {
             Text(UICopy.t(.about, language))
@@ -543,26 +507,6 @@ struct SettingsView: View {
             Text(UICopy.t(.aboutBody, language))
         }
         .themedSection()
-    }
-
-    // MARK: Times
-
-    /// A time-of-day picker value for a stored "minutes since midnight".
-    private func minutesBinding(_ minutes: Binding<Int>) -> Binding<Date> {
-        Binding(
-            get: {
-                Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: .now) ?? .now
-            },
-            set: { date in
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-            }
-        )
-    }
-
-    private static func timeString(_ minutes: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now) ?? .now
-        return date.formatted(date: .omitted, time: .shortened)
     }
 
     // MARK: Export
@@ -583,6 +527,7 @@ struct SettingsView: View {
     private func loadImportedFile(from url: URL, assisted: Bool) {
         let filename = url.lastPathComponent
         let maxBytes = ImportIntake.maxBytes
+        let resolvedLanguage = language
         Task.detached(priority: .userInitiated) {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -601,9 +546,9 @@ struct SettingsView: View {
                 if chunk.count > maxBytes {
                     outcome = .tooLarge
                 } else if assisted {
-                    outcome = .assisted(chunk, ImportIntake.openAssisted(data: chunk, filename: filename))
+                    outcome = .assisted(chunk, ImportIntake.openAssisted(data: chunk, filename: filename, language: resolvedLanguage))
                 } else {
-                    outcome = .ordinary(chunk, ImportIntake.openOrdinary(data: chunk, filename: filename))
+                    outcome = .ordinary(chunk, ImportIntake.openOrdinary(data: chunk, filename: filename, language: resolvedLanguage))
                 }
             } catch {
                 outcome = .unreadable
@@ -1034,8 +979,14 @@ private struct AppearanceSettingsView: View {
     @ObservedObject private var chrome = ChromeBox.shared
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @Environment(\.interfaceStyle) private var style
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ScaledMetric(relativeTo: .body) private var appearanceButtonHeight = 48.0
+
+    private var usesGlass: Bool {
+        style == .liquidGlass && !reduceTransparency
+    }
 
     var body: some View {
         ScrollView {
@@ -1069,7 +1020,18 @@ private struct AppearanceSettingsView: View {
             }
             .padding(16)
         }
-        .background(theme.background)
+        .background {
+            if usesGlass {
+                LinearGradient(
+                    colors: [Color.accentColor.opacity(0.35), Color.purple.opacity(0.25)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+            } else {
+                theme.background.ignoresSafeArea()
+            }
+        }
         .navigationTitle(language == .zh ? "外观" : "Appearance")
         .navigationBarTitleDisplayMode(.inline)
         .systemBarChrome()
@@ -1081,8 +1043,13 @@ private struct AppearanceSettingsView: View {
                 .font(.subheadline)
                 .foregroundStyle(theme.primaryText)
                 .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0, content: rows)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+            if usesGlass {
+                VStack(spacing: 0, content: rows)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                VStack(spacing: 0, content: rows)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+            }
         }
     }
 

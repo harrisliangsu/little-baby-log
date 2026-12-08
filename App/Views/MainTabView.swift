@@ -39,7 +39,7 @@ struct MainTabView: View {
                 NavigationStack(path: $todayPath) {
                     TodayView(
                         baby: baby, day: day, link: $link, timelineCard: timelineCard,
-                        isTabActive: tab == .today && !voice.isPresented && !showChat && !showVoiceNotice
+                        isTabActive: tab == .today && scenePhase == .active && !voice.isPresented && !showChat && !showVoiceNotice
                     )
                         .navigationDestination(for: HomeCard.self) { card in
                             CategoryTimelineView(baby: baby, card: card)
@@ -49,7 +49,7 @@ struct MainTabView: View {
                 .modifier(DockPage(active: tab == .today))
 
                 NavigationStack {
-                    HistoryView(baby: baby)
+                    HistoryView(baby: baby, isTabActive: tab == .history && scenePhase == .active)
                 }
                 .modifier(DockPage(active: tab == .history))
 
@@ -96,20 +96,23 @@ struct MainTabView: View {
                 .adoptedAppearance()
         }
         .sheet(isPresented: $showVoiceNotice) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(language == .zh
-                     ? "语音会先由系统转成文字，可能会发给 Apple。转写后的文字会发给当前的 AI 供应商。录音不保留。"
-                     : "Speech may go to Apple to become text. That text is sent to the current assistant. The recording is not kept.")
-                Button(language == .zh ? "知道了" : "OK") {
-                    voiceNoticeAck = true
-                    showVoiceNotice = false
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(language == .zh
+                         ? "语音会先由系统转成文字，可能会发给 Apple。转写后的文字会发给当前的 AI 供应商。录音不保留。"
+                         : "Speech may go to Apple to become text. That text is sent to the current assistant. The recording is not kept.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(language == .zh ? "知道了" : "OK") {
+                        voiceNoticeAck = true
+                        showVoiceNotice = false
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("voice-notice-ok")
                 }
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("voice-notice-ok")
+                .padding(20)
             }
-            .padding(20)
-            .presentationDetents([.height(220)])
+            .presentationDetents([.medium, .large])
             .adoptedAppearance()
         }
         #if DEBUG

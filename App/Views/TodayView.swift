@@ -38,6 +38,7 @@ struct TodayView: View {
     @State private var reorderOwner = UUID()
     @ObservedObject private var reorder = WindowReorder.shared
     @State private var reminderCard: HomeCard?
+    @State private var upNextInfo: UpNextView.Forecast?
     @State private var timerWriteError: String?
     /// Relative labels refresh on a timer. The list itself is not a TimelineView:
     /// wrapping it rebuilt the whole scroll view, and the bottom section only appeared
@@ -74,7 +75,8 @@ struct TodayView: View {
 
     private var allowsReorder: Bool {
         isTabActive && editor == nil && nursing == nil && !feedChoice
-            && timelineCard == nil && !showingCatalog && !showAIDraft && !showHomeCards && reminderCard == nil
+            && timelineCard == nil && !showingCatalog && !showAIDraft && !showHomeCards
+            && reminderCard == nil && upNextInfo == nil
     }
 
     var body: some View {
@@ -185,11 +187,19 @@ struct TodayView: View {
                 }
                 .themedSection()
 
-                UpNextView(baby: baby, now: now)
+                UpNextView(baby: baby, now: now, onShowInfo: { upNextInfo = $0 })
             }
             .themedList()
             .onChange(of: day) { _, _ in savedRecords += 1 }
-            .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { now = $0 }
+            .task(id: isTabActive) {
+                guard isTabActive else { return }
+                now = Date()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard !Task.isCancelled else { break }
+                    now = Date()
+                }
+            }
         .navigationTitle(baby.displayName)
         #if DEBUG
         .background(alignment: .topLeading) {
@@ -198,6 +208,10 @@ struct TodayView: View {
         #endif
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(item: $upNextInfo) { forecast in
+            UpNextInfoSheet(name: baby.displayName, forecast: forecast)
+                .adoptedAppearance()
+        }
         .sheet(isPresented: $showAIDraft) {
             AIChatView(baby: baby)
                 .adoptedAppearance()
@@ -350,7 +364,7 @@ struct TodayView: View {
     private var deliverableLink: DeepLink? {
         guard isVisible, isTabActive, timelineCard == nil, scenePhase == .active, Calendar.current.isDateInToday(day),
               editor == nil, nursing == nil, !feedChoice, !showingCatalog,
-              !showAIDraft, !showHomeCards, reminderCard == nil else { return nil }
+              !showAIDraft, !showHomeCards, reminderCard == nil, upNextInfo == nil else { return nil }
         // The navigation stack consumes timeline links; the two views must not race.
         if let link, case .timeline = link { return nil }
         return link

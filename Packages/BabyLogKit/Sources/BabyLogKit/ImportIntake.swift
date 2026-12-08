@@ -49,8 +49,20 @@ public enum ImportIntake {
     public static let ordinaryFormats = "普通导入：标准 CSV / JSON，或表头不同的 CSV（在手机上选列）。不调用模型。"
     public static let assistedFormats = "AI 导入：直接选文件。能读出的文字在确认后发给当前供应商。当前接入是文字对话，不能上传任意二进制。"
 
-    public static func openOrdinary(data: Data, filename: String) -> ImportOrdinaryResult {
-        switch body(data, filename: filename) {
+    public static func ordinaryFormats(_ language: ResolvedLanguage) -> String {
+        language == .zh
+            ? ordinaryFormats
+            : "Standard import: Little Baby Log CSV / JSON, or any CSV with custom headers (map columns on device). Never calls AI."
+    }
+
+    public static func assistedFormats(_ language: ResolvedLanguage) -> String {
+        language == .zh
+            ? assistedFormats
+            : "AI import: pick a file. Extracted text is sent to your active provider only after confirmation. Binary files are never uploaded."
+    }
+
+    public static func openOrdinary(data: Data, filename: String, language: ResolvedLanguage = .zh) -> ImportOrdinaryResult {
+        switch body(data, filename: filename, language: language) {
         case .rejected(let message):
             return .rejected(message)
         case .schema(let file):
@@ -58,12 +70,14 @@ public enum ImportIntake {
         case .table(let table):
             return .manual(table)
         case .prose:
-            return .rejected("这不是表格或标准 JSON。普通导入不会把它发给 AI。")
+            return .rejected(language == .zh
+                ? "这不是表格或标准 JSON。普通导入不会把它发给 AI。"
+                : "This isn't a table or standard JSON. Standard import never sends files to AI.")
         }
     }
 
-    public static func openAssisted(data: Data, filename: String) -> ImportAssistResult {
-        switch body(data, filename: filename) {
+    public static func openAssisted(data: Data, filename: String, language: ResolvedLanguage = .zh) -> ImportAssistResult {
+        switch body(data, filename: filename, language: language) {
         case .rejected(let message):
             return .unsupported(message)
         case .schema(let file):
@@ -99,37 +113,38 @@ public enum ImportIntake {
         case rejected(String)
     }
 
-    private static func body(_ data: Data, filename: String) -> Body {
+    private static func body(_ data: Data, filename: String, language: ResolvedLanguage) -> Body {
+        let zh = language == .zh
         if data.count > maxBytes {
-            return .rejected("文件超过 8MB，没有读取，也没有上传。")
+            return .rejected(zh ? "文件超过 8MB，没有读取，也没有上传。" : "The file is larger than 8 MB and was neither read nor uploaded.")
         }
         let name = filename.lowercased()
         if data.starts(with: Data([0x89, 0x50, 0x4E, 0x47])) || data.starts(with: Data([0xFF, 0xD8, 0xFF])) {
-            return .rejected("这是图片。当前文字对话接口不能读图片，文件没有上传。")
+            return .rejected(zh ? "这是图片。当前文字对话接口不能读图片，文件没有上传。" : "This is an image. The text-only chat API cannot read images; nothing was uploaded.")
         }
         if data.starts(with: Data("%PDF-".utf8)) {
             if let text = pdfText(data) {
                 return .prose(text)
             }
-            return .rejected("这份 PDF 没有可提取的文字，或已加密。没有上传原始文件。")
+            return .rejected(zh ? "这份 PDF 没有可提取的文字，或已加密。没有上传原始文件。" : "This PDF has no extractable text or is encrypted. The file was not uploaded.")
         }
         if data.starts(with: Data("SQLite format 3".utf8)) {
-            return .rejected("这是 SQLite 数据库。这一版不读取，也没有发给 AI。")
+            return .rejected(zh ? "这是 SQLite 数据库。这一版不读取，也没有发给 AI。" : "This is a SQLite database, which isn't supported and wasn't sent to AI.")
         }
         if data.starts(with: Data([0x50, 0x4B, 0x03, 0x04])) {
-            return .rejected(zipMessage(data))
+            return .rejected(zipMessage(data, language: language))
         }
         guard let text = String(data: data, encoding: .utf8) else {
             if name.hasSuffix(".bljd") {
-                return .rejected("这是 .bljd 备份。还没有真实样本确认内部格式，不会按 ZIP、JSON 或数据库去猜，也没有发给 AI。")
+                return .rejected(zh ? "这是 .bljd 备份。还没有真实样本确认内部格式，不会按 ZIP、JSON 或数据库去猜，也没有发给 AI。" : "This .bljd backup isn't in a recognized text format and wasn't sent to AI.")
             }
-            return .rejected("文件不是可读取的文字。没有把二进制发给 AI。")
+            return .rejected(zh ? "文件不是可读取的文字。没有把二进制发给 AI。" : "This file isn't readable UTF-8 text. Binary files are never sent to AI.")
         }
         let cleanText = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
         let cleanData = text.hasPrefix("\u{FEFF}") ? Data(cleanText.utf8) : data
         let trimmed = cleanText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return .rejected("文件是空的。")
+            return .rejected(zh ? "文件是空的。" : "The file is empty.")
         }
         if trimmed.hasPrefix("{") {
             if let wrapped = BljdImporter.parseIfWrapped(cleanData) {
@@ -143,7 +158,9 @@ public enum ImportIntake {
         }
         if looksLikeHTML(trimmed) {
             let stripped = stripTags(trimmed)
-            return stripped.isEmpty ? .rejected("网页里没有读出文字。没有上传。") : .prose(stripped)
+            return stripped.isEmpty
+                ? .rejected(zh ? "网页里没有读出文字。没有上传。" : "No readable text was found in this HTML file. Nothing was uploaded.")
+                : .prose(stripped)
         }
         if let table = StandardImporter.rawTable(data: cleanData), table.headers.count > 1 {
             if StandardImporter.matchesAppExport(table.headers) || StandardImporter.matchesStandardCSV(table.headers)
@@ -153,13 +170,14 @@ public enum ImportIntake {
             return .table(ImportTable(headers: table.headers, rows: table.rows))
         }
         if name.hasSuffix(".bljd") {
-            return .rejected("扩展名是 .bljd，内容也不是已知表格。还不能确认这种备份的结构，没有发给 AI。")
+            return .rejected(zh ? "扩展名是 .bljd，内容也不是已知表格。还不能确认这种备份的结构，没有发给 AI。" : "This .bljd file isn't in a recognized backup or table format and wasn't sent to AI.")
         }
         return .prose(trimmed)
     }
 
     /// Looks at ZIP local headers only. Does not inflate, so a claimed huge size cannot expand in memory.
-    private static func zipMessage(_ data: Data) -> String {
+    private static func zipMessage(_ data: Data, language: ResolvedLanguage) -> String {
+        let zh = language == .zh
         var offset = 0
         var entries = 0
         var claimed: UInt64 = 0
@@ -170,7 +188,7 @@ public enum ImportIntake {
             }
             let flags = UInt16(bytes[offset + 6]) | (UInt16(bytes[offset + 7]) << 8)
             if flags & 1 != 0 {
-                return "这是加密的 ZIP。没有解密，也没有发给 AI。"
+                return zh ? "这是加密的 ZIP。没有解密，也没有发给 AI。" : "This ZIP archive is encrypted. It wasn't decrypted or sent to AI."
             }
             let compressed = u32(bytes, offset + 18)
             let uncompressed = u32(bytes, offset + 22)
@@ -178,14 +196,14 @@ public enum ImportIntake {
             let extraLength = Int(UInt16(bytes[offset + 28]) | (UInt16(bytes[offset + 29]) << 8))
             claimed += UInt64(uncompressed)
             if claimed > 32_000_000 || uncompressed > 32_000_000 {
-                return "压缩包声明的体积过大，已停止。没有解压，也没有发给 AI。"
+                return zh ? "压缩包声明的体积过大，已停止。没有解压，也没有发给 AI。" : "The ZIP archive claims an excessively large uncompressed size and was rejected without extracting or uploading."
             }
             let next = offset + 30 + nameLength + extraLength + Int(compressed)
             if next < offset { break }
             offset = next
             entries += 1
         }
-        return "文件头是 ZIP。还不知道里面的记录格式，这一版不展开，也没有发给 AI。"
+        return zh ? "文件头是 ZIP。还不知道里面的记录格式，这一版不展开，也没有发给 AI。" : "ZIP archives aren't supported in this version and weren't unpacked or sent to AI."
     }
 
     private static func u32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
