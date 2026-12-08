@@ -144,7 +144,7 @@ struct CategoryTimelineView: View {
         } label: {
             Text(title)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? theme.onColor : theme.primary)
+                .foregroundStyle(selected ? theme.onColor : theme.primaryText)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
                 .background(selected ? theme.accent : theme.surface, in: Capsule())
