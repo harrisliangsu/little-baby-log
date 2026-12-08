@@ -133,5 +133,13 @@ struct EventDescriberTests {
         let solids = LogEvent.create(kind: .solids, for: baby, start: now, in: ctx)
         solids.foodName = "Avocado"
         #expect(describer.summary(for: solids, now: now) == "Avocado")
+
+        let memo = LogEvent.create(kind: .memo, for: baby, start: now, in: ctx)
+        memo.notes = "First smile"
+        #expect(describer.summary(for: memo, now: now) == "First smile")
+
+        let openPump = LogEvent.create(kind: .pump, for: baby, start: now.addingTimeInterval(-3600), in: ctx)
+        openPump.endDate = nil
+        #expect(openPump.duration(at: now) == 0)
     }
 }

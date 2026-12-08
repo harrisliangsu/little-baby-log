@@ -6,6 +6,7 @@ struct RecordReminderSheet: View {
     let language: ResolvedLanguage
     let babyID: UUID?
     let card: HomeCard?
+    let onScheduled: ((UUID) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -28,10 +29,17 @@ struct RecordReminderSheet: View {
     @State private var unknownFailure = false
     @State private var identifier = UUID()
 
-    init(recordName: String, language: ResolvedLanguage, babyID: UUID? = nil, card: HomeCard? = nil) {
+    init(
+        recordName: String,
+        language: ResolvedLanguage,
+        babyID: UUID? = nil,
+        card: HomeCard? = nil,
+        onScheduled: ((UUID) -> Void)? = nil
+    ) {
         self.language = language
         self.babyID = babyID
         self.card = card
+        self.onScheduled = onScheduled
         let suggestedTitle = language == .zh ? "\(recordName)提醒" : "\(recordName) reminder"
         self.defaultTitle = suggestedTitle
         _title = State(initialValue: suggestedTitle)
@@ -285,6 +293,7 @@ struct RecordReminderSheet: View {
                     id: identifier, title: text, delay: selectedDelay, systemAlarm: selectedAlarm,
                     babyID: babyID, card: card, language: language
                 )
+                onScheduled?(identifier)
                 dismiss()
             } catch let error as OneShotRecordReminder.Failure {
                 failure = error

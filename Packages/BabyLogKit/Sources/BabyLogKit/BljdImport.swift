@@ -217,7 +217,7 @@ public enum BljdImporter {
         field.end = endKey.flatMap { unix(item[$0]) }
         if babyHash.isEmpty {
             var row = held("没有 babyHashid，不当成护理记录。")
-            row.notices = notices
+            row.notices.append(contentsOf: notices)
             return row
         }
         let sourceName = names[babyHash] ?? ""

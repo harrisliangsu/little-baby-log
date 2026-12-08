@@ -125,15 +125,17 @@ public enum ImportIntake {
             }
             return .rejected("文件不是可读取的文字。没有把二进制发给 AI。")
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanText = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        let cleanData = text.hasPrefix("\u{FEFF}") ? Data(cleanText.utf8) : data
+        let trimmed = cleanText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return .rejected("文件是空的。")
         }
         if trimmed.hasPrefix("{") {
-            if let wrapped = BljdImporter.parseIfWrapped(data) {
+            if let wrapped = BljdImporter.parseIfWrapped(cleanData) {
                 return .schema(wrapped)
             }
-            let file = StandardImporter.parse(data: data)
+            let file = StandardImporter.parse(data: cleanData)
             if file.fileProblems.isEmpty || !file.rows.isEmpty {
                 return .schema(file)
             }
@@ -143,10 +145,10 @@ public enum ImportIntake {
             let stripped = stripTags(trimmed)
             return stripped.isEmpty ? .rejected("网页里没有读出文字。没有上传。") : .prose(stripped)
         }
-        if let table = StandardImporter.rawTable(data: data), table.headers.count > 1 {
+        if let table = StandardImporter.rawTable(data: cleanData), table.headers.count > 1 {
             if StandardImporter.matchesAppExport(table.headers) || StandardImporter.matchesStandardCSV(table.headers)
                 || trimmed.hasPrefix("# littlebabylog.import") {
-                return .schema(StandardImporter.parse(data: data))
+                return .schema(StandardImporter.parse(data: cleanData))
             }
             return .table(ImportTable(headers: table.headers, rows: table.rows))
         }

@@ -74,7 +74,9 @@ struct SettingsView: View {
     @State private var editingBabyID: UUID?
     @State private var pendingSwitch: UUID?
     @State private var shareItem: ShareItem?
-    @State private var exportError: String?
+    @State private var exportedTempURL: URL?
+    @State private var dataAlert: DataAlert?
+    @State private var confirmUndoImport = false
     @State private var showImporter = false
     @State private var importDoorIsAssisted = false
     @State private var importRequest: ImportRequest?
@@ -86,6 +88,11 @@ struct SettingsView: View {
     @State private var showWidgetPreview = false
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @Environment(PersistenceGate.self) private var gate
+
+    private struct DataAlert {
+        let title: String
+        let message: String
+    }
 
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
@@ -110,21 +117,35 @@ struct SettingsView: View {
             WidgetPreviewSheet()
                 .adoptedAppearance()
         }
-        .sheet(item: $shareItem) { item in
+        .sheet(item: $shareItem, onDismiss: cleanupExportedFile) { item in
             ActivityView(items: [item.url])
                 .presentationDetents([.medium, .large])
                 .adoptedAppearance()
         }
         .alert(
-            language == .zh ? "导出失败" : "Couldn't export",
+            dataAlert?.title ?? (language == .zh ? "操作未能完成" : "Couldn't finish"),
             isPresented: Binding(
-                get: { exportError != nil },
-                set: { if !$0 { exportError = nil } }
+                get: { dataAlert != nil },
+                set: { if !$0 { dataAlert = nil } }
             )
         ) {
             Button(language == .zh ? "好" : "OK", role: .cancel) {}
         } message: {
-            Text(exportError ?? "")
+            Text(dataAlert?.message ?? "")
+        }
+        .confirmationDialog(
+            language == .zh ? "撤销上一批导入？" : "Undo last import?",
+            isPresented: $confirmUndoImport,
+            titleVisibility: .visible
+        ) {
+            Button(language == .zh ? "撤销导入" : "Undo import", role: .destructive) {
+                undoLastImport()
+            }
+            Button(UICopy.t(.cancel, language), role: .cancel) {}
+        } message: {
+            Text(language == .zh
+                 ? "将删除上一批导入中未被手动修改过的记录，已编辑的记录会保留。"
+                 : "Unedited records from the last import will be deleted. Records you edited will be kept.")
         }
         .confirmationDialog(
             language == .zh ? "这条还没保存" : "This is not saved",
@@ -143,11 +164,17 @@ struct SettingsView: View {
             Text(language == .zh ? "未保存的表单、录音或还在生成的回复会停在原来的宝宝，不会写到下一个宝宝。" : "The open form, recording, or reply stays with the current baby and is not written to the next one.")
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { return }
-            acceptImport(data: data, filename: url.lastPathComponent)
+            switch result {
+            case .success(let url):
+                loadImportedFile(from: url, assisted: importDoorIsAssisted)
+            case .failure(let error):
+                let nsError = error as NSError
+                guard nsError.domain != NSCocoaErrorDomain || nsError.code != NSUserCancelledError else { return }
+                dataAlert = DataAlert(
+                    title: language == .zh ? "无法读取文件" : "Couldn't open file",
+                    message: error.localizedDescription
+                )
+            }
         }
         .sheet(item: $importRequest) { request in
             ImportPreviewSheet(file: request.file, source: request.source, allowsModel: false) { batch in
@@ -474,7 +501,10 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             Button {
                 guard AIRuntime.access().maySend else {
-                    exportError = language == .zh ? "AI 已关闭或还没有可用的 Key。请用普通导入。文件不会上传。" : "The assistant is off. Use ordinary import. The file is not uploaded."
+                    dataAlert = DataAlert(
+                        title: language == .zh ? "AI 尚未开启" : "Assistant is off",
+                        message: language == .zh ? "AI 已关闭或还没有可用的 Key。请用普通导入。文件不会上传。" : "The assistant is off. Use ordinary import. The file is not uploaded."
+                    )
                     return
                 }
                 importDoorIsAssisted = true
@@ -488,7 +518,7 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             if !lastImportBatch.isEmpty {
                 Button(language == .zh ? "撤销上一批导入" : "Undo last import", role: .destructive) {
-                    undoLastImport()
+                    confirmUndoImport = true
                 }
             }
             DataClearRecordsEntry(baby: selectedBaby, language: language)
@@ -543,25 +573,82 @@ struct SettingsView: View {
         importRequest = request
     }
 
-    private func acceptImport(data: Data, filename: String) {
-        if importDoorIsAssisted {
-            switch ImportIntake.openAssisted(data: data, filename: filename) {
+    private enum LoadedImport: Sendable {
+        case ordinary(Data, ImportOrdinaryResult)
+        case assisted(Data, ImportAssistResult)
+        case tooLarge
+        case unreadable
+    }
+
+    private func loadImportedFile(from url: URL, assisted: Bool) {
+        let filename = url.lastPathComponent
+        let maxBytes = ImportIntake.maxBytes
+        Task.detached(priority: .userInitiated) {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+               let size = values.fileSize, size > maxBytes {
+                await MainActor.run {
+                    self.presentLoadedImport(.tooLarge)
+                }
+                return
+            }
+            let outcome: LoadedImport
+            do {
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let chunk = try handle.read(upToCount: maxBytes + 1) ?? Data()
+                if chunk.count > maxBytes {
+                    outcome = .tooLarge
+                } else if assisted {
+                    outcome = .assisted(chunk, ImportIntake.openAssisted(data: chunk, filename: filename))
+                } else {
+                    outcome = .ordinary(chunk, ImportIntake.openOrdinary(data: chunk, filename: filename))
+                }
+            } catch {
+                outcome = .unreadable
+            }
+            await MainActor.run {
+                self.presentLoadedImport(outcome)
+            }
+        }
+    }
+
+    private func presentLoadedImport(_ outcome: LoadedImport) {
+        let title = language == .zh ? "无法导入" : "Couldn't import"
+        switch outcome {
+        case .tooLarge:
+            dataAlert = DataAlert(
+                title: title,
+                message: language == .zh
+                    ? "文件超过 8MB，没有读取，也没有上传。"
+                    : "The file is larger than 8 MB and was neither read nor uploaded."
+            )
+        case .unreadable:
+            dataAlert = DataAlert(
+                title: language == .zh ? "无法读取文件" : "Couldn't open file",
+                message: language == .zh
+                    ? "未能读取所选文件，请确认文件可用后重试。"
+                    : "Couldn't read the selected file. Make sure it's available and try again."
+            )
+        case .assisted(let data, let result):
+            switch result {
             case .schema(let file):
                 importRequest = ImportRequest(file: file, source: data)
             case .text(let text):
                 assistExcerpt = AssistExcerpt(text: text)
             case .unsupported(let message):
-                exportError = message
+                dataAlert = DataAlert(title: title, message: message)
             }
-            return
-        }
-        switch ImportIntake.openOrdinary(data: data, filename: filename) {
-        case .schema(let file):
-            importRequest = ImportRequest(file: file, source: data)
-        case .manual(let table):
-            manualTable = ManualImport(table: table)
-        case .rejected(let message):
-            exportError = message
+        case .ordinary(let data, let result):
+            switch result {
+            case .schema(let file):
+                importRequest = ImportRequest(file: file, source: data)
+            case .manual(let table):
+                manualTable = ManualImport(table: table)
+            case .rejected(let message):
+                dataAlert = DataAlert(title: title, message: message)
+            }
         }
     }
 
@@ -596,7 +683,10 @@ struct SettingsView: View {
             _ = try ImportCommit.undo(batchID: id, in: context)
             lastImportBatch = ""
         } catch {
-            exportError = error.localizedDescription
+            dataAlert = DataAlert(
+                title: language == .zh ? "撤销失败" : "Couldn't undo import",
+                message: error.localizedDescription
+            )
         }
     }
 
@@ -610,15 +700,31 @@ struct SettingsView: View {
 
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd"
-            let filename = "LittleBabyLog-\(formatter.string(from: .now)).csv"
+            formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+            let rawScope = baby?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? "All"
+            let safeScope = rawScope
+                .replacingOccurrences(of: #"[^\p{L}\p{N}_-]+"#, with: "-", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            let scope = safeScope.isEmpty ? "Baby" : String(safeScope.prefix(24))
+            let filename = "LittleBabyLog-\(scope)-\(formatter.string(from: .now)).csv"
 
+            cleanupExportedFile()
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
             try csv.write(to: url, atomically: true, encoding: .utf8)
+            exportedTempURL = url
             shareItem = ShareItem(url: url)
         } catch {
-            exportError = error.localizedDescription
+            dataAlert = DataAlert(
+                title: language == .zh ? "导出失败" : "Couldn't export",
+                message: error.localizedDescription
+            )
         }
+    }
+
+    private func cleanupExportedFile() {
+        guard let url = exportedTempURL else { return }
+        exportedTempURL = nil
+        try? FileManager.default.removeItem(at: url)
     }
 }
 

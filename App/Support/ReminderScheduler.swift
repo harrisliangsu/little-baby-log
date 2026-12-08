@@ -85,7 +85,13 @@ final class ReminderScheduler: ObservableObject {
             intentIdentifiers: [],
             options: []
         )
-        UNUserNotificationCenter.current().setNotificationCategories([feed, rule])
+        let ruleNoLog = UNNotificationCategory(
+            identifier: ReminderCategory.ruleNoLog,
+            actions: [snooze, done],
+            intentIdentifiers: [],
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([feed, rule, ruleNoLog])
     }
 
     // MARK: Refresh
@@ -116,6 +122,7 @@ final class ReminderScheduler: ObservableObject {
         let center = UNUserNotificationCenter.current()
         let now = Date()
         let babies = loadBabies(persistence, now: now)
+        OneShotRecordReminder.pruneDeletedBabies(keeping: Set(babies.map(\.id)))
         let allowed = await permission() == .granted
         let language = L10n.resolved
         let locale = Locale(identifier: language == .zh ? "zh-Hans" : "en")

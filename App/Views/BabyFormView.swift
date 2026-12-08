@@ -77,9 +77,23 @@ struct BabyFormView: View {
         return !persistence.isInSharedStore(baby)
     }
 
+    private var hasUnsavedChanges: Bool {
+        guard canEditBaby else { return false }
+        if pendingImage != nil || removePhoto { return true }
+        guard let baby else {
+            return !trimmedName.isEmpty || !gender.isEmpty || hasClock
+        }
+        return name != (baby.name ?? "")
+            || gender != (baby.genderRaw ?? "")
+            || hasClock != (baby.birthClock?.isEmpty == false)
+            || timeZoneID != (baby.birthTimeZoneID ?? "Asia/Shanghai")
+            || !Self.civilCalendar.isDate(birthDate, inSameDayAs: baby.birthDate ?? birthDate)
+    }
+
     var body: some View {
         if embedsNavigation {
             NavigationStack { editor }
+                .interactiveDismissDisabled(hasUnsavedChanges)
         } else {
             editor
         }
@@ -337,6 +351,7 @@ struct BabyFormView: View {
                 try? AIDesk.shared.removeHistory(for: uuid)
                 try? BabyAvatarStore.remove(id: uuid)
                 ReminderSettingsStore().remove(babyID: uuid)
+                OneShotRecordReminder.cancelAll(forBabyID: uuid)
                 let relationStore = CaregiverRelationStore()
                 relationStore.clear(managerID: relationStore.managerID(), babyID: uuid)
                 let existingLayout = UserDefaults.standard.string(forKey: HomeLayoutStore.storageKey)

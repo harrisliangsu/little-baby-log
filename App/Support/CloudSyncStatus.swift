@@ -34,7 +34,7 @@ final class CloudSyncStatus {
     @ObservationIgnored private var accountStatus: CKAccountStatus?
     @ObservationIgnored private var accountError: CloudSyncProblem?
     @ObservationIgnored private var inFlight = Set<UUID>()
-    @ObservationIgnored private var errors: [Int: CloudSyncProblem] = [:]
+    @ObservationIgnored private var errors: [StoreEventKey: CloudSyncProblem] = [:]
     @ObservationIgnored private var lastSync: Date?
     @ObservationIgnored private var accountCheckID = UUID()
     @ObservationIgnored private var observationID = UUID()
@@ -58,8 +58,12 @@ final class CloudSyncStatus {
             guard let event else { return }
             // Pull out plain values before hopping to the main actor.
             let info = EventInfo(
-                id: event.identifier, type: event.type.rawValue, ended: event.endDate,
-                succeeded: event.succeeded, error: event.error
+                id: event.identifier,
+                storeIdentifier: event.storeIdentifier,
+                type: event.type.rawValue,
+                ended: event.endDate,
+                succeeded: event.succeeded,
+                error: event.error
             )
             MainActor.assumeIsolated {
                 guard let self, self.observationID == session else { return }
@@ -120,8 +124,14 @@ final class CloudSyncStatus {
 
     // MARK: Events
 
+    private struct StoreEventKey: Hashable {
+        var storeIdentifier: String
+        var type: Int
+    }
+
     private struct EventInfo {
         var id: UUID
+        var storeIdentifier: String
         var type: Int
         var ended: Date?
         var succeeded: Bool
@@ -131,13 +141,14 @@ final class CloudSyncStatus {
     private func handle(_ event: EventInfo) {
         let exchangedData = event.type == NSPersistentCloudKitContainer.EventType.import.rawValue
             || event.type == NSPersistentCloudKitContainer.EventType.export.rawValue
+        let key = StoreEventKey(storeIdentifier: event.storeIdentifier, type: event.type)
         if let ended = event.ended {
             inFlight.remove(event.id)
             if event.succeeded {
-                errors[event.type] = nil
+                errors[key] = nil
                 if exchangedData, ended > (lastSync ?? .distantPast) { lastSync = ended }
             } else if let error = event.error {
-                errors[event.type] = CloudSyncProblem.classify(error)
+                errors[key] = CloudSyncProblem.classify(error)
             }
         } else {
             inFlight.insert(event.id)

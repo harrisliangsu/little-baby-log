@@ -2,13 +2,14 @@ import SwiftUI
 import BabyLogKit
 
 struct OnboardingView: View {
-    let onCreate: (String, Date) -> Void
+    let onCreate: (String, Date) -> Bool
 
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
 
     @State private var name = ""
     @State private var birthDate = Date.now
+    @State private var creating = false
     @FocusState private var nameFocused: Bool
 
     private var latestBirthDate: Date {
@@ -16,15 +17,21 @@ struct OnboardingView: View {
     }
 
     private var trimmedName: String {
+        let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
         let live = (LiveFieldText.text(identifier: "baby-name") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !live.isEmpty { return live }
-        return name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !live.isEmpty, live != UICopy.t(.babyName, language) { return live }
+        return ""
     }
 
     private func begin() {
+        guard !creating else { return }
         let typed = trimmedName
         guard !typed.isEmpty else { return }
-        onCreate(typed, birthDate)
+        creating = true
+        if !onCreate(typed, birthDate) {
+            creating = false
+        }
     }
 
     var body: some View {
@@ -73,7 +80,7 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(trimmedName.isEmpty)
+                .disabled(creating || trimmedName.isEmpty)
                 .accessibilityIdentifier("start-tracking")
             }
             .padding(.horizontal, 20)
@@ -88,7 +95,7 @@ struct OnboardingView: View {
                     Text(UICopy.t(.startTracking, language))
                         .frame(minWidth: 88, minHeight: 44)
                 }
-                .disabled(trimmedName.isEmpty)
+                .disabled(creating || trimmedName.isEmpty)
                 .accessibilityIdentifier("start-tracking-key")
             }
         }
@@ -98,5 +105,5 @@ struct OnboardingView: View {
 }
 
 #Preview {
-    OnboardingView { _, _ in }
+    OnboardingView { _, _ in true }
 }

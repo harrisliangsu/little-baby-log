@@ -42,6 +42,8 @@ enum AppIntentActions {
         _ babyID: String,
         _ action: (UUID, NSManagedObjectContext) -> Bool
     ) async throws {
+        let token = BackgroundTaskToken.begin(name: "intent-\(name)")
+        defer { token.end() }
         let persistence = PersistenceController.shared
         guard persistence.loadError == nil, let id = UUID(uuidString: babyID) else {
             log.error("\(name, privacy: .public): store unavailable or bad baby id")

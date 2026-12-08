@@ -251,4 +251,48 @@ struct CareRulePlannerTests {
         #expect(roundTrip.rules.first?.reminderText == "喝水")
         #expect(roundTrip.rules.first?.source == .anyFeed)
     }
+
+    @Test func missingBaselineMarksOldNotificationStaleAndClearsGhostInterval() {
+        var rule = CareRule(
+            id: UUID(uuidString: "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC")!,
+            reminderText: "喂奶",
+            source: .anyFeed,
+            trigger: .intervalSinceLast(minutes: 120, anchor: .end)
+        )
+        let firstFeed = RecordStamp(start: t(10, 8), end: t(10, 8, 20))
+        let person = baby(settings: BabyReminderSettings(rules: [rule]), anyFeed: firstFeed)
+        let original = CareRulePlanner.requests(for: person, now: t(10, 8, 25), calendar: utc)[0]
+
+        // Starting a new running feed makes measuredFrom nil -> old notification/snooze must become stale.
+        let running = baby(settings: BabyReminderSettings(rules: [rule]), anyFeed: RecordStamp(start: t(10, 10), end: nil))
+        #expect(ReminderPlanner.isStale(userInfo: original.userInfo, babies: [running]))
+
+        // Clearing all records must mark old notification stale and never fall back to acknowledgedAt.
+        rule.acknowledgedAt = t(10, 9)
+        let cleared = baby(settings: BabyReminderSettings(rules: [rule]), anyFeed: nil)
+        #expect(CareRulePlanner.outlook(rule: rule, baby: cleared, now: t(10, 9, 30), calendar: utc) == .noBaseline)
+        #expect(ReminderPlanner.isStale(userInfo: original.userInfo, babies: [cleared]))
+    }
+
+    @Test func feedIntervalRoutesToFeedCardWhileCaregiverRuleOmitsLogAction() throws {
+        let feedRule = CareRuleTemplate.feedInterval(minutes: 180, anchor: .start, text: "喂奶")
+        let caregiverRule = CareRuleTemplate.caregiverAfterFeed(delayMinutes: 30, text: "喝水")
+        let stamp = RecordStamp(start: t(10, 8), end: t(10, 8, 15))
+        let person = ReminderBaby(
+            id: babyID,
+            name: "月月",
+            settings: BabyReminderSettings(rules: [feedRule, caregiverRule]),
+            lastFeed: LastFeed(start: t(10, 8), end: t(10, 8, 15), kind: .breastfeed, lastSide: .left),
+            stamps: [.breast: stamp],
+            anyFeed: stamp
+        )
+        let requests = CareRulePlanner.requests(for: person, now: t(10, 8, 20), calendar: utc)
+        let feedReq = try #require(requests.first { $0.identifier == ReminderIdentifier.rule(babyID: babyID, ruleID: feedRule.id) })
+        let caregiverReq = try #require(requests.first { $0.identifier == ReminderIdentifier.rule(babyID: babyID, ruleID: caregiverRule.id) })
+
+        #expect(feedReq.userInfo[ReminderUserInfoKey.card] == HomeCard.breast.rawValue)
+        #expect(feedReq.categoryIdentifier == ReminderCategory.rule)
+        #expect(caregiverReq.userInfo[ReminderUserInfoKey.card] == nil)
+        #expect(caregiverReq.categoryIdentifier == ReminderCategory.ruleNoLog)
+    }
 }

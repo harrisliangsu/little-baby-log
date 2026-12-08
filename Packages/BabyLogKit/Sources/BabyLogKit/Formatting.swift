@@ -161,7 +161,7 @@ public struct EventDescriber {
         case .supplement, .vaccine:
             return event.activityName
         case .memo:
-            return "" // The timeline already displays the notes below the summary.
+            return event.notes ?? ""
         case .bath, .outing, .custom:
             let seconds = event.duration(at: now)
             let duration = event.isRunning ? (zh ? "计时中" : "Timer running") :

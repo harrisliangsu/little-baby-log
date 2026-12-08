@@ -164,8 +164,11 @@ enum ReminderResponder {
     /// export the change so a partner sees the timer start.
     private static func keepAliveForSync() {
         guard PersistenceController.shared.isCloudSyncEnabled else { return }
-        let task = UIApplication.shared.beginBackgroundTask(withName: "reminder-action-sync", expirationHandler: nil)
-        guard task != .invalid else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { UIApplication.shared.endBackgroundTask(task) }
+        let token = BackgroundTaskToken.begin(name: "reminder-action-sync")
+        guard token.isValid else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(8))
+            token.end()
+        }
     }
 }

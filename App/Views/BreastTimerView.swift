@@ -24,6 +24,7 @@ struct BreastTimerView: View {
     @State private var confirmDiscard = false
     @State private var tapCount = 0
     @State private var writeFailed = false
+    @State private var isWriting = false
 
     private var isGone: Bool {
         event.isDeleted || event.managedObjectContext == nil
@@ -71,6 +72,9 @@ struct BreastTimerView: View {
         // Battery: the screen only stays on if the person turned that on in Settings.
         .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenOn }
         .onChange(of: keepScreenOn) { _, keepOn in UIApplication.shared.isIdleTimerDisabled = keepOn }
+        .onChange(of: event.endDate) { _, ended in
+            if ended != nil { dismiss() }
+        }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             try? removeIfNeverStarted()
@@ -126,6 +130,7 @@ struct BreastTimerView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(theme.color(for: .breastfeed))
+                    .disabled(isWriting)
                     .accessibilityIdentifier("breast-done")
 
                     Button(role: .destructive) {
@@ -137,6 +142,7 @@ struct BreastTimerView: View {
                             .themedDestructive()
                     }
                     .buttonStyle(.borderless)
+                    .disabled(isWriting)
                 }
             }
         }
@@ -175,7 +181,7 @@ struct BreastTimerView: View {
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(!canEdit)
+        .disabled(!canEdit || isWriting)
         .accessibilityIdentifier(side == .left ? "breast-left" : "breast-right")
         .accessibilityLabel(UICopy.side(side, language))
         .accessibilityValue((active ? (language == .zh ? "计时中" : "Running") : (language == .zh ? "已暂停" : "Paused")) + ", \(DurationFormat.clock(seconds))")
@@ -201,51 +207,59 @@ struct BreastTimerView: View {
     // MARK: Actions
 
     private func toggle(_ side: BreastSide) {
-        guard canEdit else { return }
+        guard canEdit, !isWriting else { return }
+        guard event.isRunning else { dismiss(); return }
         performWrite {
             let id = event.objectID
-            try context.performIsolatedWrite { writer in
+            let stillRunning: Bool = try context.performIsolatedWrite { writer in
                 let current = try writer.savedRecord(id, as: LogEvent.self)
-                guard current.kind == .breastfeed, current.isRunning else { throw IsolatedWriteError.recordUnavailable }
+                guard current.kind == .breastfeed, current.isRunning else { return false }
                 current.toggleSide(side)
+                return true
             }
-            tapCount += 1
+            if stillRunning {
+                tapCount += 1
+            } else {
+                dismiss()
+            }
         }
     }
 
     private func finish() {
-        guard !isGone else {
+        guard !isGone, event.isRunning else {
             dismiss()
             return
         }
-        guard canEdit else { return }
+        guard canEdit, !isWriting else { return }
         performWrite {
             let id = event.objectID
-            try context.performIsolatedWrite { writer in
+            let savedFeed: Bool = try context.performIsolatedWrite { writer in
                 let current = try writer.savedRecord(id, as: LogEvent.self)
-                guard current.kind == .breastfeed, current.isRunning else { throw IsolatedWriteError.recordUnavailable }
+                guard current.kind == .breastfeed, current.isRunning else { return false }
                 if current.totalBreastSeconds() < 1 {
                     writer.delete(current)
+                    return false
                 } else {
                     current.finishNursing()
+                    return true
                 }
             }
-            Haptics.success()
+            if savedFeed { Haptics.success() }
             dismiss()
         }
     }
 
     private func discard() {
-        guard !isGone else {
+        guard !isGone, event.isRunning else {
             dismiss()
             return
         }
-        guard canEdit else { return }
+        guard canEdit, !isWriting else { return }
         performWrite {
             let id = event.objectID
             try context.performIsolatedWrite { writer in
                 let current = try writer.savedRecord(id, as: LogEvent.self)
-                guard current.kind == .breastfeed, current.isRunning else { throw IsolatedWriteError.recordUnavailable }
+                guard current.kind == .breastfeed, current.isRunning else { return }
                 writer.delete(current)
             }
             dismiss()
@@ -253,7 +267,7 @@ struct BreastTimerView: View {
     }
 
     private func close() {
-        guard canEdit else {
+        guard canEdit, event.isRunning else {
             dismiss()
             return
         }
@@ -264,10 +278,10 @@ struct BreastTimerView: View {
     }
 
     private func removeIfNeverStarted() throws {
-        guard canEdit, !hasStarted else { return }
+        guard canEdit, event.isRunning, !hasStarted else { return }
         let id = event.objectID
         try context.performIsolatedWrite { writer in
-            let current = try writer.savedRecord(id, as: LogEvent.self)
+            guard let current = try? writer.savedRecord(id, as: LogEvent.self) else { return }
             guard current.kind == .breastfeed, current.isRunning,
                   current.activeSide == nil, current.totalBreastSeconds() == 0 else { return }
             writer.delete(current)
@@ -275,6 +289,9 @@ struct BreastTimerView: View {
     }
 
     private func performWrite(_ operation: () throws -> Void) {
+        guard !isWriting else { return }
+        isWriting = true
+        defer { isWriting = false }
         do {
             try operation()
         } catch {

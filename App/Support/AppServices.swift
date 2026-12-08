@@ -85,7 +85,13 @@ enum AppServices {
             .store(in: &cancellables)
 
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
-            .sink { _ in Task { await syncNow() } }
+            .sink { _ in
+                let token = BackgroundTaskToken.begin(name: "background-sync")
+                Task { @MainActor in
+                    defer { token.end() }
+                    await syncNow()
+                }
+            }
             .store(in: &cancellables)
 
         CloudSyncStatus.shared.start(persistence: persistence)
@@ -127,5 +133,28 @@ enum AppServices {
         WidgetSnapshotWriter.shared.refresh()
         await LiveActivityManager.shared.reconcile(trigger)
         await ReminderScheduler.shared.refresh()
+    }
+}
+
+/// Manages a UIKit background task with an expiration handler and idempotent completion.
+@MainActor
+final class BackgroundTaskToken {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    var isValid: Bool { id != .invalid }
+
+    static func begin(name: String) -> BackgroundTaskToken {
+        let token = BackgroundTaskToken()
+        token.id = UIApplication.shared.beginBackgroundTask(withName: name) {
+            Task { @MainActor in token.end() }
+        }
+        return token
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        let current = id
+        id = .invalid
+        UIApplication.shared.endBackgroundTask(current)
     }
 }

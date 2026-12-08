@@ -380,4 +380,21 @@ struct DayRecapTests {
         #expect(!ids.contains(tooEarly.objectID) && !ids.contains(tooLate.objectID))
         #expect(found.map { $0.startDate ?? .distantPast } == found.map { $0.startDate ?? .distantPast }.sorted())
     }
+
+    @Test func automaticWetDiaperCompanionDoesNotDuplicateTimelineRow() throws {
+        let at = Self.ny(3, 10, 9, 15)
+        let wet = diaper(at, .wet)
+        WetDiaperLink.sync(event: wet, isNew: true, in: context, now: at)
+        try context.save()
+        let all = try context.fetch(LogEvent.fetchRequest())
+        #expect(all.count == 2)
+
+        let built = recap(Self.ny(3, 10, 0), all, now: Self.ny(3, 10, 12))
+        let entries = built.rows.flatMap { row -> [DayRecap.Entry] in
+            if case .hour(let hour) = row { return hour.entries }
+            return []
+        }
+        #expect(entries.count == 1)
+        #expect(entries.first?.event.objectID == wet.objectID)
+    }
 }

@@ -10,13 +10,16 @@ struct CaregiverRelationSheet: View {
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @State private var draft: CaregiverRelationDraft
     @State private var managerID: UUID
+    private let hasExisting: Bool
 
     init(babyID: UUID, babyName: String, store: CaregiverRelationStore = CaregiverRelationStore()) {
         self.babyID = babyID
         self.babyName = babyName
         let manager = store.managerID()
+        let existing = store.relation(managerID: manager, babyID: babyID)
         _managerID = State(initialValue: manager)
-        _draft = State(initialValue: CaregiverRelationDraft(store.relation(managerID: manager, babyID: babyID)))
+        _draft = State(initialValue: CaregiverRelationDraft(existing))
+        self.hasExisting = existing != nil
     }
 
     private var language: ResolvedLanguage {
@@ -58,7 +61,17 @@ struct CaregiverRelationSheet: View {
                             .accessibilityIdentifier("caregiver-relation-custom")
                     }
                 }
+                if hasExisting {
+                    Section {
+                        Button(chinese ? "清除关系" : "Clear relation", role: .destructive) {
+                            CaregiverRelationStore().clear(managerID: managerID, babyID: babyID)
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("caregiver-relation-clear")
+                    }
+                }
             }
+            .themedList()
             .navigationTitle(chinese ? "关系" : "Relation")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

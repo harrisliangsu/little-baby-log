@@ -193,4 +193,28 @@ struct StandardImportTests {
         #expect(try context.fetch(LogEvent.fetchRequest()).contains { $0.externalID == "keep-me" })
         #expect(try context.fetch(LogEvent.fetchRequest()).contains { $0.amountML == 150 && $0.importBatchID == nil })
     }
+
+    @Test func paddedMinutesAndUnquotedQuotesParseCleanly() throws {
+        var cells = [String](repeating: "", count: CSVExporter.columns.count)
+        cells[0] = "Ada"
+        cells[1] = EventKind.breastfeed.title
+        cells[2] = "2026-03-10T09:00:00Z"
+        cells[3] = "2026-03-10T09:10:00Z"
+        cells[5] = " 5 "
+        cells[6] = " 5 "
+        cells[18] = #"5" toy"#
+        var row2 = [String](repeating: "", count: CSVExporter.columns.count)
+        row2[0] = "Ada"
+        row2[1] = EventKind.water.title
+        row2[2] = "2026-03-10T10:00:00Z"
+        row2[7] = "30"
+        let csv = ([CSVExporter.columns.joined(separator: ","), cells.joined(separator: ","), row2.joined(separator: ",")]).joined(separator: "\r\n")
+        let file = StandardImporter.parse(data: Data(csv.utf8))
+        #expect(file.fileProblems.isEmpty)
+        #expect(file.rows.count == 2)
+        #expect(file.rows[0].field.leftSeconds == 300)
+        #expect(file.rows[0].field.rightSeconds == 300)
+        #expect(file.rows[0].field.notes == #"5" toy"#)
+        #expect(file.rows[1].field.amountML == 30)
+    }
 }

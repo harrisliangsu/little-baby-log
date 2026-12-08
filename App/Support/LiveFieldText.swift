@@ -18,10 +18,12 @@ enum LiveFieldText {
     @MainActor
     private static func find(identifier: String, in view: UIView) -> String? {
         if view.accessibilityIdentifier == identifier {
-            let drawn = (view as? UITextField)?.text ?? firstTextField(in: view)?.text ?? ""
+            let field = (view as? UITextField) ?? firstTextField(in: view)
+            let drawn = field?.text ?? ""
             if !drawn.isEmpty { return drawn }
             let spoken = view.accessibilityValue ?? ""
-            if !spoken.isEmpty { return spoken }
+            let placeholder = field?.placeholder ?? field?.attributedPlaceholder?.string
+            if !spoken.isEmpty, spoken != placeholder { return spoken }
             return drawn
         }
         for child in view.subviews {

@@ -440,7 +440,7 @@ public enum StandardImporter {
                 }
             }
             for (column, key) in [(5, "leftSeconds"), (6, "rightSeconds")] {
-                let value = cell(column)
+                let value = cell(column).trimmingCharacters(in: .whitespacesAndNewlines)
                 fields[key] = Double(value).map { String($0 * 60) } ?? value
             }
             var row = parseFields(fields, line: offset + 2, dates: dates)
@@ -668,26 +668,37 @@ public enum StandardImporter {
         var lines: [String] = []
         var current = ""
         var quoted = false
-        let chars = Array(text)
-        var index = 0
-        while index < chars.count {
-            let character = chars[index]
+        var atFieldStart = true
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            let next = text.index(after: index)
             if character == "\"" {
                 current.append(character)
-                if quoted, index + 1 < chars.count, chars[index + 1] == "\"" {
-                    current.append(chars[index + 1])
-                    index += 1
-                } else {
-                    quoted.toggle()
+                if quoted {
+                    if next < text.endIndex, text[next] == "\"" {
+                        current.append(text[next])
+                        index = text.index(after: next)
+                        continue
+                    }
+                    quoted = false
+                } else if atFieldStart {
+                    quoted = true
                 }
+                atFieldStart = false
             } else if !quoted && (character == "\n" || character == "\r" || character == "\r\n") {
                 lines.append(current)
                 current = ""
-                if character == "\r", index + 1 < chars.count, chars[index + 1] == "\n" { index += 1 }
+                atFieldStart = true
+                if character == "\r", next < text.endIndex, text[next] == "\n" {
+                    index = text.index(after: next)
+                    continue
+                }
             } else {
                 current.append(character)
+                atFieldStart = (!quoted && character == ",")
             }
-            index += 1
+            index = next
         }
         if !current.isEmpty { lines.append(current) }
         return lines
@@ -700,20 +711,26 @@ public enum StandardImporter {
         var iterator = line.makeIterator()
         while let character = iterator.next() {
             if character == "\"" {
-                if quoted, let peek = iterator.next() {
-                    if peek == "\"" { current.append("\"") } else {
-                        quoted = false
-                        if peek == "," {
-                            cells.append(current)
-                            current = ""
+                if quoted {
+                    if let peek = iterator.next() {
+                        if peek == "\"" {
+                            current.append("\"")
                         } else {
-                            current.append(peek)
+                            quoted = false
+                            if peek == "," {
+                                cells.append(current)
+                                current = ""
+                            } else {
+                                current.append(peek)
+                            }
                         }
+                    } else {
+                        quoted = false
                     }
-                } else if quoted {
-                    quoted = false
-                } else {
+                } else if current.isEmpty {
                     quoted = true
+                } else {
+                    current.append("\"")
                 }
             } else if character == "," && !quoted {
                 cells.append(current)

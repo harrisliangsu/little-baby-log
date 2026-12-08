@@ -97,6 +97,10 @@ public enum ImportCommit {
                 skipped += 1
                 continue
             }
+            if let end = row.field.end, end < start {
+                skipped += 1
+                continue
+            }
             let baby: Baby
             if let cached = babies[babyID] {
                 baby = cached
@@ -111,7 +115,12 @@ public enum ImportCommit {
             draft.notes = row.field.notes
             draft.leftSeconds = row.field.leftSeconds
             draft.rightSeconds = row.field.rightSeconds
-            if kind == .breastfeed, row.field.leftSeconds + row.field.rightSeconds == 0, let end = row.field.end {
+            let isBljdUnknownSideBreast = kind == .breastfeed
+                && row.field.externalId?.hasPrefix("bljd:") == true
+                && row.field.leftSeconds + row.field.rightSeconds == 0
+            if kind == .breastfeed, !isBljdUnknownSideBreast,
+               row.field.leftSeconds + row.field.rightSeconds == 0,
+               let end = row.field.end {
                 draft.rightSeconds = max(0, end.timeIntervalSince(start))
             }
             draft.amountML = row.field.amountML ?? 0
@@ -134,12 +143,24 @@ public enum ImportCommit {
                 draft.pumpDuration = max(0, (row.field.end ?? start).timeIntervalSince(start))
             }
             draft.apply(to: event, now: now)
+            let isHistorical = start < now.addingTimeInterval(-24 * 3600)
             if kind == .sleep || kind == .pump {
-                event.endDate = row.field.end
-            } else if kind == .breastfeed, row.field.end == nil {
-                // Running/paused nursing still stores already banked time per side.
-                event.leftSeconds = draft.leftSeconds
-                event.rightSeconds = draft.rightSeconds
+                event.endDate = row.field.end ?? (kind.isTimerBased && isHistorical ? start : nil)
+            } else if kind == .breastfeed {
+                if isBljdUnknownSideBreast, let end = row.field.end {
+                    event.leftSeconds = 0
+                    event.rightSeconds = 0
+                    event.endDate = end
+                } else if row.field.end == nil {
+                    // Running/paused nursing still stores already banked time per side.
+                    event.leftSeconds = draft.leftSeconds
+                    event.rightSeconds = draft.rightSeconds
+                    if isHistorical {
+                        event.endDate = start.addingTimeInterval(draft.leftSeconds + draft.rightSeconds)
+                    }
+                }
+            } else if kind.isTimerBased, row.field.end == nil, isHistorical {
+                event.endDate = start
             }
             event.importBatchID = batchID
             event.externalID = row.field.externalId

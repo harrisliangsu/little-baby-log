@@ -135,15 +135,17 @@ struct RootView: View {
         open(link)
     }
 
-    private func createBaby(name: String, birthDate: Date) {
+    private func createBaby(name: String, birthDate: Date) -> Bool {
         do {
             let id = try context.performIsolatedWrite { writer in
                 Baby.create(name: name, birthDate: birthDate, in: writer).uuid
             }
             if let id { selectedBabyID = id.uuidString }
             Haptics.success()
+            return true
         } catch {
             onboardingError = error.localizedDescription
+            return false
         }
     }
 

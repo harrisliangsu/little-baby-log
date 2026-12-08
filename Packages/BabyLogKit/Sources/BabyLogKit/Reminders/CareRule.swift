@@ -200,7 +200,6 @@ public enum CareRulePlanner {
             return .missing
         }
         guard let stamp = stamp(for: rule.source, baby: baby) else {
-            if !delay, let acknowledged = rule.acknowledgedAt { return .date(acknowledged) }
             return .missing
         }
         let point: Date
@@ -280,6 +279,13 @@ public enum CareRulePlanner {
         return held ? window.endMinutes : nominal
     }
 
+    private static func defaultFeedCard(for baby: ReminderBaby) -> HomeCard {
+        if baby.lastFeed?.kind == .breastfeed { return .breast }
+        if baby.lastFeed?.kind == .bottle { return .formula }
+        if baby.stamps[.breast] != nil && baby.stamps[.formula] == nil { return .breast }
+        return .formula
+    }
+
     private static func request(rule: CareRule, baby: ReminderBaby, fire: Date, repeatsDaily: Bool, language: ResolvedLanguage) -> ReminderRequest {
         let text = rule.reminderText.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = text.isEmpty ? (language == .zh ? "提醒" : "Reminder") : text
@@ -290,8 +296,15 @@ public enum CareRulePlanner {
         if let since = measuredFrom(rule: rule, baby: baby) {
             info[ReminderUserInfoKey.since] = String(since.timeIntervalSince1970)
         }
-        if case .card(let card) = rule.source {
+        switch rule.source {
+        case .card(let card):
             info[ReminderUserInfoKey.card] = card.rawValue
+        case .anyFeed:
+            if case .intervalSinceLast = rule.trigger {
+                info[ReminderUserInfoKey.card] = defaultFeedCard(for: baby).rawValue
+            }
+        case .custom:
+            break
         }
         let name = baby.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = name.isEmpty ? title : "\(name) · \(title)"
@@ -307,7 +320,7 @@ public enum CareRulePlanner {
             babyID: baby.id,
             title: title,
             body: body,
-            categoryIdentifier: ReminderCategory.rule,
+            categoryIdentifier: info[ReminderUserInfoKey.card] != nil ? ReminderCategory.rule : ReminderCategory.ruleNoLog,
             urgency: .timeSensitive,
             trigger: trigger,
             userInfo: info,
