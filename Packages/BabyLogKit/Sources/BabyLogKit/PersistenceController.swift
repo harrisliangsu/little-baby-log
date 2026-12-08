@@ -155,7 +155,11 @@ public final class PersistenceController {
     }
 
     public func canEdit(_ object: NSManagedObject) -> Bool {
-        guard let cloud = cloudKitContainer else { return true }
+        // Objects outside the shared store belong to the current user's private store (or are unsaved)
+        // and are always editable. Avoiding `canUpdateRecord(forManagedObjectWith:)` for private
+        // objects prevents synchronous CloudKit coordinator lock contention on the main thread during
+        // cold launch and SwiftUI body updates.
+        guard let cloud = cloudKitContainer, isInSharedStore(object) else { return true }
         return cloud.canUpdateRecord(forManagedObjectWith: object.objectID)
     }
 

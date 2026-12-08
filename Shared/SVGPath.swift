@@ -118,8 +118,8 @@ struct SVGPath {
                 quadControl = control
                 current = end
             case "a":
-                guard let rx = number(), let ry = number(), let _ = number(), let large = number(), let sweep = number(), let end = point(relative: relative) else { return path }
-                path.addArcApproximation(from: current, to: end, rx: rx, ry: ry, large: large != 0, sweep: sweep != 0)
+                guard let rx = number(), let ry = number(), let rotation = number(), let large = number(), let sweep = number(), let end = point(relative: relative) else { return path }
+                path.addEllipticalArc(from: current, to: end, rx: rx, ry: ry, rotationDegrees: rotation, large: large != 0, sweep: sweep != 0)
                 current = end
             case "z":
                 path.closeSubpath()
@@ -179,13 +179,101 @@ private extension SVGPath {
 }
 
 private extension Path {
-    mutating func addArcApproximation(from start: CGPoint, to end: CGPoint, rx: CGFloat, ry: CGFloat, large: Bool, sweep: Bool) {
-        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        let length = max(1, hypot(dx, dy))
-        let bend: CGFloat = (large == sweep ? -1 : 1) * min(rx, ry) * 0.35
-        let control = CGPoint(x: mid.x + (-dy / length) * bend, y: mid.y + (dx / length) * bend)
-        addQuadCurve(to: end, control: control)
+    /// Converts an SVG elliptical arc (W3C SVG 1.1 Appendix F.6.5/F.6.6) into <= 90-degree cubic Bezier segments.
+    mutating func addEllipticalArc(
+        from start: CGPoint,
+        to end: CGPoint,
+        rx rawRX: CGFloat,
+        ry rawRY: CGFloat,
+        rotationDegrees: CGFloat,
+        large: Bool,
+        sweep: Bool
+    ) {
+        let dx = start.x - end.x
+        let dy = start.y - end.y
+        guard abs(dx) > 1e-6 || abs(dy) > 1e-6 else { return }
+
+        var rxD = abs(Double(rawRX))
+        var ryD = abs(Double(rawRY))
+        guard rxD > 1e-6, ryD > 1e-6 else {
+            addLine(to: end)
+            return
+        }
+
+        let phi = Double(rotationDegrees.truncatingRemainder(dividingBy: 360)) * .pi / 180.0
+        let cosPhi = cos(phi)
+        let sinPhi = sin(phi)
+
+        let halfDX = Double(dx) / 2.0
+        let halfDY = Double(dy) / 2.0
+        let x1p = cosPhi * halfDX + sinPhi * halfDY
+        let y1p = -sinPhi * halfDX + cosPhi * halfDY
+
+        let lambda = (x1p * x1p) / (rxD * rxD) + (y1p * y1p) / (ryD * ryD)
+        if lambda > 1.0 {
+            let scale = sqrt(lambda)
+            rxD *= scale
+            ryD *= scale
+        }
+
+        let rx2 = rxD * rxD
+        let ry2 = ryD * ryD
+        let x1p2 = x1p * x1p
+        let y1p2 = y1p * y1p
+        let numerator = max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2)
+        let denominator = rx2 * y1p2 + ry2 * x1p2
+        var factor = denominator > 1e-12 ? sqrt(numerator / denominator) : 0.0
+        if large == sweep { factor = -factor }
+
+        let cxp = factor * (rxD * y1p / ryD)
+        let cyp = factor * (-ryD * x1p / rxD)
+        let midX = Double(start.x + end.x) / 2.0
+        let midY = Double(start.y + end.y) / 2.0
+        let cx = cosPhi * cxp - sinPhi * cyp + midX
+        let cy = sinPhi * cxp + cosPhi * cyp + midY
+
+        func vectorAngle(_ ux: Double, _ uy: Double, _ vx: Double, _ vy: Double) -> Double {
+            let dot = ux * vx + uy * vy
+            let mag = hypot(ux, uy) * hypot(vx, vy)
+            let clamped = mag > 1e-12 ? max(-1.0, min(1.0, dot / mag)) : 1.0
+            let angle = acos(clamped)
+            return (ux * vy - uy * vx) < 0 ? -angle : angle
+        }
+
+        let ux = (x1p - cxp) / rxD
+        let uy = (y1p - cyp) / ryD
+        let vx = (-x1p - cxp) / rxD
+        let vy = (-y1p - cyp) / ryD
+
+        let theta1 = vectorAngle(1.0, 0.0, ux, uy)
+        var deltaTheta = vectorAngle(ux, uy, vx, vy)
+        if !sweep, deltaTheta > 0 {
+            deltaTheta -= 2.0 * .pi
+        } else if sweep, deltaTheta < 0 {
+            deltaTheta += 2.0 * .pi
+        }
+
+        let segments = max(1, Int(ceil(abs(deltaTheta) / (.pi / 2.0))))
+        let step = deltaTheta / Double(segments)
+        let alpha = (4.0 / 3.0) * tan(step / 4.0)
+
+        func mapPoint(_ px: Double, _ py: Double) -> CGPoint {
+            CGPoint(
+                x: cosPhi * rxD * px - sinPhi * ryD * py + cx,
+                y: sinPhi * rxD * px + cosPhi * ryD * py + cy
+            )
+        }
+
+        var angle = theta1
+        for _ in 0..<segments {
+            let nextAngle = angle + step
+            let c1 = cos(angle), s1 = sin(angle)
+            let c2 = cos(nextAngle), s2 = sin(nextAngle)
+            let p1 = mapPoint(c1 - alpha * s1, s1 + alpha * c1)
+            let p2 = mapPoint(c2 + alpha * s2, s2 - alpha * c2)
+            let dest = mapPoint(c2, s2)
+            addCurve(to: dest, control1: p1, control2: p2)
+            angle = nextAngle
+        }
     }
 }

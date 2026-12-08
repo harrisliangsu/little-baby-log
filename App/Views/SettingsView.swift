@@ -1021,16 +1021,17 @@ private struct AppearanceSettingsView: View {
             .padding(16)
         }
         .background {
-            if usesGlass {
-                LinearGradient(
-                    colors: [Color.accentColor.opacity(0.35), Color.purple.opacity(0.25)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-            } else {
-                theme.background.ignoresSafeArea()
+            ZStack {
+                theme.background
+                if usesGlass {
+                    LinearGradient(
+                        colors: [Color.accentColor.opacity(0.35), Color.purple.opacity(0.25)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
             }
+            .ignoresSafeArea()
         }
         .navigationTitle(language == .zh ? "外观" : "Appearance")
         .navigationBarTitleDisplayMode(.inline)

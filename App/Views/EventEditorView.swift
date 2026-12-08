@@ -933,7 +933,7 @@ struct TimeValueRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var pickerLocale: Locale {
-        Locale(identifier: language == .zh ? "zh_Hans" : "en")
+        Locale(identifier: language == .zh ? "zh-Hans" : "en")
     }
 
     var body: some View {

@@ -75,7 +75,7 @@ private struct BabyLogWindow: View {
             .environment(\.persistence, gate.controller)
             .environment(gate)
             .environment(\.uiLanguage, resolvedLanguage)
-            .environment(\.locale, Locale(identifier: resolvedLanguage == .zh ? "zh_Hans" : "en"))
+            .environment(\.locale, Locale(identifier: resolvedLanguage == .zh ? "zh-Hans" : "en"))
             .id(ObjectIdentifier(gate.controller))
             .appearanceHost()
             .onChange(of: scenePhase, initial: true) { _, phase in

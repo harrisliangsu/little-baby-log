@@ -76,7 +76,8 @@ public enum ChatMessageContext {
         guard periodWords.contains(where: text.contains) else { return false }
 
         let advicePhrases = [
-            "怎么办", "怎么", "为什么", "为啥", "正常吗", "可以吗", "能喝", "能吃", "要不要", "需要", "应该",
+            "怎么办", "怎么", "为什么", "为啥", "正常吗", "可以吗", "可以", "能不能", "能否", "能喝", "能吃",
+            "要不要", "好不好", "行不行", "合适吗", "安全吗", "需要", "应该",
             "适合", "推荐", "建议", "不想", "不爱", "拒绝", "吐奶", "哭闹", "发烧", "拉肚子",
             "why ", "how to", "how do", "should ", "can i", "can baby", "is it normal", "what should",
             "won't", "wont", "refus", "advice", "recommend",
