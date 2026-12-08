@@ -87,6 +87,8 @@ struct ImportAssistSheet: View {
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @State private var errorText: String?
     @State private var sending = false
+    @State private var assistTask: Task<Void, Never>?
+    @State private var isDismissed = false
 
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
@@ -114,8 +116,11 @@ struct ImportAssistSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(language == .zh ? "取消" : "Cancel") { dismiss() }
-                        .accessibilityIdentifier("import-assist-cancel")
+                    Button(language == .zh ? "取消" : "Cancel") {
+                        cancelInFlight()
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("import-assist-cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(language == .zh ? "预览" : "Review") { showPreview() }
@@ -123,15 +128,26 @@ struct ImportAssistSheet: View {
                         .accessibilityIdentifier("import-assist-send")
                 }
             }
+            .onDisappear { cancelInFlight() }
             .sheet(item: $consent) { item in
                 AIConsentSheet(preview: item.preview) {
-                    guard !sending else { return }
+                    guard !sending, !isDismissed else { return }
                     sending = true
-                    AITasks.shared.run { await send(item) }
+                    let ticket = AIFlight.shared.ticket()
+                    assistTask?.cancel()
+                    assistTask = Task { @MainActor in
+                        await send(item, ticket: ticket)
+                    }
                 }
                 .adoptedAppearance()
             }
         }
+    }
+
+    private func cancelInFlight() {
+        isDismissed = true
+        assistTask?.cancel()
+        assistTask = nil
     }
 
     private func showPreview() {
@@ -148,23 +164,33 @@ struct ImportAssistSheet: View {
         consent = ImportAssistConsent(preview: preview, configuration: active)
     }
 
-    private func send(_ item: ImportAssistConsent) async {
-        defer { sending = false }
+    private func send(_ item: ImportAssistConsent, ticket: Int) async {
+        defer {
+            sending = false
+            assistTask = nil
+        }
         errorText = nil
         ImportTraffic.noteModelRequest(lane: .assisted)
         do {
             let data = try await AIRuntime.send(
-                preview: item.preview, ticket: AIFlight.shared.ticket(), confirming: item.configuration
+                preview: item.preview, ticket: ticket, confirming: item.configuration
             )
+            guard !Task.isCancelled, !isDismissed, AIFlight.shared.isCurrent(ticket) else { return }
             let json = try AIProposalDecoder.modelJSON(from: data)
             let file = StandardImporter.parse(data: json)
+            guard !Task.isCancelled, !isDismissed else { return }
             guard file.fileProblems.isEmpty else {
                 errorText = language == .zh ? "返回的内容不是标准导入格式。" : "The reply was not the standard import format."
                 return
             }
             onFile(file)
             dismiss()
+        } catch AIClientError.cancelled {
+            return
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled, !isDismissed else { return }
             errorText = language == .zh ? "没有发送成功。文件没有写入。" : "The send failed. Nothing was written."
         }
     }

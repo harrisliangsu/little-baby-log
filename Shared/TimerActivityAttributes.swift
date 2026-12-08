@@ -14,6 +14,8 @@ struct TimerActivityAttributes: ActivityAttributes {
         var activeSideStartedAt: Date?
         /// Nursing with no side running. Sleep is never paused.
         var isPaused: Bool
+        /// Resolved in-app language (`zh` or `en`). Nil on activities started by older builds.
+        var languageCode: String? = nil
 
         func seconds(_ side: BreastSide, at now: Date) -> TimeInterval {
             var seconds = side == .left ? leftSeconds : rightSeconds

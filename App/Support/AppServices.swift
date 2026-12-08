@@ -11,6 +11,11 @@ enum AppServices {
     private static var cancellables = Set<AnyCancellable>()
     private static var started = false
 
+    private struct SnapshotPrefs: Equatable {
+        var strings: [String]
+        var reminders: Data?
+    }
+
     /// Call once at launch. Safe to call again.
     static func start(persistence: PersistenceController = .shared) {
         guard !started else { return }
@@ -26,10 +31,14 @@ enum AppServices {
         let remote = center.publisher(for: .NSPersistentStoreRemoteChange)
             .filter { ($0.object as? NSPersistentStoreCoordinator) === coordinator }
             .map { _ in () }
-        // Selected baby and units are part of the snapshot. UserDefaults posts for every key, so only pass on
-        // a change of one of those three values.
-        func currentPrefs() -> [String] {
-            [Prefs.selectedBabyID, Prefs.volumeUnit, Prefs.unitSystem, AppLanguage.storageKey].map { UserDefaults.standard.string(forKey: $0) ?? "" }
+        // Selected baby, units, language, and reminder rules are part of the snapshot. UserDefaults posts
+        // for every key, so only pass on a change of one of those values.
+        func currentPrefs() -> SnapshotPrefs {
+            let defaults = UserDefaults.standard
+            return SnapshotPrefs(
+                strings: [Prefs.selectedBabyID, Prefs.volumeUnit, Prefs.unitSystem, AppLanguage.storageKey].map { defaults.string(forKey: $0) ?? "" },
+                reminders: defaults.data(forKey: ReminderSettingsStore.defaultsKey)
+            )
         }
         let prefs = center.publisher(for: UserDefaults.didChangeNotification)
             .map { _ in currentPrefs() }
@@ -80,6 +89,7 @@ enum AppServices {
                 Task { @MainActor in
                     ReminderScheduler.shared.registerCategories(language: language)
                     await ReminderScheduler.shared.refresh()
+                    await LiveActivityManager.shared.reconcile(.change)
                 }
             }
             .store(in: &cancellables)

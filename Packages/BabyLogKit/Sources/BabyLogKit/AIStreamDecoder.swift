@@ -7,7 +7,7 @@ public enum AIStreamDecoder {
     public static func assembledText(from data: Data, contentType: String?) -> String? {
         let raw = String(decoding: data, as: UTF8.self)
         let type = contentType?.lowercased() ?? ""
-        if type.contains("text/event-stream") || raw.contains("\ndata:") || raw.hasPrefix("data:") {
+        if type.contains("text/event-stream") || raw.contains("\ndata:") || raw.contains("\rdata:") || raw.hasPrefix("data:") {
             let text = events(in: raw).compactMap(deltaText(in:)).joined()
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -20,7 +20,10 @@ public enum AIStreamDecoder {
         var events: [String] = []
         var data = ""
         var hasData = false
-        for line in text.components(separatedBy: .newlines) {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        for line in normalized.split(separator: "\n", omittingEmptySubsequences: false) {
             let row = String(line)
             if row.isEmpty {
                 if hasData {
@@ -101,11 +104,15 @@ public enum ChatSurface {
     }
 
     public static func sanitize(_ text: String) -> String {
-        var result = text
-        let hidden = ["JSON", "json", "schema", "解析助手"]
-        for word in hidden where result.contains(word) && result.count < 80 {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+        let leakedRoleOrFormat = [
+            "解析助手", "schema", "return json", "json object", "整理成 json", "整理成json",
+            "输出 json", "输出json", "返回 json", "返回json",
+        ]
+        if trimmed.count < 80, leakedRoleOrFormat.contains(where: lowered.contains) {
             return ""
         }
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed
     }
 }

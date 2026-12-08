@@ -185,13 +185,22 @@ public enum WidgetBoard {
         size: WidgetSize,
         language: ResolvedLanguage,
         volume: VolumeUnit,
-        now: Date
+        now: Date,
+        generatedAt: Date? = nil,
+        calendar: Calendar = .current
     ) -> WidgetFace {
+        let effectiveCare: CareRollup?
+        if var rollup = care, let generatedAt, !calendar.isDate(generatedAt, inSameDayAs: now) {
+            rollup.today = .zero
+            effectiveCare = rollup
+        } else {
+            effectiveCare = care
+        }
         let ordered = unique(cards.filter(\.isCore))
         let fitted = fit(ordered, size: size)
-        let items = fitted.shown.map { item($0, care: care, language: language, volume: volume, now: now) }
+        let items = fitted.shown.map { item($0, care: effectiveCare, language: language, volume: volume, now: now) }
         let lines = size == .large ? recentLines(recent, cards: fitted.shown, language: language, volume: volume, now: now) : []
-        let reminderText = size == .large ? reminderLine(reminder, language: language) : nil
+        let reminderText = size == .large ? reminderLine(reminder, now: now, language: language) : nil
         return WidgetFace(
             babyName: babyName,
             items: items,
@@ -327,8 +336,8 @@ public enum WidgetBoard {
         }
     }
 
-    private static func reminderLine(_ reminder: SnapshotReminder?, language: ResolvedLanguage) -> String? {
-        guard let reminder else { return nil }
+    private static func reminderLine(_ reminder: SnapshotReminder?, now: Date, language: ResolvedLanguage) -> String? {
+        guard let reminder, reminder.fireAt > now else { return nil }
         let words = reminder.userWords && !reminder.text.isEmpty ? reminder.text : Copy.setReminder(language)
         return "\(words) \(Copy.clock(reminder.fireAt, language))"
     }

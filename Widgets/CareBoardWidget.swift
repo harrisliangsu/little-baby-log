@@ -23,6 +23,7 @@ struct CareBoardEntry: TimelineEntry {
     var language: ResolvedLanguage
     var cards: [HomeCard]
     var volumeUnit: VolumeUnit
+    var generatedAt: Date? = nil
 }
 
 struct CareBoardWidgetView: View {
@@ -45,7 +46,8 @@ struct CareBoardWidgetView: View {
             language: entry.language,
             volume: entry.volumeUnit,
             now: entry.date,
-            missingBaby: entry.missingBaby
+            missingBaby: entry.missingBaby,
+            generatedAt: entry.generatedAt
         )
     }
 
@@ -78,13 +80,20 @@ struct CareBoardProvider: AppIntentTimelineProvider {
     /// The system date styles would follow the phone language and split "0 minutes" from "ago".
     func timeline(for configuration: CareBoardIntent, in context: Context) async -> Timeline<CareBoardEntry> {
         let first = load(configuration)
+        let calendar = Calendar.current
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: first.date))
         var dates: [Date] = []
-        for minutes in [1, 5, 15, 30, 60, 180] {
-            if let date = Calendar.current.date(byAdding: .minute, value: minutes, to: first.date) {
+        for minutes in [1, 5, 15, 30, 60, 120, 180] {
+            if let date = calendar.date(byAdding: .minute, value: minutes, to: first.date) {
                 dates.append(date)
             }
         }
-        if let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: first.date)) {
+        if let midnight {
+            for hours in stride(from: 4, through: 22, by: 2) {
+                if let date = calendar.date(byAdding: .hour, value: hours, to: first.date), date < midnight {
+                    dates.append(date)
+                }
+            }
             dates.append(midnight)
         }
         if let fire = first.baby?.nextReminder?.fireAt, fire > first.date {
@@ -111,10 +120,19 @@ struct CareBoardProvider: AppIntentTimelineProvider {
                     missingBaby: true,
                     language: snapshot.resolvedLanguage,
                     cards: configuration.cards,
-                    volumeUnit: snapshot.volumeUnit
+                    volumeUnit: snapshot.volumeUnit,
+                    generatedAt: snapshot.generatedAt
                 )
             }
-            return CareBoardEntry(date: .now, baby: baby, missingBaby: false, language: snapshot.resolvedLanguage, cards: configuration.cards, volumeUnit: snapshot.volumeUnit)
+            return CareBoardEntry(
+                date: .now,
+                baby: baby,
+                missingBaby: false,
+                language: snapshot.resolvedLanguage,
+                cards: configuration.cards,
+                volumeUnit: snapshot.volumeUnit,
+                generatedAt: snapshot.generatedAt
+            )
         }
         return CareBoardEntry(
             date: .now,
@@ -122,7 +140,8 @@ struct CareBoardProvider: AppIntentTimelineProvider {
             missingBaby: false,
             language: snapshot.resolvedLanguage,
             cards: configuration.cards,
-            volumeUnit: snapshot.volumeUnit
+            volumeUnit: snapshot.volumeUnit,
+            generatedAt: snapshot.generatedAt
         )
     }
 }

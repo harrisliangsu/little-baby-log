@@ -145,6 +145,7 @@ enum ReminderResponder {
             withIdentifiers: [ReminderIdentifier.snooze(babyID: babyID, ruleID: ruleID)]
         )
         await ReminderScheduler.shared.refresh()
+        WidgetSnapshotWriter.shared.refresh()
     }
 
     private static func snooze(_ response: ReminderResponse) async {

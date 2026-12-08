@@ -17,6 +17,15 @@ final class BabyActivity: ObservableObject {
         formBabyID = nil
     }
 
+    func beginAI(_ id: UUID?) {
+        aiBabyID = id
+    }
+
+    func endAI(_ id: UUID?) {
+        guard aiBabyID == id else { return }
+        aiBabyID = nil
+    }
+
     func work() -> BabySwitch.Work? {
         let id = formBabyID ?? recordingBabyID ?? aiBabyID
         guard let id else { return nil }

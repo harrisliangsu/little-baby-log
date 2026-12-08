@@ -237,6 +237,7 @@ struct RemindersSettingsView: View {
         settingsByBaby[babyID] = new
         let store = ReminderSettingsStore()
         store.save(new, for: babyID)
+        WidgetSnapshotWriter.shared.refresh()
         let name = baby.displayName
         Task {
             let scheduler = ReminderScheduler.shared

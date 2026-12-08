@@ -156,14 +156,13 @@ public enum AIRedactor {
     }
 
     public static func redact(_ text: String, names: [String], removed: inout Bool) -> String {
-        var result = text
-        for name in names where name.count >= 1 {
-            if result.localizedCaseInsensitiveContains(name) {
-                result = result.replacingOccurrences(of: name, with: "Baby", options: .caseInsensitive)
-                removed = true
-            }
-        }
-        return result
+        let pairs = names
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { ($0, "Baby") }
+        let outcome = VoiceDrafts.replaceNames(in: text, pairs: pairs)
+        if outcome.replaced { removed = true }
+        return outcome.text
     }
 }
 
@@ -426,7 +425,13 @@ public enum AIRequestBuilder {
     }
 
     public static func refusesOtherHost(_ request: URLRequest, provider: AIProviderID) -> Bool {
-        request.url?.host?.lowercased() != provider.endpoint.host?.lowercased()
+        guard let url = request.url,
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              let expectedHost = provider.endpoint.host?.lowercased() else {
+            return true
+        }
+        return host != expectedHost || url.port != provider.endpoint.port
     }
 }
 

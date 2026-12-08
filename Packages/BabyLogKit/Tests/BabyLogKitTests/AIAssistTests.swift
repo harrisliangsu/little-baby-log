@@ -94,6 +94,31 @@ struct AIAssistTests {
         #expect(items.first?.kind == "bottle")
         #expect(items.first?.amountML == 120.0)
     }
+
+    @Test func redactorSortsLongestFirstAndRespectsWordBoundaries() {
+        var removed = false
+        let out = AIRedactor.redact("Ada Lin drank 120ml and had a salad", names: ["Ada", "Ada Lin"], removed: &removed)
+        #expect(removed)
+        #expect(out == "Baby drank 120ml and had a salad")
+    }
+
+    @Test func refusesOtherHostRequiresHTTPSAndMatchingPort() {
+        let httpDowngrade = URLRequest(url: URL(string: "http://api.deepseek.com/chat/completions")!)
+        #expect(AIRequestBuilder.refusesOtherHost(httpDowngrade, provider: .deepseek))
+        let wrongPort = URLRequest(url: URL(string: "https://api.deepseek.com:8443/chat/completions")!)
+        #expect(AIRequestBuilder.refusesOtherHost(wrongPort, provider: .deepseek))
+        let valid = URLRequest(url: URL(string: "https://api.deepseek.com/chat/completions")!)
+        #expect(!AIRequestBuilder.refusesOtherHost(valid, provider: .deepseek))
+    }
+
+    @Test func probeValidationRejectsHTMLAndErrorsWhileAcceptingCompletions() {
+        #expect(!AIProbe.isValidResponse(Data("<html><body>Portal Login</body></html>".utf8)))
+        #expect(!AIProbe.isValidResponse(Data()))
+        #expect(!AIProbe.isValidResponse(Data(#"{"error":{"message":"invalid"}}"#.utf8)))
+        #expect(!AIProbe.isValidResponse(Data(#"{"choices":[{"message":{"content":"   "}}]}"#.utf8)))
+        #expect(AIProbe.isValidResponse(Data(#"{"choices":[{"message":{"content":"{\"ok\":true}"}}]}"#.utf8)))
+        #expect(AIProbe.isValidResponse(Data("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n".utf8)))
+    }
 }
 
 private final class ScriptedTransport: AITransport, @unchecked Sendable {

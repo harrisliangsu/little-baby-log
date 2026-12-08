@@ -62,8 +62,25 @@ public enum ChatMessageContext {
         let text = input.lowercased()
         let infantData = ["记录", "奶", "尿", "便", "睡", "辅食", "体温", "体重", "身高", "用药", "水", "疫苗", "提醒",
                           "record", "milk", "bottle", "diaper", "sleep", "temperature", "weight", "height", "vaccine", "reminder", "formula", "water"]
-        let query = ["查", "多少", "几次", "几条", "几点", "多久", "什么时候", "最近", "上次", "昨天", "今天", "这周", "汇总", "趋势", "明细",
-                     "list", "recent", "last", "when", "how many", "how much", "today", "yesterday", "total", "trend"]
-        return infantData.contains(where: text.contains) && query.contains(where: text.contains)
+        guard infantData.contains(where: text.contains) else { return false }
+
+        let strictQuery = [
+            "查", "多少", "几次", "几条", "几点", "多久", "什么时候", "最近", "上次", "汇总", "趋势", "明细", "列出", "统计",
+            "list", "recent", "last", "when ", "when?", "how many", "how much", "total", "trend", "summary", "count",
+        ]
+        if strictQuery.contains(where: text.contains) {
+            return true
+        }
+
+        let periodWords = ["昨天", "今天", "这周", "本周", "上周", "today", "yesterday", "this week", "last week"]
+        guard periodWords.contains(where: text.contains) else { return false }
+
+        let advicePhrases = [
+            "怎么办", "怎么", "为什么", "为啥", "正常吗", "可以吗", "能喝", "能吃", "要不要", "需要", "应该",
+            "适合", "推荐", "建议", "不想", "不爱", "拒绝", "吐奶", "哭闹", "发烧", "拉肚子",
+            "why ", "how to", "how do", "should ", "can i", "can baby", "is it normal", "what should",
+            "won't", "wont", "refus", "advice", "recommend",
+        ]
+        return !advicePhrases.contains(where: text.contains)
     }
 }

@@ -76,15 +76,19 @@ struct MainTabView: View {
         .onChange(of: voice.isPresented) { _, shown in
             activity.recordingBabyID = shown ? baby.uuid : nil
         }
-        .onChange(of: desk.pendingSend?.baby) { _, id in
-            activity.aiBabyID = id
+        .onChange(of: desk.pendingSend?.baby) { oldID, newID in
+            if let newID {
+                activity.beginAI(newID)
+            } else if let oldID, desk.sendingBabyID != oldID {
+                activity.endAI(oldID)
+            }
         }
         .overlay(alignment: .bottom) {
-            if voice.isPresented {
+            if voice.isPresented && voice.host == .dock {
                 VoiceCapturePanel(voice: voice, language: language) { text in
                     sendVoice(text)
                 }
-                .padding(.bottom, 88)
+                .padding(.bottom, voice.machine.phase == .editing ? 16 : 88)
             }
         }
         .sheet(isPresented: $showChat) {

@@ -11,6 +11,7 @@ struct AIChatHistoryView: View {
     @State private var deleteID: UUID?
     @State private var renamePresented = false
     @State private var deletePresented = false
+    @State private var resetUnavailablePresented = false
 
     private func title(_ thread: AIChatThread) -> String {
         if let title = thread.customTitle { return title }
@@ -25,8 +26,13 @@ struct AIChatHistoryView: View {
         NavigationStack {
             List {
                 if desk.historyUnavailable(for: babyID) {
-                    Button(chinese ? "历史会话暂不可用，点此重试" : "History unavailable. Tap to retry.") {
-                        desk.loadHistory(for: babyID)
+                    Section {
+                        Button(chinese ? "历史会话暂不可用，点此重试" : "History unavailable. Tap to retry.") {
+                            desk.loadHistory(for: babyID)
+                        }
+                        Button(chinese ? "重置损坏的历史记录" : "Reset corrupted chat history", role: .destructive) {
+                            resetUnavailablePresented = true
+                        }
                     }
                 }
                 ForEach(desk.sessions(for: babyID)) { thread in
@@ -98,6 +104,15 @@ struct AIChatHistoryView: View {
                 Button(chinese ? "取消" : "Cancel", role: .cancel) {}
             } message: {
                 Text(chinese ? "仅删除对话，不会删除宝宝记录。" : "Only this conversation will be deleted. Baby records are kept.")
+            }
+            .confirmationDialog(chinese ? "重置损坏的会话历史？" : "Reset corrupted chat history?", isPresented: $resetUnavailablePresented,
+                                titleVisibility: .visible) {
+                Button(chinese ? "重置历史" : "Reset history", role: .destructive) {
+                    desk.resetUnavailableHistory(for: babyID)
+                }
+                Button(chinese ? "取消" : "Cancel", role: .cancel) {}
+            } message: {
+                Text(chinese ? "仅清除无法读取的本地会话文件，不会影响宝宝护理记录。" : "Only the unreadable local chat archive is cleared. Baby records are kept.")
             }
         }
     }

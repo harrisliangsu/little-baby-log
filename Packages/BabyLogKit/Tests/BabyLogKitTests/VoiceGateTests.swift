@@ -171,6 +171,24 @@ struct VoiceGateTests {
         #expect(redacted.map.mentionedTokens == ["Baby2"])
     }
 
+    @Test func redactionAvoidsCascadingTokensWordSubstringsAndCareCompounds() {
+        // Other baby "En" must not match inside the already-inserted "Current" token.
+        let nonCascading = VoiceDrafts.redact(transcript: "Moon drank milk", currentBaby: "Moon", otherBabies: ["En"])
+        #expect(nonCascading.text == "Current drank milk")
+        #expect(nonCascading.map.mentionedTokens == ["Current"])
+
+        // Short ASCII names must respect word boundaries in English while still matching adjacent CJK text.
+        let ascii = VoiceDrafts.redact(transcript: "Bo drank a bottle", currentBaby: "Bo", otherBabies: [])
+        #expect(ascii.text == "Current drank a bottle")
+        let mixed = VoiceDrafts.redact(transcript: "Bo喝了120", currentBaby: "Bo", otherBabies: [])
+        #expect(mixed.text == "Current喝了120")
+
+        // Single-character CJK names must not corrupt common care compounds like 小便 / 小睡.
+        let cjk = VoiceDrafts.redact(transcript: "小今天小便了2次", currentBaby: "小", otherBabies: [])
+        #expect(cjk.text == "Current今天小便了2次")
+        #expect(cjk.map.mentionedTokens == ["Current"])
+    }
+
     @Test func summaryUsesOnlyTheFactsThatWerePassed() {
         let text = HistorySummaryText.userText(total: "2次", facts: [SummaryFact(id: "abc", line: "08:00 120ml")])
         #expect(!text.contains("abc"))

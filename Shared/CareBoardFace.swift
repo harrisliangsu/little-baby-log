@@ -159,7 +159,10 @@ struct CareBoardFace: View {
     @ViewBuilder
     private func linked<Content: View>(_ card: HomeCard, @ViewBuilder content: () -> Content) -> some View {
         if let destination {
-            Link(destination: destination(card)) { content() }
+            Link(destination: destination(card)) {
+                content()
+                    .foregroundStyle(.primary)
+            }
         } else {
             content()
         }
@@ -174,7 +177,8 @@ extension WidgetFace {
         language: ResolvedLanguage,
         volume: VolumeUnit,
         now: Date,
-        missingBaby: Bool
+        missingBaby: Bool,
+        generatedAt: Date? = nil
     ) -> WidgetFace {
         if missingBaby { return WidgetBoard.missing(language: language) }
         return WidgetBoard.face(
@@ -186,7 +190,8 @@ extension WidgetFace {
             size: size,
             language: language,
             volume: volume,
-            now: now
+            now: now,
+            generatedAt: generatedAt
         )
     }
 }

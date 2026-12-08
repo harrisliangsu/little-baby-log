@@ -64,7 +64,8 @@ struct WidgetPreviewSheet: View {
             language: language,
             volume: volume,
             now: .now,
-            missingBaby: false
+            missingBaby: false,
+            generatedAt: snapshot?.generatedAt
         )
         return CareBoardFace(face: model, size: size, destination: nil)
             .padding(12)

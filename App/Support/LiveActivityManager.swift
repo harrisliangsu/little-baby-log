@@ -238,6 +238,7 @@ final class LiveActivityManager {
             )
             guard seen.insert(RunningTimer.key(babyID: attributes.babyID, kind: attributes.kind)).inserted else { continue }   // newest running timer per baby and kind
 
+            let languageCode = L10n.resolved.rawValue
             let state: TimerActivityAttributes.ContentState
             if event.kind == .breastfeed {
                 state = .init(
@@ -246,10 +247,19 @@ final class LiveActivityManager {
                     rightSeconds: event.rightSeconds,
                     activeSide: event.activeSide,
                     activeSideStartedAt: event.activeSideStartedAt,
-                    isPaused: event.activeSide == nil
+                    isPaused: event.activeSide == nil,
+                    languageCode: languageCode
                 )
             } else {
-                state = .init(startedAt: start, leftSeconds: 0, rightSeconds: 0, activeSide: nil, activeSideStartedAt: nil, isPaused: false)
+                state = .init(
+                    startedAt: start,
+                    leftSeconds: 0,
+                    rightSeconds: 0,
+                    activeSide: nil,
+                    activeSideStartedAt: nil,
+                    isPaused: false,
+                    languageCode: languageCode
+                )
             }
             timers.append(RunningTimer(eventID: eventID.uuidString, attributes: attributes, state: state))
         }

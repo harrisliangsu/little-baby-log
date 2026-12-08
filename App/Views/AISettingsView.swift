@@ -47,6 +47,10 @@ struct AISettingsView: View {
             }
         }
         .navigationTitle(language == .zh ? "AI 助手" : "Assistant")
+        .onAppear { reloadCatalog() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            reloadCatalog()
+        }
         .onChange(of: enabled) { _, isOn in
             if !isOn { AITasks.shared.cancelAll() }
         }
@@ -70,6 +74,13 @@ struct AISettingsView: View {
                 if let id = pendingDelete { remove(id) }
             }
             Button(language == .zh ? "取消" : "Cancel", role: .cancel) {}
+        }
+    }
+
+    private func reloadCatalog() {
+        let latest = AIConfigurationCatalog.load()
+        if latest != catalog {
+            catalog = latest
         }
     }
 
@@ -148,16 +159,18 @@ struct AISettingsView: View {
 
     private func activate(_ id: UUID) {
         AITasks.shared.cancelAll()
-        catalog = catalog.activating(id)
-        catalog.save()
+        let next = AIConfigurationCatalog.load().activating(id)
+        next.save()
+        catalog = next
     }
 
     private func remove(_ id: UUID) {
         AITasks.shared.cancelAll()
         desk.invalidateVerification(id)
         AIKeyStore.delete(account: id.uuidString)
-        catalog = catalog.deleting(id)
-        catalog.save()
+        let next = AIConfigurationCatalog.load().deleting(id)
+        next.save()
+        catalog = next
         pendingDelete = nil
     }
 }
@@ -272,7 +285,7 @@ private struct ProviderConfigSheet: View {
                 return
             }
         }
-        var next = catalog
+        var next = AIConfigurationCatalog.load()
         if let index = next.items.firstIndex(where: { $0.id == id }) {
             next.items[index].model = AIModelCatalog.resolve(model, for: provider)
         } else if !trimmed.isEmpty {

@@ -3,6 +3,24 @@ import Foundation
 /// A connection check. It names the model and carries no baby data.
 public enum AIProbe {
     public static let userText = "Return json {\"ok\":true}."
+
+    /// Accepts a non-empty SSE completion or a JSON completion object without a top-level `error`.
+    /// Rejects HTML captive portals, empty bodies, and HTTP-200 error wrappers.
+    public static func isValidResponse(_ data: Data) -> Bool {
+        if let streamed = AIStreamDecoder.assembledText(from: data, contentType: nil), !streamed.isEmpty {
+            return true
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["error"] == nil else {
+            return false
+        }
+        if let choices = root["choices"] as? [[String: Any]],
+           let message = choices.first?["message"] as? [String: Any],
+           let content = message["content"] as? String {
+            return !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return root["ok"] != nil
+    }
 }
 
 public struct AIVerifyStamp: Equatable, Sendable {

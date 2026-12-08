@@ -78,7 +78,7 @@ struct DockBar: View {
     private var hold: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if voice.machine.phase == .idle || voice.machine.phase == .denied {
+                if voice.machine.phase == .idle || voice.machine.phase == .denied || voice.machine.phase == .interrupted {
                     startVoice()
                 }
                 voice.move(value.translation.height)
@@ -96,7 +96,7 @@ struct DockBar: View {
         } else if !noticeAck {
             onNotice()
         } else {
-            voice.pressDown(language: language)
+            voice.pressDown(language: language, host: .dock)
         }
     }
 
