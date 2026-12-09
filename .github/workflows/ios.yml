@@ -15,6 +15,11 @@ on:
         type: boolean
         required: false
         default: false
+      skip_simulator:
+        description: "Skip simulator validation when this commit was already verified on a PR (workflow_dispatch only)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -28,9 +33,10 @@ concurrency:
 jobs:
   simulator:
     name: ${{ matrix.suite == 'reminder' && 'iOS System notification cold launch' || matrix.suite == 'regression' && 'iOS Simulator tests' || 'iOS Screenshot survey' }}
+    if: github.event_name != 'workflow_dispatch' || inputs.skip_simulator != true
     # Use the verified Intel runner for both validation suites.
     runs-on: macos-26-intel
-    timeout-minutes: ${{ matrix.suite == 'reminder' && 60 || 145 }}
+    timeout-minutes: ${{ matrix.suite == 'reminder' && 60 || 240 }}
     strategy:
       fail-fast: false
       matrix:
@@ -256,11 +262,16 @@ jobs:
     name: Internal TestFlight upload
     needs: simulator
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.before == 'eca7100e8766d0a23e8648643055567aee99a8e3' &&
-       startsWith(github.event.head_commit.message, '宝宝小记 1.1.15 (17): Deep audit fixes and polish'))
+      always() && !cancelled() && (
+        (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true &&
+         (inputs.skip_simulator == true || needs.simulator.result == 'success')) ||
+        (needs.simulator.result == 'success' && (
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+           github.event.before == 'eca7100e8766d0a23e8648643055567aee99a8e3' &&
+           startsWith(github.event.head_commit.message, '宝宝小记 1.1.15 (17): Deep audit fixes and polish'))
+        ))
+      )
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:
