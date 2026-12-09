@@ -20,8 +20,29 @@ final class PersistenceGate {
 
     func setCloudSync(_ enabled: Bool) {
         guard allowsReplacement, enabled != controller.isCloudSyncEnabled else { return }
-        let next = ActivePersistence.replace(cloudSyncEnabled: enabled)
-        AppServices.restart(persistence: next)
-        controller = next
+        AppServices.stop()
+        if let next = ActivePersistence.replace(cloudSyncEnabled: enabled) {
+            controller = next
+            AppServices.start(persistence: next)
+        } else {
+            AppServices.start(persistence: controller)
+        }
+    }
+
+    /// Rebuilds the local SQLite store cleanly after local bulk deletions so re-enabling iCloud
+    /// never replays those deletions to CloudKit.
+    func rebuildCleanLocalStore() throws {
+        guard allowsReplacement, !controller.isCloudSyncEnabled else { return }
+        AppServices.stop()
+        do {
+            let next = try ActivePersistence.rebuildCleanLocalStore()
+            controller = next
+            AppServices.start(persistence: next)
+        } catch {
+            let reopened = ActivePersistence.current
+            controller = reopened
+            AppServices.start(persistence: reopened)
+            throw error
+        }
     }
 }

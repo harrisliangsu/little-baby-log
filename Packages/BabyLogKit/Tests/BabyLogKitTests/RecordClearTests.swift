@@ -95,4 +95,55 @@ struct RecordClearTests {
         let after = try await RecordClear.preview(babyID: baby.objectID, in: store)
         #expect(after.count(.kind(.medicine)) == 1)
     }
+
+    @Test func rebuildCleanLocalStorePreservesSurvivingRowsAndDropsDeleteHistory() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clear-rebuild-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let aUUID: UUID
+        let bUUID: UUID
+        do {
+            let store = PersistenceController(storeDirectory: dir, cloudSyncEnabled: false)
+            #expect(store.loadError == nil)
+            let context = store.viewContext
+            let a = Baby.create(name: "ClearMe", birthDate: .now, in: context)
+            let b = Baby.create(name: "KeepMe", birthDate: .now, in: context)
+            aUUID = try #require(a.uuid)
+            bUUID = try #require(b.uuid)
+            _ = LogEvent.create(kind: .bottle, for: a, in: context)
+            let kept = LogEvent.create(kind: .memo, for: b, in: context)
+            kept.notes = "survives rebuild"
+            try context.save()
+
+            let preview = try await RecordClear.preview(babyID: a.objectID, in: store)
+            #expect(preview.total == 1)
+            let removed = try await RecordClear.apply(preview, scope: .all, in: store)
+            #expect(removed == 1)
+            #expect(store.closeStores())
+        }
+
+        try RecordClear.rebuildCleanLocalStore(at: dir.appendingPathComponent("private.sqlite"))
+
+        let reopened = PersistenceController(storeDirectory: dir, cloudSyncEnabled: false)
+        defer { _ = reopened.closeStores() }
+        #expect(reopened.loadError == nil)
+
+        let babies = try reopened.viewContext.fetch(Baby.fetchRequest())
+        #expect(babies.count == 2)
+        let babyA = try #require(babies.first { $0.uuid == aUUID })
+        let babyB = try #require(babies.first { $0.uuid == bUUID })
+        #expect(try reopened.viewContext.fetch(LogEvent.requestAll(baby: babyA)).isEmpty)
+        let eventsB = try reopened.viewContext.fetch(LogEvent.requestAll(baby: babyB))
+        #expect(eventsB.count == 1)
+        #expect(eventsB[0].notes == "survives rebuild")
+
+        let historyRequest = NSPersistentHistoryChangeRequest.fetchHistory(after: Date.distantPast)
+        let historyResult = try reopened.viewContext.execute(historyRequest) as? NSPersistentHistoryResult
+        let transactions = historyResult?.result as? [NSPersistentHistoryTransaction] ?? []
+        let hasDeleteChanges = transactions.contains { tx in
+            (tx.changes ?? []).contains { $0.changeType == .delete }
+        }
+        #expect(!hasDeleteChanges)
+    }
 }

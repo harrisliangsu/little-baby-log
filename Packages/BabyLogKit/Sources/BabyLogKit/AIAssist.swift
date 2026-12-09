@@ -24,9 +24,13 @@ public enum AIProviderID: String, Codable, CaseIterable, Identifiable, Sendable 
     public var model: String { AIModelCatalog.defaultID(for: self) }
 
     public var displayName: String {
+        displayName(chinese: true)
+    }
+
+    public func displayName(chinese: Bool) -> String {
         switch self {
-        case .kimiAI: return "Kimi 国际"
-        case .kimiCN: return "Kimi 中国站"
+        case .kimiAI: return chinese ? "Kimi 国际" : "Kimi Global"
+        case .kimiCN: return chinese ? "Kimi 中国站" : "Kimi China"
         case .deepseek: return "DeepSeek"
         }
     }
@@ -36,10 +40,16 @@ public struct AIModelChoice: Equatable, Identifiable, Sendable {
     public var id: String { rawID }
     public var rawID: String
     public var title: String
+    private var englishTitle: String?
 
-    public init(rawID: String, title: String) {
+    public init(rawID: String, title: String, englishTitle: String? = nil) {
         self.rawID = rawID
         self.title = title
+        self.englishTitle = englishTitle
+    }
+
+    public func title(chinese: Bool) -> String {
+        chinese ? title : (englishTitle ?? title)
     }
 }
 
@@ -55,7 +65,7 @@ public enum AIModelCatalog {
         case .kimiAI, .kimiCN:
             return [
                 AIModelChoice(rawID: "kimi-k3.1-pro", title: "K3.1 Pro"),
-                AIModelChoice(rawID: "kimi-k3.1-pro-highspeed", title: "K3.1 Pro 高速"),
+                AIModelChoice(rawID: "kimi-k3.1-pro-highspeed", title: "K3.1 Pro 高速", englishTitle: "K3.1 Pro High-Speed"),
                 AIModelChoice(rawID: "kimi-k3", title: "K3"),
             ]
         }
@@ -156,14 +166,13 @@ public enum AIRedactor {
     }
 
     public static func redact(_ text: String, names: [String], removed: inout Bool) -> String {
-        var result = text
-        for name in names where name.count >= 1 {
-            if result.localizedCaseInsensitiveContains(name) {
-                result = result.replacingOccurrences(of: name, with: "Baby", options: .caseInsensitive)
-                removed = true
-            }
-        }
-        return result
+        let pairs = names
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { ($0, "Baby") }
+        let outcome = VoiceDrafts.replaceNames(in: text, pairs: pairs)
+        if outcome.replaced { removed = true }
+        return outcome.text
     }
 }
 
@@ -426,7 +435,13 @@ public enum AIRequestBuilder {
     }
 
     public static func refusesOtherHost(_ request: URLRequest, provider: AIProviderID) -> Bool {
-        request.url?.host?.lowercased() != provider.endpoint.host?.lowercased()
+        guard let url = request.url,
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              let expectedHost = provider.endpoint.host?.lowercased() else {
+            return true
+        }
+        return host != expectedHost || url.port != provider.endpoint.port
     }
 }
 

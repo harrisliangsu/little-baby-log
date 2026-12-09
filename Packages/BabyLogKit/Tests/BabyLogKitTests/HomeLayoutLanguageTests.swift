@@ -12,6 +12,10 @@ struct HomeLayoutLanguageTests {
         #expect(HomeLayoutStore.load(babyID: ada, from: data).preference == .formula)
         #expect(HomeLayoutStore.load(babyID: bo, from: data).preference == .breast)
         #expect(HomeLayoutStore.load(babyID: ada, from: data).cards == FeedPreference.formula.suggestedCards)
+
+        let trimmed = HomeLayoutStore.remove(babyID: ada, from: data)
+        #expect(HomeLayoutStore.load(babyID: ada, from: trimmed) == BabyHomeLayout())
+        #expect(HomeLayoutStore.load(babyID: bo, from: trimmed).preference == .breast)
     }
 
     @Test func switchingPreferenceDoesNotHideRecordedCards() {

@@ -1,22 +1,29 @@
 import Foundation
 
 public enum DurationFormat {
+    /// Clamps any non-finite, negative, or astronomically large interval before Int conversion so formatting never traps.
+    static func safeWholeSeconds(_ interval: TimeInterval) -> Int {
+        guard interval.isFinite, interval > 0 else { return 0 }
+        let maxSafeSeconds = 365.0 * 100.0 * 86_400.0 // 100 years
+        return Int(min(interval, maxSafeSeconds).rounded(.down))
+    }
+
     /// "1h 5m", "2h", "12m", "<1m", "0m"
     public static func short(_ interval: TimeInterval) -> String {
-        let total = Int(max(0, interval).rounded(.down))
+        let total = safeWholeSeconds(interval)
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         if hours > 0 {
             return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
         }
         if minutes > 0 { return "\(minutes)m" }
-        return interval > 0 ? "<1m" : "0m"
+        return (interval.isFinite && interval > 0) ? "<1m" : "0m"
     }
 
     /// Compact with seconds for short spans: "45s", "1m 10s", "5m", "12m", "1h 5m". Never rounds a non-zero span down to zero.
     public static func compact(_ interval: TimeInterval) -> String {
-        let total = max(0, Int(interval.rounded(.down)))
-        if total < 60 { return "\(interval > 0 ? max(1, total) : 0)s" }
+        let total = safeWholeSeconds(interval)
+        if total < 60 { return "\((interval.isFinite && interval > 0) ? max(1, total) : 0)s" }
         if total < 600 {
             let seconds = total % 60
             return seconds == 0 ? "\(total / 60)m" : "\(total / 60)m \(seconds)s"
@@ -26,7 +33,7 @@ public enum DurationFormat {
 
     /// "5:09", "1:05:09"
     public static func clock(_ interval: TimeInterval) -> String {
-        let total = Int(max(0, interval).rounded(.down))
+        let total = safeWholeSeconds(interval)
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let seconds = total % 60
@@ -88,12 +95,12 @@ public struct EventDescriber {
     }
 
     private func chineseMinutes(_ interval: TimeInterval) -> String {
-        let total = max(0, Int(interval.rounded(.down)))
+        let total = DurationFormat.safeWholeSeconds(interval)
         let minutes = total / 60
         let seconds = total % 60
         if minutes > 0, seconds == 0 { return "\(minutes)分钟" }
         if minutes > 0 { return "\(minutes)分钟\(seconds)秒" }
-        return "\(max(total, interval > 0 ? 1 : 0))秒"
+        return "\(max(total, (interval.isFinite && interval > 0) ? 1 : 0))秒"
     }
 
     /// One-line detail for timeline rows. English stays the default so existing checks keep their wording.
@@ -154,7 +161,7 @@ public struct EventDescriber {
         case .supplement, .vaccine:
             return event.activityName
         case .memo:
-            return "" // The timeline already displays the notes below the summary.
+            return event.notes ?? ""
         case .bath, .outing, .custom:
             let seconds = event.duration(at: now)
             let duration = event.isRunning ? (zh ? "计时中" : "Timer running") :

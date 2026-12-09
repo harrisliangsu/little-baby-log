@@ -92,4 +92,17 @@ struct StoreMigrationTests {
         #expect(!names(in: new).contains("private.sqlite"))
         #expect(names(in: new).filter { $0.hasPrefix(".migrating") }.isEmpty)
     }
+
+    @Test func corruptSharedStoreDoesNotStrandPrivateStoreMigration() throws {
+        let old = try tempDirectory(), new = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: old); try? FileManager.default.removeItem(at: new) }
+        _ = try makeOldStore(at: old)
+        try Data("corrupt shared".utf8).write(to: old.appendingPathComponent("shared.sqlite"))
+
+        #expect(!StoreMigration.migrateIfNeeded(from: old, to: new))
+        #expect(names(in: old).isSuperset(of: ["private.sqlite", "shared.sqlite"]))
+        #expect(!names(in: new).contains("private.sqlite"))
+        #expect(!names(in: new).contains("shared.sqlite"))
+        #expect(names(in: new).filter { $0.hasPrefix(".migrating") }.isEmpty)
+    }
 }

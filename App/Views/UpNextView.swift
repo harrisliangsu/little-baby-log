@@ -11,15 +11,17 @@ import BabyLogKit
 struct UpNextView: View {
     @ObservedObject var baby: Baby
     var now: Date
+    var onShowInfo: ((Forecast) -> Void)?
 
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
     @FetchRequest private var events: FetchedResults<LogEvent>
-    @State private var showsInfo = false
+    @State private var fallbackInfo: Forecast?
 
-    init(baby: Baby, now: Date) {
+    init(baby: Baby, now: Date, onShowInfo: ((Forecast) -> Void)? = nil) {
         _baby = ObservedObject(wrappedValue: baby)
         self.now = now
+        self.onShowInfo = onShowInfo
         let calendar = Calendar.current
         // A start-of-day bound keeps the request equal all day, so SwiftUI doesn't refetch on every update.
         let from = calendar.date(byAdding: .day, value: -PredictionInputs.lookbackDays, to: calendar.startOfDay(for: .now))
@@ -29,13 +31,21 @@ struct UpNextView: View {
 
     // MARK: Forecast
 
-    struct Forecast: Equatable {
+    struct Forecast: Equatable, Identifiable {
+        let id = UUID()
         var ageDays: Int
         var sleep: SleepPrediction?
         var feed: FeedPrediction?
         var lastFeedStart: Date?
 
         var isEmpty: Bool { sleep == nil && feed == nil }
+
+        static func == (lhs: Forecast, rhs: Forecast) -> Bool {
+            lhs.ageDays == rhs.ageDays
+                && lhs.sleep == rhs.sleep
+                && lhs.feed == rhs.feed
+                && lhs.lastFeedStart == rhs.lastFeedStart
+        }
     }
 
     private func forecast(at now: Date) -> Forecast? {
@@ -69,7 +79,12 @@ struct UpNextView: View {
                 .textCase(nil)
             Spacer()
             Button {
-                showsInfo = true
+                let current = forecast(at: now) ?? initial
+                if let onShowInfo {
+                    onShowInfo(current)
+                } else {
+                    fallbackInfo = current
+                }
             } label: {
                 Image(systemName: "info.circle")
                     .imageScale(.large)
@@ -79,8 +94,8 @@ struct UpNextView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(language == .zh ? "详情" : "Details")
         }
-        .sheet(isPresented: $showsInfo) {
-            UpNextInfoSheet(name: baby.displayName, forecast: forecast(at: now) ?? initial)
+        .sheet(item: $fallbackInfo) { current in
+            UpNextInfoSheet(name: baby.displayName, forecast: current)
                 .adoptedAppearance()
         }
     }
@@ -162,7 +177,7 @@ private struct UpNextRow: View {
 }
 
 /// The "how this works" sheet: the disclaimer, a short explanation, and the numbers behind what is on screen.
-private struct UpNextInfoSheet: View {
+struct UpNextInfoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language

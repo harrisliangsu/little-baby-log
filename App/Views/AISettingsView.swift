@@ -18,11 +18,14 @@ struct AISettingsView: View {
 
     var body: some View {
         Form {
-            if !notice.isEmpty {
-                Text(notice)
+            Section {
+                if !notice.isEmpty {
+                    Text(notice)
+                }
+                Toggle(language == .zh ? "使用 AI 助手" : "Use the assistant", isOn: $enabled)
+                    .accessibilityIdentifier("ai-enabled")
             }
-            Toggle(language == .zh ? "使用 AI 助手" : "Use the assistant", isOn: $enabled)
-                .accessibilityIdentifier("ai-enabled")
+            .themedSection()
             Section {
                 ForEach(catalog.items) { item in
                     providerCard(item)
@@ -45,8 +48,14 @@ struct AISettingsView: View {
                      ? "Key 仅保存在这台设备。验证只向供应商发送测试请求，不发送宝宝记录。"
                      : "Keys stay on this device. Checking sends a test request to the provider, not baby records.")
             }
+            .themedSection()
         }
+        .themedList()
         .navigationTitle(language == .zh ? "AI 助手" : "Assistant")
+        .onAppear { reloadCatalog() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            reloadCatalog()
+        }
         .onChange(of: enabled) { _, isOn in
             if !isOn { AITasks.shared.cancelAll() }
         }
@@ -73,11 +82,18 @@ struct AISettingsView: View {
         }
     }
 
+    private func reloadCatalog() {
+        let latest = AIConfigurationCatalog.load()
+        if latest != catalog {
+            catalog = latest
+        }
+    }
+
     private func providerCard(_ item: AIProviderConfiguration) -> some View {
         let phase = desk.phase(for: item)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(item.provider.displayName).font(.headline)
+                Text(item.provider.displayName(chinese: language == .zh)).font(.headline)
                 if catalog.activeID == item.id {
                     Text(language == .zh ? "当前" : "Current")
                         .font(.caption.weight(.semibold))
@@ -123,7 +139,7 @@ struct AISettingsView: View {
     }
 
     private func modelTitle(_ item: AIProviderConfiguration) -> String {
-        AIModelCatalog.choices(for: item.provider).first { $0.rawID == item.model }?.title ?? item.model
+        AIModelCatalog.choices(for: item.provider).first { $0.rawID == item.model }?.title(chinese: language == .zh) ?? item.model
     }
 
     private func status(_ item: AIProviderConfiguration, phase: AICredentialPhase) -> String {
@@ -148,16 +164,18 @@ struct AISettingsView: View {
 
     private func activate(_ id: UUID) {
         AITasks.shared.cancelAll()
-        catalog = catalog.activating(id)
-        catalog.save()
+        let next = AIConfigurationCatalog.load().activating(id)
+        next.save()
+        catalog = next
     }
 
     private func remove(_ id: UUID) {
         AITasks.shared.cancelAll()
         desk.invalidateVerification(id)
         AIKeyStore.delete(account: id.uuidString)
-        catalog = catalog.deleting(id)
-        catalog.save()
+        let next = AIConfigurationCatalog.load().deleting(id)
+        next.save()
+        catalog = next
         pendingDelete = nil
     }
 }
@@ -183,6 +201,7 @@ private struct ProviderConfigSheet: View {
     @State private var model: String
     @State private var draft = ""
     @State private var choosing = true
+    @State private var keySaveFailed = false
 
     init(mode: ProviderSheet, catalog: Binding<AIConfigurationCatalog>) {
         self.mode = mode
@@ -213,21 +232,31 @@ private struct ProviderConfigSheet: View {
                         providerButton(.kimiAI, "api.moonshot.ai")
                         providerButton(.kimiCN, "api.moonshot.cn")
                     }
+                    .themedSection()
                 } else {
-                    Picker(language == .zh ? "模型" : "Model", selection: $model) {
-                        ForEach(AIModelCatalog.choices(for: provider)) { choice in
-                            Text(choice.title).tag(choice.rawID)
+                    Section {
+                        Picker(language == .zh ? "模型" : "Model", selection: $model) {
+                            ForEach(AIModelCatalog.choices(for: provider)) { choice in
+                                Text(choice.title(chinese: language == .zh)).tag(choice.rawID)
+                            }
                         }
+                        .accessibilityIdentifier("ai-model")
+                        SecureField(language == .zh ? "API Key" : "API key", text: $draft)
+                            .accessibilityIdentifier("ai-key-field")
+                        if keySaveFailed {
+                            Text(language == .zh ? "无法将 Key 保存到钥匙串，请解锁设备后重试。" : "Couldn't save the API key to the Keychain. Unlock your device and try again.")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                        Button(language == .zh ? "保存在这台设备" : "Save on this device") { save() }
+                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && modeID == nil)
+                            .accessibilityIdentifier("ai-save-key")
                     }
-                    .accessibilityIdentifier("ai-model")
-                    SecureField(language == .zh ? "API Key" : "API key", text: $draft)
-                        .accessibilityIdentifier("ai-key-field")
-                    Button(language == .zh ? "保存在这台设备" : "Save on this device") { save() }
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && modeID == nil)
-                        .accessibilityIdentifier("ai-save-key")
+                    .themedSection()
                 }
             }
-            .navigationTitle(choosing ? (language == .zh ? "添加供应商" : "Add a provider") : provider.displayName)
+            .themedList()
+            .navigationTitle(choosing ? (language == .zh ? "添加供应商" : "Add a provider") : provider.displayName(chinese: language == .zh))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -249,7 +278,7 @@ private struct ProviderConfigSheet: View {
             choosing = false
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.displayName)
+                Text(item.displayName(chinese: language == .zh))
                 Text(detail).font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -257,12 +286,16 @@ private struct ProviderConfigSheet: View {
     }
 
     private func save() {
+        keySaveFailed = false
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = modeID ?? UUID()
         if !trimmed.isEmpty {
-            AIKeyStore.save(trimmed, account: id.uuidString)
+            guard AIKeyStore.save(trimmed, account: id.uuidString) else {
+                keySaveFailed = true
+                return
+            }
         }
-        var next = catalog
+        var next = AIConfigurationCatalog.load()
         if let index = next.items.firstIndex(where: { $0.id == id }) {
             next.items[index].model = AIModelCatalog.resolve(model, for: provider)
         } else if !trimmed.isEmpty {

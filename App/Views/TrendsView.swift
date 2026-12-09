@@ -4,7 +4,7 @@ import UIKit
 import BabyLogKit
 
 struct TrendsView: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
 
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
@@ -184,7 +184,7 @@ struct TrendsView: View {
 }
 
 private struct VaccinePanelDestination: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
     @Environment(\.uiLanguage) private var language
     @State private var editor: EditorRoute?
 
@@ -219,6 +219,13 @@ private struct VaccinePanelDestination: View {
 private enum TrendMetric: String, CaseIterable, Identifiable {
     case sleep, feeds, bottle, wet, dirty, change
     var id: String { rawValue }
+
+    var isIntegerCount: Bool {
+        switch self {
+        case .feeds, .wet, .dirty, .change: return true
+        case .sleep, .bottle: return false
+        }
+    }
 
     func title(_ language: ResolvedLanguage) -> String {
         switch (self, language) {
@@ -285,11 +292,12 @@ private enum TrendMetric: String, CaseIterable, Identifiable {
 }
 
 private struct TrendsContent: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
     let days: Int
     let dayAnchor: Date
     let metric: TrendMetric
-    @State private var selectedDate: Date?
+    @State private var rawSelectedDate: Date?
+    @State private var pinnedDate: Date?
 
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.appTheme) private var theme
@@ -298,7 +306,7 @@ private struct TrendsContent: View {
     @AppStorage(Prefs.volumeUnit) private var volumeUnit = Prefs.defaultVolumeUnit
 
     init(baby: Baby, days: Int, now: Date, metric: TrendMetric) {
-        self.baby = baby
+        _baby = ObservedObject(wrappedValue: baby)
         self.days = days
         self.dayAnchor = now
         self.metric = metric
@@ -317,12 +325,23 @@ private struct TrendsContent: View {
         let complete = recorded.filter { !$0.isToday }
 
         comparisonCard(points, recorded: recorded, complete: complete)
-            .onChange(of: metric) { _, _ in selectedDate = nil }
+            .onChange(of: rawSelectedDate) { _, newValue in
+                if let newValue { pinnedDate = newValue }
+            }
+            .onChange(of: metric) { _, _ in
+                rawSelectedDate = nil
+                pinnedDate = nil
+            }
+            .onChange(of: days) { _, _ in
+                rawSelectedDate = nil
+                pinnedDate = nil
+            }
     }
 
     private func comparisonCard(_ points: [DailyTrendPoint], recorded: [DailyTrendPoint], complete: [DailyTrendPoint]) -> some View {
         let average = complete.isEmpty ? nil : complete.map { value($0) }.reduce(0, +) / Double(complete.count)
-        let selected = selectedDate.flatMap { day in
+        let activeDate = rawSelectedDate ?? pinnedDate
+        let selected = activeDate.flatMap { day in
             points.first { Calendar.current.isDate($0.day, inSameDayAs: day) }
         }
         return VStack(alignment: .leading, spacing: 12) {
@@ -344,7 +363,7 @@ private struct TrendsContent: View {
             }
 
             if !recorded.isEmpty, let first = points.first, let last = points.last {
-                chart(recorded, domain: first.day...last.end.addingTimeInterval(-1), average: average)
+                chart(recorded, domain: first.day...last.end.addingTimeInterval(-1), average: average, highlight: selected?.day)
                 if let day = selected ?? recorded.last {
                     historyLink(day)
                 }
@@ -389,9 +408,21 @@ private struct TrendsContent: View {
         .accessibilityIdentifier("trends-open-history-day")
     }
 
-    private func chart(_ points: [DailyTrendPoint], domain: ClosedRange<Date>, average: Double?) -> some View {
+    private func chart(_ points: [DailyTrendPoint], domain: ClosedRange<Date>, average: Double?, highlight: Date?) -> some View {
         let strideDays = days <= 7 ? 1 : (days <= 14 ? 2 : 5)
-        let top = max(1, (points.map { value($0) }.max() ?? 0) * 1.15)
+        let rawMax = points.map { value($0) }.max() ?? 0
+        let yStep: Int?
+        let top: Double
+        if metric.isIntegerCount {
+            let padded = max(1, Int(ceil(rawMax * 1.15)))
+            let step = max(1, Int(ceil(Double(padded) / 4.0)))
+            let ceiling = ((padded + step - 1) / step) * step
+            yStep = step
+            top = Double(max(step, ceiling))
+        } else {
+            yStep = nil
+            top = max(1, rawMax * 1.15)
+        }
         let ink = theme.color(for: metric.colorKind)
         return Chart {
             ForEach(points) { point in
@@ -403,8 +434,8 @@ private struct TrendsContent: View {
                 .accessibilityLabel(Text(point.day, format: .dateTime.month().day()))
                 .accessibilityValue(Text(formatted(value(point), metric: metric)))
             }
-            if let selectedDate {
-                RuleMark(x: .value("Selected date", Calendar.current.startOfDay(for: selectedDate), unit: .day))
+            if let highlight {
+                RuleMark(x: .value("Selected date", Calendar.current.startOfDay(for: highlight), unit: .day))
                     .foregroundStyle(theme.accent)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .accessibilityHidden(true)
@@ -417,22 +448,42 @@ private struct TrendsContent: View {
         }
         .chartXScale(domain: domain)
         .chartYScale(domain: 0...top)
-        .chartXSelection(value: $selectedDate)
+        .chartXSelection(value: $rawSelectedDate)
         .accessibilityHint(language == .zh ? "选择日期后可以打开当天记录" : "Select a date to open its records")
         .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: strideDays)) { _ in
+            AxisMarks(values: .stride(by: .day, count: strideDays)) { value in
                 AxisGridLine().foregroundStyle(theme.gridLine)
-                AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
+                if let date = value.as(Date.self) {
+                    AxisValueLabel {
+                        Text(compactDayLabel(date))
+                    }
+                }
             }
         }
         .chartYAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                AxisGridLine().foregroundStyle(theme.gridLine)
-                AxisValueLabel()
+            if let step = yStep {
+                AxisMarks(values: .stride(by: Double(step))) { value in
+                    AxisGridLine().foregroundStyle(theme.gridLine)
+                    if let number = value.as(Double.self) {
+                        AxisValueLabel {
+                            Text("\(Int(number.rounded()))")
+                        }
+                    }
+                }
+            } else {
+                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                    AxisGridLine().foregroundStyle(theme.gridLine)
+                    AxisValueLabel()
+                }
             }
         }
         .environment(\.locale, Locale(identifier: language == .zh ? "zh-Hans" : "en"))
         .frame(height: chartHeight)
+    }
+
+    private func compactDayLabel(_ date: Date) -> String {
+        let components = Calendar.current.dateComponents([.month, .day], from: date)
+        return "\(components.month ?? 0)/\(components.day ?? 0)"
     }
 
     private func value(_ point: DailyTrendPoint) -> Double {

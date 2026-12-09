@@ -90,12 +90,14 @@ struct RecordEndTimeSheet: View {
 
 struct RecordNoteSheet: View {
     let apply: (String) -> Void
+    private let initialNote: String
     @State private var note: String
     @Environment(\.dismiss) private var dismiss
     @Environment(\.uiLanguage) private var language
 
     init(note: String, apply: @escaping (String) -> Void) {
         self.apply = apply
+        self.initialNote = note
         _note = State(initialValue: note)
     }
 
@@ -123,6 +125,7 @@ struct RecordNoteSheet: View {
                 }
             }
         }
+        .interactiveDismissDisabled(note != initialNote)
     }
 }
 

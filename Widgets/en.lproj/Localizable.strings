@@ -1,9 +1,29 @@
-/* Widget gallery names follow the phone language, not the in-app language switch. */
+/* Widget gallery and edit-widget strings follow the phone language, not the in-app language switch. */
 "喂奶" = "Feeding";
 "宝宝小记" = "Little Baby Log";
 "睡眠" = "Sleep";
 "Last Feed" = "Last Feed";
 "最近一次喂奶。没有记录时显示空状态。" = "The latest feed. Empty when nothing is logged.";
+"最近一次喂奶，或正在进行的亲喂。" = "The latest feed, or an active nursing timer.";
 "最近的喂奶、尿布和睡眠，以及今日和 24 小时汇总。" = "Recent feeding, diapers, and sleep, plus today and 24-hour totals.";
+"最多 6 个已选项目都会显示。" = "Shows up to 6 selected items.";
+"每个小组件自己保存宝宝和最多 6 个项目，六个位置都会显示，不会藏起已选的项。项目多时字号变小。这不改变首页卡片。" = "Each widget keeps its own baby and up to 6 items. All selected slots stay visible and text scales down as needed. This does not change Home cards.";
+"项目" = "Item";
+"不显示" = "Hidden";
+"亲喂" = "Nursing";
+"奶粉" = "Formula";
+"小便" = "Pee";
+"大便" = "Poop";
+"换尿布" = "Diaper";
+"宝宝" = "Baby";
+"第 1 项" = "Item 1";
+"第 2 项" = "Item 2";
+"第 3 项" = "Item 3";
+"第 4 项" = "Item 4";
+"第 5 项" = "Item 5";
+"第 6 项" = "Item 6";
+"Baby" = "Baby";
+"Choose Baby" = "Choose Baby";
+"Pick which baby this widget shows. Leave it empty to follow the baby selected in the app." = "Pick which baby this widget shows. Leave it empty to follow the baby selected in the app.";
 "How long your baby has been awake or asleep, the next nap window, and a Sleep / Wake up button." = "How long your baby has been awake or asleep, the next nap window, and a Sleep / Wake up button.";
 "Time since the last feed and the next side, or the live nursing clock." = "Time since the last feed and the next side, or the live nursing clock.";

@@ -81,6 +81,7 @@ struct ImportPreviewSheet: View {
                     } header: {
                         Text(language == .zh ? "文件不能导入" : "This file cannot be imported")
                     }
+                    .themedSection()
                 }
                 if let summary {
                     Section {
@@ -96,6 +97,7 @@ struct ImportPreviewSheet: View {
                     } footer: {
                         Text(language == .zh ? "只添加新记录，不覆盖或删除已有记录。" : "Existing records will not be replaced or deleted.")
                     }
+                    .themedSection()
                     ForEach(babies, id: \.objectID) { baby in
                         if let id = baby.uuid, let target = summary.targets[id] {
                             targetSection(baby, target: target)
@@ -120,6 +122,7 @@ struct ImportPreviewSheet: View {
                     } header: {
                         Text(language == .zh ? "对应宝宝" : "Baby")
                     }
+                    .themedSection()
                 }
                 let candidates = Set(plan.filter { $0.action == .skipCandidate }.map(\.line)).union(includeCandidates)
                 if !candidates.isEmpty {
@@ -145,22 +148,31 @@ struct ImportPreviewSheet: View {
                     } header: {
                         Text(language == .zh ? "复核可能重复的记录" : "Review possible duplicates")
                     }
+                    .themedSection()
                 }
-                Section {
-                    ForEach(file.rows.filter { !$0.notices.isEmpty }) { row in
-                        Text(row.notices.joined(separator: " "))
-                            .font(.footnote)
-                    }
-                }
-                Section {
-                    ForEach(plan.filter { $0.action == .blocked }, id: \.line) { item in
-                        Text(language == .zh ? "第 \(item.line) 行" : "Line \(item.line)")
-                        ForEach(item.problems.indices, id: \.self) { index in
-                            Text(label(item.problems[index]))
+                let noticedRows = file.rows.filter { !$0.notices.isEmpty }
+                if !noticedRows.isEmpty {
+                    Section {
+                        ForEach(noticedRows) { row in
+                            Text(row.notices.joined(separator: " "))
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
                         }
                     }
+                    .themedSection()
+                }
+                let blockedItems = plan.filter { $0.action == .blocked }
+                if !blockedItems.isEmpty {
+                    Section {
+                        ForEach(blockedItems, id: \.line) { item in
+                            Text(language == .zh ? "第 \(item.line) 行" : "Line \(item.line)")
+                            ForEach(item.problems.indices, id: \.self) { index in
+                                Text(label(item.problems[index]))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .themedSection()
                 }
                 if allowsModel, AIRuntime.access().maySend {
                     Section {
@@ -172,11 +184,16 @@ struct ImportPreviewSheet: View {
                             Text(mappingText).font(.footnote)
                         }
                     }
+                    .themedSection()
                 }
                 if let errorText {
-                    Text(errorText).foregroundStyle(.red)
+                    Section {
+                        Text(errorText).foregroundStyle(.red)
+                    }
+                    .themedSection()
                 }
             }
+            .themedList()
             .onAppear { refreshSnapshot() }
             .onChange(of: assign) { _, _ in
                 includeCandidates = []
@@ -235,6 +252,7 @@ struct ImportPreviewSheet: View {
         } header: {
             Text("\(baby.displayName) · \(target.count)")
         }
+        .themedSection()
     }
 
     private func assignmentRows(_ missing: Set<Int>) -> [ImportRow] {

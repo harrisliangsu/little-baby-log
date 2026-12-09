@@ -151,25 +151,30 @@ public struct EventDraft: Equatable {
                 if endDate.timeIntervalSince(startDate) > 24 * 3600 { return "A sleep can't be longer than 24 hours." }
             }
         case .breastfeed:
-            if ![leftSeconds, rightSeconds].allSatisfy({ $0.isFinite && $0 >= 0 }) {
+            if ![leftSeconds, rightSeconds].allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 24 * 3600 }) ||
+                leftSeconds + rightSeconds > 24 * 3600 {
                 return "Enter a valid nursing duration."
             }
             if !isRunning, leftSeconds + rightSeconds <= 0 {
                 return "Enter how long you nursed on at least one side."
             }
         case .bottle:
-            if !amountML.isFinite || amountML <= 0 { return "Enter the amount." }
+            if !amountML.isFinite || amountML <= 0 || amountML > 10_000 { return "Enter the amount." }
         case .pump:
-            if ![leftML, rightML, pumpDuration].allSatisfy({ $0.isFinite && $0 >= 0 }) || leftML + rightML <= 0 {
+            if ![leftML, rightML].allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 10_000 }) ||
+                !pumpDuration.isFinite || pumpDuration < 0 || pumpDuration > 24 * 3600 ||
+                leftML + rightML <= 0 {
                 return "Enter the amount pumped."
             }
         case .growth:
-            if ![weightKg, lengthCm, headCm].allSatisfy({ $0.isFinite && $0 >= 0 }) ||
+            if !weightKg.isFinite || weightKg < 0 || weightKg > 500 ||
+                !lengthCm.isFinite || lengthCm < 0 || lengthCm > 300 ||
+                !headCm.isFinite || headCm < 0 || headCm > 150 ||
                 (weightKg == 0 && lengthCm == 0 && headCm == 0) { return "Enter at least one measurement." }
         case .medicine:
             if medicineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Enter the medicine name." }
         case .water:
-            if !amountML.isFinite || amountML <= 0 { return "Enter the amount." }
+            if !amountML.isFinite || amountML <= 0 || amountML > 10_000 { return "Enter the amount." }
         case .temperature:
             if !temperatureC.isFinite || !(20...50).contains(temperatureC) { return "Enter a valid temperature." }
         case .supplement, .vaccine:
@@ -181,7 +186,7 @@ public struct EventDraft: Equatable {
             if let endDate, endDate < startDate { return "The end time must be after the start time." }
         case .solids:
             let amounts = [solids.waterML].compactMap { $0 } + solids.items.compactMap(\.spoons)
-            if !amounts.allSatisfy({ $0.isFinite && $0 >= 0 }) {
+            if !amounts.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 10_000 }) {
                 return "Enter a valid solids amount."
             }
         case .diaper:

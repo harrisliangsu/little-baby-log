@@ -18,20 +18,22 @@ public enum StoreMigration {
     public static func migrateIfNeeded(from oldDirectory: URL, to newDirectory: URL) -> Bool {
         guard oldDirectory.standardizedFileURL != newDirectory.standardizedFileURL else { return true }
         let fileManager = FileManager.default
-        var allSucceeded = true
-        for name in storeFileNames {
+        let pending = storeFileNames.filter { name in
             let oldURL = oldDirectory.appendingPathComponent(name)
             let newURL = newDirectory.appendingPathComponent(name)
-            guard fileManager.fileExists(atPath: oldURL.path), !fileManager.fileExists(atPath: newURL.path) else { continue }
-            do {
-                try migrate(name: name, from: oldDirectory, to: newDirectory)
-                BabyLogLog.persistence.info("Migrated \(name, privacy: .public) to the shared container")
-            } catch {
-                allSucceeded = false
-                BabyLogLog.persistence.error("Store migration of \(name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-            }
+            return fileManager.fileExists(atPath: oldURL.path) && !fileManager.fileExists(atPath: newURL.path)
         }
-        return allSucceeded
+        guard !pending.isEmpty else { return true }
+        do {
+            try migrateAll(pending, from: oldDirectory, to: newDirectory)
+            for name in pending {
+                BabyLogLog.persistence.info("Migrated \(name, privacy: .public) to the shared container")
+            }
+            return true
+        } catch {
+            BabyLogLog.persistence.error("Store migration failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
     }
 
     private enum MigrationError: Error, LocalizedError {
@@ -62,53 +64,62 @@ public enum StoreMigration {
         return counts
     }
 
-    private static func migrate(name: String, from oldDirectory: URL, to newDirectory: URL) throws {
+    /// Stages and verifies every store in `names` before committing any file into `newDirectory` or
+    /// deleting anything in `oldDirectory`, so a failure in `shared.sqlite` never abandons it.
+    private static func migrateAll(_ names: [String], from oldDirectory: URL, to newDirectory: URL) throws {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: newDirectory, withIntermediateDirectories: true)
 
-        let oldURL = oldDirectory.appendingPathComponent(name)
         let staging = newDirectory.appendingPathComponent(".migrating-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: staging) }
-        let stagedURL = staging.appendingPathComponent(name)
 
         let options: [AnyHashable: Any] = [
+            NSMigratePersistentStoresAutomaticallyOption: true,
+            NSInferMappingModelAutomaticallyOption: true,
             NSPersistentHistoryTrackingKey: true,
             NSPersistentStoreRemoteChangeNotificationPostOptionKey: true,
         ]
         let coordinator = NSPersistentStoreCoordinator(managedObjectModel: BabyLogModel.model)
-        try coordinator.replacePersistentStore(
-            at: stagedURL,
-            destinationOptions: options,
-            withPersistentStoreFrom: oldURL,
-            sourceOptions: options,
-            type: .sqlite
-        )
 
-        // Make sure the copy holds what the original does before anything is moved or deleted.
-        let expected = try entityCounts(at: oldURL, options: options)
-        let actual = try entityCounts(at: stagedURL, options: options)
-        guard expected == actual else { throw MigrationError.verificationFailed }
+        // 1. Copy and verify every pending store inside the staging folder first.
+        for name in names {
+            let oldURL = oldDirectory.appendingPathComponent(name)
+            let stagedURL = staging.appendingPathComponent(name)
+            try coordinator.replacePersistentStore(
+                at: stagedURL,
+                destinationOptions: options,
+                withPersistentStoreFrom: oldURL,
+                sourceOptions: options,
+                type: .sqlite
+            )
+            let expected = try entityCounts(at: oldURL, options: options)
+            let actual = try entityCounts(at: stagedURL, options: options)
+            guard expected == actual else { throw MigrationError.verificationFailed }
+        }
 
-        // Move everything the copy produced next to the final location; the main file goes last because
-        // its existence is what marks the migration as complete.
+        // 2. Move staged files into place, putting each main `.sqlite` file last.
         let staged = try fileManager.contentsOfDirectory(atPath: staging.path)
-        for fileName in staged.filter({ $0 != name }) + staged.filter({ $0 == name }) {
+        let mainSet = Set(names)
+        for fileName in staged.filter({ !mainSet.contains($0) }) + names.filter({ staged.contains($0) }) {
             let source = staging.appendingPathComponent(fileName)
             let destination = newDirectory.appendingPathComponent(fileName)
-            if fileName != name, fileManager.fileExists(atPath: destination.path) {
+            if !mainSet.contains(fileName), fileManager.fileExists(atPath: destination.path) {
                 try fileManager.removeItem(at: destination)
             }
             try fileManager.moveItem(at: source, to: destination)
         }
 
-        // The new copy is in place: remove the old store (including its -wal/-shm and external-data folder).
-        let newURL = newDirectory.appendingPathComponent(name)
-        guard fileManager.fileExists(atPath: newURL.path) else { return }
-        try? coordinator.destroyPersistentStore(at: oldURL, type: .sqlite, options: options)
-        for suffix in ["", "-wal", "-shm"] {
-            let url = URL(fileURLWithPath: oldURL.path + suffix)
-            if fileManager.fileExists(atPath: url.path) { try? fileManager.removeItem(at: url) }
+        // 3. Only after every new store exists on disk, clean up the old store files.
+        for name in names {
+            let newURL = newDirectory.appendingPathComponent(name)
+            let oldURL = oldDirectory.appendingPathComponent(name)
+            guard fileManager.fileExists(atPath: newURL.path) else { continue }
+            try? coordinator.destroyPersistentStore(at: oldURL, type: .sqlite, options: options)
+            for suffix in ["", "-wal", "-shm"] {
+                let url = URL(fileURLWithPath: oldURL.path + suffix)
+                if fileManager.fileExists(atPath: url.path) { try? fileManager.removeItem(at: url) }
+            }
         }
     }
 }

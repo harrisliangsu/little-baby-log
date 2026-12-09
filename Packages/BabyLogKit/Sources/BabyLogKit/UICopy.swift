@@ -165,7 +165,7 @@ public enum UICopy {
             case .endAfterStart: return "结束时间必须晚于开始。"
             case .sleepTooLong: return "一段睡眠不能超过 24 小时。"
             case .enterNursing: return "至少填一侧的亲喂时长。"
-            case .enterAmount: return "请填写奶量。"
+            case .enterAmount: return "请填写数量。"
             case .enterPump: return "请填写吸奶量。"
             case .enterGrowth: return "至少填一项生长数据。"
             case .enterMedicine: return "请填写药名。"
@@ -292,6 +292,7 @@ public enum UICopy {
         case "The start time can't be in the future.": return Key.futureStart.zh
         case "The end time must be after the start time.": return Key.endAfterStart.zh
         case "A sleep can't be longer than 24 hours.": return Key.sleepTooLong.zh
+        case "Enter a valid nursing duration.": return "请输入有效的亲喂时长。"
         case "Enter how long you nursed on at least one side.": return Key.enterNursing.zh
         case "Enter the amount.": return Key.enterAmount.zh
         case "Enter the amount pumped.": return Key.enterPump.zh

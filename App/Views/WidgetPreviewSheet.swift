@@ -37,7 +37,7 @@ struct WidgetPreviewSheet: View {
                         densitySample(count: 6, size: .small, width: 158, height: 158, identifier: "widget-sample-dark-6")
                             .environment(\.colorScheme, .dark)
                     } else {
-                        Text(Zh.emptyBaby)
+                        Text(language == .zh ? Zh.emptyBaby : "No babies yet")
                             .accessibilityIdentifier("widget-summary")
                     }
                 }
@@ -64,7 +64,8 @@ struct WidgetPreviewSheet: View {
             language: language,
             volume: volume,
             now: .now,
-            missingBaby: false
+            missingBaby: false,
+            generatedAt: snapshot?.generatedAt
         )
         return CareBoardFace(face: model, size: size, destination: nil)
             .padding(12)

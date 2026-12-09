@@ -62,6 +62,7 @@ struct AppearanceHost: ViewModifier {
                     .ignoresSafeArea()
                 }
             }
+            #if DEBUG
             .background(alignment: .topLeading) {
                 Text(interfaceStyle.rawValue)
                     .frame(width: 1, height: 1)
@@ -69,6 +70,7 @@ struct AppearanceHost: ViewModifier {
                     .accessibilityLabel(interfaceStyle.rawValue)
                     .allowsHitTesting(false)
             }
+            #endif
             .background {
                 WindowAppearanceBridge(style: chrome.mode.windowStyle)
                 .frame(width: 0, height: 0)

@@ -9,14 +9,21 @@ final class SpeechTranscriber: ObservableObject {
     @Published private(set) var partial = ""
     @Published private(set) var level: Float = 0
     var onLevel: ((Float) -> Void)?
+    var onInterrupted: (() -> Void)?
 
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognition: SFSpeechRecognitionTask?
+    private var interruptionObserver: NSObjectProtocol?
     private var generation = 0
     private var finished = false
     private var discarded = false
     private var tapInstalled = false
+
+    static var hasPermissions: Bool {
+        SFSpeechRecognizer.authorizationStatus() == .authorized
+            && AVAudioApplication.shared.recordPermission == .granted
+    }
 
     /// Asks for speech and microphone permission, then starts. Returns nil when either is refused or the engine fails.
     func start(language: ResolvedLanguage) async -> VoiceAnchor? {
@@ -61,7 +68,7 @@ final class SpeechTranscriber: ObservableObject {
     }
 
     /// 0 when the buffer has no samples. This is the live input level, not a fake animation.
-    static func power(_ buffer: AVAudioPCMBuffer) -> Float {
+    nonisolated static func power(_ buffer: AVAudioPCMBuffer) -> Float {
         guard let channel = buffer.floatChannelData?.pointee else { return 0 }
         let count = Int(buffer.frameLength)
         guard count > 0 else { return 0 }
@@ -72,7 +79,8 @@ final class SpeechTranscriber: ObservableObject {
         }
         let mean = sum / Float(count)
         guard mean > 0 else { return 0 }
-        let decibels = 20 * log10(mean)
+        // `mean` is mean-square power (RMS^2), so dBFS = 10 * log10(mean) == 20 * log10(rms).
+        let decibels = 10 * log10(mean)
         return min(1, max(0, (decibels + 50) / 40))
     }
 
@@ -107,22 +115,26 @@ final class SpeechTranscriber: ObservableObject {
         let engine = AVAudioEngine()
         let format = engine.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw CocoaError(.featureUnsupported) }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+
+        let throttle = MeterThrottle(minInterval: 1.0 / 15.0)
+        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer)
+            guard throttle.shouldEmit() else { return }
             let power = Self.power(buffer)
-            Task { @MainActor in
-                guard self.generation == token, !self.discarded else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == token, !self.discarded else { return }
                 self.level = power
                 self.onLevel?(power)
             }
         }
-        tapInstalled = true
-        engine.prepare()
-        try engine.start()
         self.engine = engine
         self.request = request
+        tapInstalled = true
+        observeInterruptions(token: token)
+        engine.prepare()
+        try engine.start()
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.generation == token, !self.discarded else { return }
                 if let result {
                     self.partial = result.bestTranscription.formattedString
@@ -133,7 +145,36 @@ final class SpeechTranscriber: ObservableObject {
         }
     }
 
+    private func observeInterruptions(token: Int) {
+        if let existing = interruptionObserver {
+            NotificationCenter.default.removeObserver(existing)
+            interruptionObserver = nil
+        }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType),
+                  type == .began else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == token, !self.discarded else { return }
+                self.generation += 1
+                self.discarded = true
+                self.level = 0
+                self.stopEngine()
+                self.onInterrupted?()
+            }
+        }
+    }
+
     private func stopEngine() {
+        if let observer = interruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+            interruptionObserver = nil
+        }
         if tapInstalled, let engine {
             engine.inputNode.removeTap(onBus: 0)
         }
@@ -145,5 +186,24 @@ final class SpeechTranscriber: ObservableObject {
         request = nil
         recognition = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+}
+
+private final class MeterThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private let minInterval: CFAbsoluteTime
+    private var lastEmit: CFAbsoluteTime = 0
+
+    init(minInterval: CFAbsoluteTime) {
+        self.minInterval = minInterval
+    }
+
+    func shouldEmit() -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        lock.lock()
+        defer { lock.unlock() }
+        guard now - lastEmit >= minInterval else { return false }
+        lastEmit = now
+        return true
     }
 }

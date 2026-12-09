@@ -250,7 +250,7 @@ jobs:
 
   # Uploads a build to App Store Connect only. It does not submit for App Store
   # review, Beta App Review, or an external TestFlight group.
-  # One-time recovery of the unuploaded Chat 1.1.14 build after improving its notification fixture.
+  # One-time internal TestFlight release gate for 1.1.15 (17) on top of eca7100.
   # Ordinary main pushes do not release a build.
   testflight-internal:
     name: Internal TestFlight upload
@@ -259,8 +259,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true) ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-       github.event.before == '5e24602f01a645b46364782731cc5d5677384191' &&
-       startsWith(github.event.head_commit.message, '宝宝小记 1.1.14 (16): Verify system notification from Notification Center'))
+       github.event.before == 'eca7100e8766d0a23e8648643055567aee99a8e3' &&
+       startsWith(github.event.head_commit.message, '宝宝小记 1.1.15 (17): Deep audit fixes and polish'))
     runs-on: macos-26-intel
     timeout-minutes: 80
     steps:

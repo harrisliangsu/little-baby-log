@@ -62,9 +62,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.selectedBabyID) private var selectedBabyID: String = ""
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
     @AppStorage(Prefs.unitSystem) private var unitSystem: UnitSystem = Prefs.defaultUnitSystem
-    @AppStorage(Prefs.nightStartMinutes) private var nightStartMinutes = NightSchedule.defaultStartMinutes
-    @AppStorage(Prefs.nightEndMinutes) private var nightEndMinutes = NightSchedule.defaultEndMinutes
-    @AppStorage(Prefs.dimScreenAtNight) private var dimScreenAtNight = false
     @AppStorage(Prefs.keepScreenOnWhileNursing) private var keepScreenOnWhileNursing = false
     @Environment(\.appTheme) private var theme
     @EnvironmentObject private var activity: BabyActivity
@@ -74,7 +71,9 @@ struct SettingsView: View {
     @State private var editingBabyID: UUID?
     @State private var pendingSwitch: UUID?
     @State private var shareItem: ShareItem?
-    @State private var exportError: String?
+    @State private var exportedTempURL: URL?
+    @State private var dataAlert: DataAlert?
+    @State private var confirmUndoImport = false
     @State private var showImporter = false
     @State private var importDoorIsAssisted = false
     @State private var importRequest: ImportRequest?
@@ -82,13 +81,21 @@ struct SettingsView: View {
     @State private var manualTable: ManualImport?
     @State private var assistExcerpt: AssistExcerpt?
     @AppStorage("lastImportBatchID") private var lastImportBatch = ""
-    @State private var remindersOn = false
     @State private var showWidgetPreview = false
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @Environment(PersistenceGate.self) private var gate
 
+    private struct DataAlert {
+        let title: String
+        let message: String
+    }
+
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
+    }
+
+    private var selectedBaby: Baby? {
+        babies.first { $0.uuid?.uuidString == selectedBabyID } ?? babies.first
     }
 
     var body: some View {
@@ -106,21 +113,35 @@ struct SettingsView: View {
             WidgetPreviewSheet()
                 .adoptedAppearance()
         }
-        .sheet(item: $shareItem) { item in
+        .sheet(item: $shareItem, onDismiss: cleanupExportedFile) { item in
             ActivityView(items: [item.url])
                 .presentationDetents([.medium, .large])
                 .adoptedAppearance()
         }
         .alert(
-            language == .zh ? "导出失败" : "Couldn't export",
+            dataAlert?.title ?? (language == .zh ? "操作未能完成" : "Couldn't finish"),
             isPresented: Binding(
-                get: { exportError != nil },
-                set: { if !$0 { exportError = nil } }
+                get: { dataAlert != nil },
+                set: { if !$0 { dataAlert = nil } }
             )
         ) {
             Button(language == .zh ? "好" : "OK", role: .cancel) {}
         } message: {
-            Text(exportError ?? "")
+            Text(dataAlert?.message ?? "")
+        }
+        .confirmationDialog(
+            language == .zh ? "撤销上一批导入？" : "Undo last import?",
+            isPresented: $confirmUndoImport,
+            titleVisibility: .visible
+        ) {
+            Button(language == .zh ? "撤销导入" : "Undo import", role: .destructive) {
+                undoLastImport()
+            }
+            Button(UICopy.t(.cancel, language), role: .cancel) {}
+        } message: {
+            Text(language == .zh
+                 ? "将删除上一批导入中未被手动修改过的记录，已编辑的记录会保留。"
+                 : "Unedited records from the last import will be deleted. Records you edited will be kept.")
         }
         .confirmationDialog(
             language == .zh ? "这条还没保存" : "This is not saved",
@@ -139,11 +160,17 @@ struct SettingsView: View {
             Text(language == .zh ? "未保存的表单、录音或还在生成的回复会停在原来的宝宝，不会写到下一个宝宝。" : "The open form, recording, or reply stays with the current baby and is not written to the next one.")
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { return }
-            acceptImport(data: data, filename: url.lastPathComponent)
+            switch result {
+            case .success(let url):
+                loadImportedFile(from: url, assisted: importDoorIsAssisted)
+            case .failure(let error):
+                let nsError = error as NSError
+                guard nsError.domain != NSCocoaErrorDomain || nsError.code != NSUserCancelledError else { return }
+                dataAlert = DataAlert(
+                    title: language == .zh ? "无法读取文件" : "Couldn't open file",
+                    message: error.localizedDescription
+                )
+            }
         }
         .sheet(item: $importRequest) { request in
             ImportPreviewSheet(file: request.file, source: request.source, allowsModel: false) { batch in
@@ -264,7 +291,7 @@ struct SettingsView: View {
                     Label(language == .zh ? "选取文件" : "Choose a file", systemImage: "square.and.arrow.down")
                 }
                 .accessibilityIdentifier("import-ordinary")
-                Text(ImportIntake.ordinaryFormats).font(.footnote).foregroundStyle(.secondary)
+                Text(ImportIntake.ordinaryFormats(language)).font(.footnote).foregroundStyle(.secondary)
             case .exportFile(let baby):
                 Button { exportCSV(for: baby) } label: {
                     let name = baby.displayName
@@ -291,7 +318,7 @@ struct SettingsView: View {
     private var babiesSection: some View {
         ForEach(babies, id: \.objectID) { baby in
             Section {
-                let isSelected = baby.uuid?.uuidString == selectedBabyID
+                let isSelected = baby.objectID == selectedBaby?.objectID
                 HStack(spacing: 12) {
                     Button {
                         switchBaby(baby)
@@ -356,38 +383,6 @@ struct SettingsView: View {
             Text(Copy.languageSection(language))
         }
         .themedSection()
-    }
-
-    private var remindersSection: some View {
-        Section {
-            NavigationLink {
-                RemindersSettingsView()
-            } label: {
-                HStack {
-                    Label(Copy.reminders(language), systemImage: "bell.badge.fill")
-                    Spacer()
-                    Text(remindersOn ? Copy.on(language) : Copy.off(language))
-                        .foregroundStyle(theme.secondary)
-                }
-            }
-            .accessibilityIdentifier("settings-reminders")
-            NavigationLink {
-                HomeCardsSettingsView()
-            } label: {
-                Label(Copy.homeCards(language), systemImage: "square.grid.2x2.fill")
-            }
-            .accessibilityIdentifier("settings-home-cards")
-            NavigationLink {
-                AISettingsView()
-            } label: {
-                Label(language == .zh ? "AI 助手" : "Assistant", systemImage: "sparkles")
-            }
-            .accessibilityIdentifier("settings-assistant")
-        } footer: {
-            Text(Copy.deviceReminders(language))
-        }
-        .themedSection()
-        .onAppear { remindersOn = ReminderSettingsStore().hasAnythingEnabled }
     }
 
     private var syncSection: some View {
@@ -465,12 +460,15 @@ struct SettingsView: View {
                 Label(language == .zh ? "普通导入" : "Import a file", systemImage: "square.and.arrow.down")
             }
             .accessibilityIdentifier("import-ordinary")
-            Text(ImportIntake.ordinaryFormats)
+            Text(ImportIntake.ordinaryFormats(language))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button {
                 guard AIRuntime.access().maySend else {
-                    exportError = language == .zh ? "AI 已关闭或还没有可用的 Key。请用普通导入。文件不会上传。" : "The assistant is off. Use ordinary import. The file is not uploaded."
+                    dataAlert = DataAlert(
+                        title: language == .zh ? "AI 尚未开启" : "Assistant is off",
+                        message: language == .zh ? "AI 已关闭或还没有可用的 Key。请用普通导入。文件不会上传。" : "The assistant is off. Use ordinary import. The file is not uploaded."
+                    )
                     return
                 }
                 importDoorIsAssisted = true
@@ -479,15 +477,15 @@ struct SettingsView: View {
                 Label(language == .zh ? "用 AI 读取文件" : "Read a file with AI", systemImage: "sparkles")
             }
             .accessibilityIdentifier("import-assisted")
-            Text(ImportIntake.assistedFormats)
+            Text(ImportIntake.assistedFormats(language))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if !lastImportBatch.isEmpty {
                 Button(language == .zh ? "撤销上一批导入" : "Undo last import", role: .destructive) {
-                    undoLastImport()
+                    confirmUndoImport = true
                 }
             }
-            DataClearRecordsEntry(baby: babies.first { $0.uuid?.uuidString == selectedBabyID }, language: language)
+            DataClearRecordsEntry(baby: selectedBaby, language: language)
         } header: {
             Text(language == .zh ? "你的数据" : "Your data")
         }
@@ -501,7 +499,7 @@ struct SettingsView: View {
                 Label(language == .zh ? "GitHub 源代码" : "GitHub source", systemImage: "chevron.left.forwardslash.chevron.right")
             }
             Link(destination: AppConfig.upstreamSourceCodeURL) {
-                Label("上游 Little Baby Log", systemImage: "arrow.turn.up.right")
+                Label(language == .zh ? "上游 Little Baby Log" : "Upstream Little Baby Log", systemImage: "arrow.turn.up.right")
             }
         } header: {
             Text(UICopy.t(.about, language))
@@ -509,26 +507,6 @@ struct SettingsView: View {
             Text(UICopy.t(.aboutBody, language))
         }
         .themedSection()
-    }
-
-    // MARK: Times
-
-    /// A time-of-day picker value for a stored "minutes since midnight".
-    private func minutesBinding(_ minutes: Binding<Int>) -> Binding<Date> {
-        Binding(
-            get: {
-                Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: .now) ?? .now
-            },
-            set: { date in
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-            }
-        )
-    }
-
-    private static func timeString(_ minutes: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now) ?? .now
-        return date.formatted(date: .omitted, time: .shortened)
     }
 
     // MARK: Export
@@ -539,25 +517,83 @@ struct SettingsView: View {
         importRequest = request
     }
 
-    private func acceptImport(data: Data, filename: String) {
-        if importDoorIsAssisted {
-            switch ImportIntake.openAssisted(data: data, filename: filename) {
+    private enum LoadedImport: Sendable {
+        case ordinary(Data, ImportOrdinaryResult)
+        case assisted(Data, ImportAssistResult)
+        case tooLarge
+        case unreadable
+    }
+
+    private func loadImportedFile(from url: URL, assisted: Bool) {
+        let filename = url.lastPathComponent
+        let maxBytes = ImportIntake.maxBytes
+        let resolvedLanguage = language
+        Task.detached(priority: .userInitiated) {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+               let size = values.fileSize, size > maxBytes {
+                await MainActor.run {
+                    self.presentLoadedImport(.tooLarge)
+                }
+                return
+            }
+            let outcome: LoadedImport
+            do {
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let chunk = try handle.read(upToCount: maxBytes + 1) ?? Data()
+                if chunk.count > maxBytes {
+                    outcome = .tooLarge
+                } else if assisted {
+                    outcome = .assisted(chunk, ImportIntake.openAssisted(data: chunk, filename: filename, language: resolvedLanguage))
+                } else {
+                    outcome = .ordinary(chunk, ImportIntake.openOrdinary(data: chunk, filename: filename, language: resolvedLanguage))
+                }
+            } catch {
+                outcome = .unreadable
+            }
+            await MainActor.run {
+                self.presentLoadedImport(outcome)
+            }
+        }
+    }
+
+    private func presentLoadedImport(_ outcome: LoadedImport) {
+        let title = language == .zh ? "无法导入" : "Couldn't import"
+        switch outcome {
+        case .tooLarge:
+            dataAlert = DataAlert(
+                title: title,
+                message: language == .zh
+                    ? "文件超过 8MB，没有读取，也没有上传。"
+                    : "The file is larger than 8 MB and was neither read nor uploaded."
+            )
+        case .unreadable:
+            dataAlert = DataAlert(
+                title: language == .zh ? "无法读取文件" : "Couldn't open file",
+                message: language == .zh
+                    ? "未能读取所选文件，请确认文件可用后重试。"
+                    : "Couldn't read the selected file. Make sure it's available and try again."
+            )
+        case .assisted(let data, let result):
+            switch result {
             case .schema(let file):
                 importRequest = ImportRequest(file: file, source: data)
             case .text(let text):
                 assistExcerpt = AssistExcerpt(text: text)
             case .unsupported(let message):
-                exportError = message
+                dataAlert = DataAlert(title: title, message: message)
             }
-            return
-        }
-        switch ImportIntake.openOrdinary(data: data, filename: filename) {
-        case .schema(let file):
-            importRequest = ImportRequest(file: file, source: data)
-        case .manual(let table):
-            manualTable = ManualImport(table: table)
-        case .rejected(let message):
-            exportError = message
+        case .ordinary(let data, let result):
+            switch result {
+            case .schema(let file):
+                importRequest = ImportRequest(file: file, source: data)
+            case .manual(let table):
+                manualTable = ManualImport(table: table)
+            case .rejected(let message):
+                dataAlert = DataAlert(title: title, message: message)
+            }
         }
     }
 
@@ -566,7 +602,12 @@ struct SettingsView: View {
         let known = Set(babies.compactMap(\.uuid))
         let current = UUID(uuidString: selectedBabyID).flatMap { known.contains($0) ? $0 : nil }
             ?? babies.first?.uuid
-        guard id != current else { return }
+        if id == current {
+            if selectedBabyID != id.uuidString {
+                selectedBabyID = id.uuidString
+            }
+            return
+        }
         if voice.isPresented {
             pendingSwitch = id
             return
@@ -587,7 +628,10 @@ struct SettingsView: View {
             _ = try ImportCommit.undo(batchID: id, in: context)
             lastImportBatch = ""
         } catch {
-            exportError = error.localizedDescription
+            dataAlert = DataAlert(
+                title: language == .zh ? "撤销失败" : "Couldn't undo import",
+                message: error.localizedDescription
+            )
         }
     }
 
@@ -601,15 +645,31 @@ struct SettingsView: View {
 
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd"
-            let filename = "LittleBabyLog-\(formatter.string(from: .now)).csv"
+            formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+            let rawScope = baby?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? "All"
+            let safeScope = rawScope
+                .replacingOccurrences(of: #"[^\p{L}\p{N}_-]+"#, with: "-", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            let scope = safeScope.isEmpty ? "Baby" : String(safeScope.prefix(24))
+            let filename = "LittleBabyLog-\(scope)-\(formatter.string(from: .now)).csv"
 
+            cleanupExportedFile()
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
             try csv.write(to: url, atomically: true, encoding: .utf8)
+            exportedTempURL = url
             shareItem = ShareItem(url: url)
         } catch {
-            exportError = error.localizedDescription
+            dataAlert = DataAlert(
+                title: language == .zh ? "导出失败" : "Couldn't export",
+                message: error.localizedDescription
+            )
         }
+    }
+
+    private func cleanupExportedFile() {
+        guard let url = exportedTempURL else { return }
+        exportedTempURL = nil
+        try? FileManager.default.removeItem(at: url)
     }
 }
 
@@ -741,9 +801,12 @@ struct CaregiverRow: View {
             return
         }
         isWorking = true
-        let newCoordinator = CloudSharingCoordinator(persistence: persistence, baby: baby) {
-            refreshTick += 1
-        }
+        let newCoordinator = CloudSharingCoordinator(
+            persistence: persistence,
+            baby: baby,
+            onChange: { refreshTick += 1 },
+            onError: { error in problem = CloudSyncProblem.classify(error) }
+        )
         coordinator = newCoordinator
         Task {
             do {
@@ -916,8 +979,14 @@ private struct AppearanceSettingsView: View {
     @ObservedObject private var chrome = ChromeBox.shared
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @Environment(\.interfaceStyle) private var style
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ScaledMetric(relativeTo: .body) private var appearanceButtonHeight = 48.0
+
+    private var usesGlass: Bool {
+        style == .liquidGlass && !reduceTransparency
+    }
 
     var body: some View {
         ScrollView {
@@ -951,7 +1020,19 @@ private struct AppearanceSettingsView: View {
             }
             .padding(16)
         }
-        .background(theme.background)
+        .background {
+            ZStack {
+                theme.background
+                if usesGlass {
+                    LinearGradient(
+                        colors: [Color.accentColor.opacity(0.35), Color.purple.opacity(0.25)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+            }
+            .ignoresSafeArea()
+        }
         .navigationTitle(language == .zh ? "外观" : "Appearance")
         .navigationBarTitleDisplayMode(.inline)
         .systemBarChrome()
@@ -963,8 +1044,13 @@ private struct AppearanceSettingsView: View {
                 .font(.subheadline)
                 .foregroundStyle(theme.primaryText)
                 .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0, content: rows)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+            if usesGlass {
+                VStack(spacing: 0, content: rows)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                VStack(spacing: 0, content: rows)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+            }
         }
     }
 

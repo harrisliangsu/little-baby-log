@@ -44,6 +44,7 @@ struct EventEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var activity: BabyActivity
     @Environment(\.managedObjectContext) private var context
+    @Environment(\.persistence) private var persistence
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
@@ -71,6 +72,12 @@ struct EventEditorView: View {
     @State private var attemptedSave = false
     @State private var storageFailed = false
     @State private var vaccineLinkConflict = false
+    @State private var isSaving = false
+    @State private var didSave = false
+    @State private var scheduledOneShotIDs: [UUID] = []
+    @State private var initialStartDate: Date
+    @State private var imperialPounds: Double
+    @State private var imperialOunces: Double
     @State private var seededFormula = false
     @State private var formulaStartML = 60.0
     @State private var editedBottleAmount = false
@@ -85,27 +92,37 @@ struct EventEditorView: View {
         self.baby = baby
         self.target = target
         self.onFinish = onFinish
+        let initial: EventDraft
         switch target {
         case .new(let kind):
-            _draft = State(initialValue: EventDraft(kind: kind))
+            initial = EventDraft(kind: kind)
         case .breastBottle:
             var bottle = EventDraft(kind: .bottle)
             bottle.bottleContent = .breastMilk
-            _draft = State(initialValue: bottle)
+            initial = bottle
         case .edit(let event):
             var existing = EventDraft(event: event)
             if existing.kind == .vaccine, let vaccineDoseID { existing.vaccineDoseID = vaccineDoseID }
-            _draft = State(initialValue: existing)
+            initial = existing
         case .card(let card):
-            _draft = State(initialValue: EventDraft(card: card))
+            initial = EventDraft(card: card)
         case .seeded(let draft):
-            _draft = State(initialValue: draft)
+            initial = draft
         }
+        _draft = State(initialValue: initial)
+        _initialStartDate = State(initialValue: initial.startDate)
+        let imperial = UnitSystem.poundsOunces(fromKilograms: initial.weightKg)
+        _imperialPounds = State(initialValue: Double(imperial.pounds))
+        _imperialOunces = State(initialValue: imperial.ounces)
     }
 
     private var isEditing: Bool {
         if case .edit = target { return true }
         return false
+    }
+
+    private var canEditBaby: Bool {
+        persistence.canEdit(baby)
     }
 
     private var screenTitle: String {
@@ -119,12 +136,22 @@ struct EventEditorView: View {
         NavigationStack {
             VStack(spacing: 0) {
             Form {
+                if !canEditBaby {
+                    Section {
+                        Text(language == .zh ? "此宝宝为只读共享，无法添加、修改或删除记录。" : "This shared baby is view-only and cannot be edited.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .themedSection()
+                }
                 kindFields
+                    .disabled(!canEditBaby)
                 if !hasAdditionalFields {
                     Section { notesRow }
                     .themedSection()
+                    .disabled(!canEditBaby)
                 }
-                if isEditing {
+                if isEditing, canEditBaby {
                     Section {
                         Button(role: .destructive) {
                             confirmDelete = true
@@ -135,6 +162,7 @@ struct EventEditorView: View {
                     .themedSection()
                 }
             }
+            #if DEBUG
             .background(alignment: .topLeading) {
                 VStack(alignment: .leading) {
                     Text(baby.displayName)
@@ -149,6 +177,7 @@ struct EventEditorView: View {
                 .opacity(0.01)
                 .accessibilityElement(children: .contain)
             }
+            #endif
             .onAppear {
                 seedNewRecordIfNeeded()
                 activity.beginForm(baby.uuid)
@@ -156,7 +185,18 @@ struct EventEditorView: View {
             }
             .onDisappear {
                 activity.endForm(baby.uuid)
+                if !isEditing, !didSave, !scheduledOneShotIDs.isEmpty {
+                    OneShotRecordReminder.cancel(ids: scheduledOneShotIDs)
+                    scheduledOneShotIDs.removeAll()
+                }
                 SaveTrace.shared.record("disappear form=\(SaveTrace.babyID(formID)) close=\(SaveTrace.shared.lastClose)")
+            }
+            .onChange(of: unitSystem) { _, newSystem in
+                if newSystem == .imperial {
+                    let parts = UnitSystem.poundsOunces(fromKilograms: draft.weightKg)
+                    imperialPounds = Double(parts.pounds)
+                    imperialOunces = parts.ounces
+                }
             }
             .themedList()
             .systemBarChrome()
@@ -180,7 +220,7 @@ struct EventEditorView: View {
                     Spacer()
                     Button(UICopy.t(.done, language)) {
                         SaveTrace.shared.record("keyboard-done form=\(SaveTrace.babyID(formID))")
-                        if draft.kind == .breastfeed {
+                        if draft.kind == .breastfeed, !draft.isRunning {
                             ManualNursingSave.commit(fields: minuteFieldsAtSave(), into: &draft)
                         }
                         UIApplication.endEditing()
@@ -200,7 +240,8 @@ struct EventEditorView: View {
                     recordName: target.homeCard.map { Copy.card($0, language) } ?? UICopy.kind(draft.kind, language),
                     language: language,
                     babyID: baby.uuid,
-                    card: target.homeCard
+                    card: target.homeCard,
+                    onScheduled: { scheduledOneShotIDs.append($0) }
                 )
                 .adoptedAppearance()
             }
@@ -210,6 +251,7 @@ struct EventEditorView: View {
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(!canEditBaby || isSaving)
             .accessibilityIdentifier("save-entry")
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
@@ -313,9 +355,13 @@ struct EventEditorView: View {
                 unit: $volumeUnit,
                 shortcuts: isManualNew && draft.bottleContent == .formula
                     ? RecordDefaults.formulaAmountShortcuts(startingAt: formulaStartML) : [],
-                amountLabel: draft.bottleContent == .formula
-                    ? (language == .zh ? "成品奶量" : "Prepared formula drunk")
-                    : (language == .zh ? "母乳量" : "Expressed milk amount")
+                amountLabel: {
+                    switch draft.bottleContent {
+                    case .formula: return language == .zh ? "成品奶量" : "Prepared formula drunk"
+                    case .breastMilk: return language == .zh ? "母乳量" : "Expressed milk amount"
+                    case .other: return language == .zh ? "奶量" : "Amount"
+                    }
+                }()
             ) {
                 editedBottleAmount = true
             }
@@ -355,9 +401,13 @@ struct EventEditorView: View {
                         identifier: "solids-item-\(item.id)"
                     ) { openAccessory(.food(item)) }
                 }
-                TextField(language == .zh ? "水 ml" : "Water ml", value: $draft.solids.waterML, format: .number)
-                    .keyboardType(.decimalPad)
-                    .accessibilityIdentifier("solids-water")
+                NumberField(
+                    language == .zh ? "水" : "Water",
+                    value: solidsWaterBinding,
+                    unit: volumeUnit.symbol,
+                    digits: volumeUnit == .ounces ? 1 : 0,
+                    identifier: "solids-water"
+                )
                 saveError
             } header: {
                 HStack {
@@ -607,6 +657,10 @@ struct EventEditorView: View {
             }
         }
         normalizeFoodDraft()
+        initialStartDate = draft.startDate
+        let imperial = UnitSystem.poundsOunces(fromKilograms: draft.weightKg)
+        imperialPounds = Double(imperial.pounds)
+        imperialOunces = imperial.ounces
         if draft.kind == .vaccine, draft.activityName.isEmpty, draft.vaccineDoseID == nil,
            let next = VaccineRecordChoices.next(for: baby, events: events, language: language) {
             draft.activityName = next.name
@@ -665,6 +719,16 @@ struct EventEditorView: View {
         )
     }
 
+    private var solidsWaterBinding: Binding<Double> {
+        Binding(
+            get: { volumeUnit.value(fromMilliliters: draft.solids.waterML ?? 0) },
+            set: { value in
+                let ml = volumeUnit.milliliters(from: value)
+                draft.solids.waterML = ml > 0 ? ml : nil
+            }
+        )
+    }
+
     private func lengthBinding(_ keyPath: WritableKeyPath<EventDraft, Double>) -> Binding<Double> {
         Binding(
             get: { unitSystem.lengthValue(fromCentimeters: draft[keyPath: keyPath]) },
@@ -674,27 +738,40 @@ struct EventEditorView: View {
 
     private var poundsBinding: Binding<Double> {
         Binding(
-            get: { Double(UnitSystem.poundsOunces(fromKilograms: draft.weightKg).pounds) },
+            get: { imperialPounds },
             set: { pounds in
-                let ounces = UnitSystem.poundsOunces(fromKilograms: draft.weightKg).ounces
-                draft.weightKg = UnitSystem.kilograms(pounds: pounds, ounces: ounces)
+                imperialPounds = pounds
+                draft.weightKg = UnitSystem.kilograms(pounds: imperialPounds, ounces: imperialOunces)
             }
         )
     }
 
     private var ouncesBinding: Binding<Double> {
         Binding(
-            get: { UnitSystem.poundsOunces(fromKilograms: draft.weightKg).ounces },
+            get: { imperialOunces },
             set: { ounces in
-                let pounds = Double(UnitSystem.poundsOunces(fromKilograms: draft.weightKg).pounds)
-                draft.weightKg = UnitSystem.kilograms(pounds: pounds, ounces: ounces)
+                imperialOunces = ounces
+                draft.weightKg = UnitSystem.kilograms(pounds: imperialPounds, ounces: imperialOunces)
             }
         )
     }
 
     // MARK: Actions
 
+    private func adjustUntouchedStartDateIfNeeded(duration: TimeInterval, now: Date) {
+        guard isManualNew, duration > 0,
+              abs(draft.startDate.timeIntervalSince(initialStartDate)) < 1,
+              draft.startDate.addingTimeInterval(duration) > now else { return }
+        draft.startDate = now.addingTimeInterval(-duration)
+        if draft.kind == .breastfeed, draft.endDate != nil {
+            draft.endDate = now
+        }
+    }
+
     private func save() {
+        guard canEditBaby, !isSaving else { return }
+        isSaving = true
+        defer { if !didSave { isSaving = false } }
         SaveTrace.shared.reset()
         storageFailed = false
         vaccineLinkConflict = false
@@ -705,17 +782,26 @@ struct EventEditorView: View {
                 draft.amountML = volumeUnit.milliliters(from: amount)
             }
         }
-        if draft.kind == .breastfeed {
+        let now = Date.now
+        if draft.kind == .breastfeed, !draft.isRunning {
             let fields = minuteFieldsAtSave()
+            UIApplication.endEditing()
             if case .edit = target {
                 ManualNursingSave.commit(fields: fields, into: &draft)
             } else {
-                switch ManualNursingSave.save(draft: &draft, fields: fields, baby: baby, in: context) {
+                ManualNursingSave.commit(fields: fields, into: &draft)
+                adjustUntouchedStartDateIfNeeded(duration: draft.leftSeconds + draft.rightSeconds, now: now)
+                switch ManualNursingSave.save(draft: &draft, fields: fields, baby: baby, in: context, now: now) {
                 case .saved: closeSheet("save")
                 case .rejected: attemptedSave = true
                 case .failed: storageFailed = true
                 }
                 return
+            }
+        } else {
+            UIApplication.endEditing()
+            if draft.kind == .pump {
+                adjustUntouchedStartDateIfNeeded(duration: draft.pumpDuration, now: now)
             }
         }
         if draft.validationMessage != nil {
@@ -760,6 +846,7 @@ struct EventEditorView: View {
     }
 
     private func closeSheet(_ reason: String) {
+        if reason == "save" { didSave = true }
         SaveTrace.shared.markClosed(reason)
         SaveTrace.shared.record("close=\(reason) form=\(SaveTrace.babyID(formID))")
         if reason != "cancel" { Haptics.success() }
@@ -782,7 +869,7 @@ struct EventEditorView: View {
     }
 
     private func deleteEntry() {
-        guard case .edit(let event) = target else { return }
+        guard canEditBaby, case .edit(let event) = target else { return }
         do {
             try WetDiaperLink.deleteRecords([event.objectID], in: context)
             closeSheet("delete")
@@ -805,11 +892,13 @@ struct EventEditorView: View {
 /// A wheel that stays on the form. `DatePicker` inside a `Form` collapses into a control that opens another panel.
 private struct InlineTimeWheel: UIViewRepresentable {
     @Binding var date: Date
+    let locale: Locale
 
     func makeUIView(context: Context) -> UIDatePicker {
         let picker = UIDatePicker()
         picker.preferredDatePickerStyle = .wheels
         picker.datePickerMode = .dateAndTime
+        picker.locale = locale
         picker.accessibilityIdentifier = "time-wheel"
         picker.date = date
         picker.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
@@ -818,6 +907,9 @@ private struct InlineTimeWheel: UIViewRepresentable {
 
     func updateUIView(_ picker: UIDatePicker, context: Context) {
         context.coordinator.date = $date
+        if picker.locale != locale {
+            picker.locale = locale
+        }
         if abs(picker.date.timeIntervalSince(date)) > 0.5 {
             picker.date = date
         }
@@ -840,12 +932,16 @@ struct TimeValueRow: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var pickerLocale: Locale {
+        Locale(identifier: language == .zh ? "zh-Hans" : "en")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("time-heading")
-            InlineTimeWheel(date: $date)
+            InlineTimeWheel(date: $date, locale: pickerLocale)
                 .frame(maxWidth: .infinity)
                 .frame(height: typeSize.isAccessibilitySize ? 196 : 154)
                 .clipped()
@@ -885,7 +981,7 @@ private struct InlineAmountEditor: View {
     let onInput: () -> Void
     @Environment(\.uiLanguage) private var language
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var amountTextSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .largeTitle) private var amountTextSize: CGFloat = 36
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -896,17 +992,19 @@ private struct InlineAmountEditor: View {
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("formula-amount-label")
             }
-            let amountLayout = typeSize.isAccessibilitySize
+            let stackControls = typeSize >= .xxLarge
+            let amountLayout = stackControls
                 ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 4))
             amountLayout {
                 TextField("0", text: amountText)
                     .keyboardType(.decimalPad)
-                    .font(.system(size: max(40, amountTextSize), weight: .semibold, design: .rounded))
+                    .font(.system(size: min(44, max(32, amountTextSize)), weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .focused($focused)
-                    .frame(minWidth: 56, minHeight: 56)
+                    .frame(minWidth: 64, minHeight: 52)
+                    .layoutPriority(1)
                     .accessibilityIdentifier("bottle-amount")
                 HStack(spacing: 4) {
                     Button {
@@ -950,8 +1048,8 @@ private struct InlineAmountEditor: View {
                     .accessibilityLabel(language == .zh ? "单位：\(unit.symbol)" : "Unit: \(unit.symbol)")
 
                     if amountLabel != nil {
-                        stepButton(delta: -10, icon: "chevron.down", identifier: "bottle-amount-down")
-                        stepButton(delta: 10, icon: "chevron.up", identifier: "bottle-amount-up")
+                        stepButton(direction: -1, icon: "chevron.down", identifier: "bottle-amount-down")
+                        stepButton(direction: 1, icon: "chevron.up", identifier: "bottle-amount-up")
                     }
                 }
             }
@@ -994,9 +1092,27 @@ private struct InlineAmountEditor: View {
         .onChange(of: unit) { _, _ in refreshText() }
     }
 
-    private func stepButton(delta: Double, icon: String, identifier: String) -> some View {
-        Button {
-            apply(max(0, milliliters + delta))
+    private func stepButton(direction: Double, icon: String, identifier: String) -> some View {
+        let label: String
+        switch (unit, direction < 0, language) {
+        case (.milliliters, true, .zh): label = "减少 10 毫升"
+        case (.milliliters, false, .zh): label = "增加 10 毫升"
+        case (.milliliters, true, .en): label = "Decrease by 10 milliliters"
+        case (.milliliters, false, .en): label = "Increase by 10 milliliters"
+        case (.ounces, true, .zh): label = "减少 0.5 盎司"
+        case (.ounces, false, .zh): label = "增加 0.5 盎司"
+        case (.ounces, true, .en): label = "Decrease by 0.5 ounces"
+        case (.ounces, false, .en): label = "Increase by 0.5 ounces"
+        }
+        return Button {
+            switch unit {
+            case .milliliters:
+                apply(max(0, milliliters + direction * 10))
+            case .ounces:
+                let currentOz = unit.value(fromMilliliters: milliliters)
+                let nextOz = max(0, ((currentOz + direction * 0.5) * 10).rounded() / 10)
+                apply(unit.milliliters(from: nextOz))
+            }
         } label: {
             Image(systemName: icon)
                 .font(.body.weight(.semibold))
@@ -1004,11 +1120,9 @@ private struct InlineAmountEditor: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .disabled(delta < 0 && milliliters <= 0)
+        .disabled(direction < 0 && milliliters <= 0)
         .accessibilityIdentifier(identifier)
-        .accessibilityLabel(delta < 0
-            ? (language == .zh ? "减少 10 毫升" : "Decrease by 10 milliliters")
-            : (language == .zh ? "增加 10 毫升" : "Increase by 10 milliliters"))
+        .accessibilityLabel(label)
     }
 
     private func formatted(_ amount: Double) -> String {

@@ -21,6 +21,7 @@ public enum FeedPredictor {
     static let dayEnd = 19 * 60
 
     public static func next(birthDate: Date, feeds: [FeedSample], now: Date, calendar: Calendar) -> FeedPrediction? {
+        guard calendar.startOfDay(for: birthDate) <= calendar.startOfDay(for: now) else { return nil }
         let ageDays = AgeNorms.ageDays(birthDate: birthDate, now: now, calendar: calendar)
         let norm = AgeNorms.feedInterval(ageDays: ageDays)
 

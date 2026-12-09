@@ -8,20 +8,21 @@ struct VoiceCapturePanel: View {
     let onSend: (String) -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             Capsule()
-                .fill(.secondary)
+                .fill(Color.white.opacity(0.45))
                 .frame(width: 36, height: 5)
-                .padding(.top, 8)
-            Spacer(minLength: 0)
             content
-            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 280)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 196, maxHeight: 280)
         .background(
-            LinearGradient(colors: [Color.black.opacity(0.2), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                .background(.ultraThinMaterial)
+            LinearGradient(
+                colors: [Color.black.opacity(0.58), Color.black.opacity(0.8)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .background(.ultraThinMaterial)
         )
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 8)
@@ -43,25 +44,14 @@ struct VoiceCapturePanel: View {
     }
 
     private var meter: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 6) {
-                ForEach(0..<12, id: \.self) { index in
-                    Circle()
-                        .fill(voice.machine.cancelArmed ? Color.red : Color.white)
-                        .frame(width: dot(index), height: dot(index))
-                        .opacity(voice.machine.phase == .recording ? 1 : 0.35)
-                }
-            }
-            .accessibilityHidden(true)
-            .accessibilityIdentifier("voice-level")
-            Text(caption)
-                .font(.headline)
-                .foregroundStyle(.white)
-            if voice.machine.phase == .recording, voice.level < 0.04 {
-                Text(language == .zh ? "没有收到声音" : "No sound yet")
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.8))
-            }
+        VStack(spacing: 16) {
+            VoiceLevelDots(
+                meter: voice.levelMeter,
+                isRecording: voice.machine.phase == .recording,
+                cancelArmed: voice.machine.cancelArmed,
+                caption: caption,
+                language: language
+            )
             HStack(spacing: 16) {
                 Button(language == .zh ? "取消" : "Cancel") { voice.discard() }
                     .foregroundStyle(.white)
@@ -75,26 +65,31 @@ struct VoiceCapturePanel: View {
                 }
             }
         }
+        .padding(.horizontal, 16)
     }
 
     private var editor: some View {
         VStack(spacing: 12) {
             Text(language == .zh ? "转写可以改，确定后才发送" : "Edit the transcript, then send")
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
             TextField(language == .zh ? "转写" : "Transcript", text: $voice.editorText, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
-                .lineLimit(3...6)
+                .foregroundStyle(.primary)
+                .lineLimit(2...5)
                 .accessibilityIdentifier("voice-transcript")
-            HStack {
+            HStack(spacing: 10) {
                 Button(language == .zh ? "取消" : "Cancel") { voice.discard() }
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityIdentifier("voice-discard")
                 Button(language == .zh ? "确定" : "Send") {
                     voice.setTranscript(voice.editorText)
                     if let text = voice.confirm() { onSend(text) }
                 }
                 .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity, minHeight: 48)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityIdentifier("voice-send")
             }
         }
@@ -103,10 +98,18 @@ struct VoiceCapturePanel: View {
 
     private func status(_ text: String, _ identifier: String) -> some View {
         VStack(spacing: 12) {
-            Text(text).font(.headline)
+            Text(text)
+                .font(.headline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
             Button(language == .zh ? "关闭" : "Close") { voice.discard() }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 20)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(Color.white.opacity(0.18), in: Capsule())
                 .accessibilityIdentifier(identifier)
         }
+        .padding(.horizontal, 16)
     }
 
     private var caption: String {
@@ -115,10 +118,41 @@ struct VoiceCapturePanel: View {
         }
         return language == .zh ? "松手编辑 · 上滑撤回" : "Release to edit · Swipe up to discard"
     }
+}
+
+private struct VoiceLevelDots: View {
+    @ObservedObject var meter: VoiceLevelMeter
+    let isRecording: Bool
+    let cancelArmed: Bool
+    let caption: String
+    let language: ResolvedLanguage
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 6) {
+                ForEach(0..<12, id: \.self) { index in
+                    Circle()
+                        .fill(cancelArmed ? Color.red : Color.white)
+                        .frame(width: dot(index), height: dot(index))
+                        .opacity(isRecording ? 1 : 0.35)
+                }
+            }
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("voice-level")
+            Text(caption)
+                .font(.headline)
+                .foregroundStyle(.white)
+            if isRecording, meter.level < 0.04 {
+                Text(language == .zh ? "没有收到声音" : "No sound yet")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+    }
 
     private func dot(_ index: Int) -> CGFloat {
-        guard voice.machine.phase == .recording else { return 6 }
+        guard isRecording else { return 6 }
         let wave = abs(sin(Double(index) * 0.7))
-        return 6 + CGFloat(voice.level) * 16 * CGFloat(wave)
+        return 6 + CGFloat(meter.level) * 16 * CGFloat(wave)
     }
 }

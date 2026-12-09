@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreData
 import BabyLogKit
 
@@ -16,16 +17,27 @@ struct BreastTimerView: View {
     let suggestedSide: BreastSide?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Prefs.keepScreenOnWhileNursing) private var keepScreenOn = false
     @State private var confirmDiscard = false
     @State private var tapCount = 0
     @State private var writeFailed = false
+    @State private var isWriting = false
 
     private var isGone: Bool {
         event.isDeleted || event.managedObjectContext == nil
+    }
+
+    private var canEdit: Bool {
+        guard !isGone else { return false }
+        if let baby = event.baby {
+            return persistence.canEdit(baby)
+        }
+        return persistence.canEdit(event)
     }
 
     private var hasStarted: Bool {
@@ -62,6 +74,9 @@ struct BreastTimerView: View {
         // Battery: the screen only stays on if the person turned that on in Settings.
         .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenOn }
         .onChange(of: keepScreenOn) { _, keepOn in UIApplication.shared.isIdleTimerDisabled = keepOn }
+        .onChange(of: event.endDate) { _, ended in
+            if ended != nil { dismiss() }
+        }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             try? removeIfNeverStarted()
@@ -72,57 +87,75 @@ struct BreastTimerView: View {
     // MARK: Content
 
     private func content(now: Date) -> some View {
-        VStack(spacing: 20) {
-            VStack(spacing: 4) {
-                Text(UICopy.t(.total, language))
-                    .font(.subheadline)
+        let sideLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 14))
+        return ScrollView {
+            VStack(spacing: 20) {
+                if !canEdit && !isGone {
+                    Label(
+                        language == .zh ? "此共享记录为只读权限，仅可查看" : "This shared record is view-only",
+                        systemImage: "lock"
+                    )
+                    .font(.footnote)
                     .foregroundStyle(theme.secondary)
-                Text(DurationFormat.clock(isGone ? 0 : event.totalBreastSeconds(at: now)))
-                    .font(.system(size: 64, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                if let start = event.startDate, !isGone {
-                    Text(UICopy.t(.started, language) + " " + start.formatted(date: .omitted, time: .shortened))
-                        .font(.footnote)
+                }
+                VStack(spacing: 4) {
+                    Text(UICopy.t(.total, language))
+                        .font(.subheadline)
                         .foregroundStyle(theme.secondary)
+                    Text(DurationFormat.clock(isGone ? 0 : event.totalBreastSeconds(at: now)))
+                        .font(.system(size: 64, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                    if let start = event.startDate, !isGone {
+                        Text(UICopy.t(.started, language) + " " + start.formatted(date: .omitted, time: .shortened))
+                            .font(.footnote)
+                            .foregroundStyle(theme.secondary)
+                    }
+                }
+                .padding(.top, 8)
+
+                sideLayout {
+                    sideTile(.left, now: now)
+                    sideTile(.right, now: now)
+                }
+
+                if canEdit {
+                    VStack(spacing: 8) {
+                        Button {
+                            finish()
+                        } label: {
+                            Text(UICopy.t(.finish, language))
+                                .font(.title3.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .themedOnColor()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .tint(theme.color(for: .breastfeed))
+                        .disabled(isWriting)
+                        .accessibilityIdentifier("breast-done")
+
+                        Button(role: .destructive) {
+                            confirmDiscard = true
+                        } label: {
+                            Text(UICopy.t(.discard, language))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .themedDestructive()
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(isWriting)
+                    }
+                    .padding(.top, 8)
                 }
             }
-            .padding(.top, 8)
-
-            HStack(spacing: 14) {
-                sideTile(.left, now: now)
-                sideTile(.right, now: now)
-            }
-
-            Spacer(minLength: 0)
-
-            VStack(spacing: 8) {
-                Button {
-                    finish()
-                } label: {
-                    Text(UICopy.t(.finish, language))
-                        .font(.title3.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .themedOnColor()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(theme.color(for: .breastfeed))
-                .accessibilityIdentifier("breast-done")
-
-                Button(role: .destructive) {
-                    confirmDiscard = true
-                } label: {
-                    Text(UICopy.t(.discard, language))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .themedDestructive()
-                }
-                .buttonStyle(.borderless)
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
     }
 
     private func sideTile(_ side: BreastSide, now: Date) -> some View {
@@ -139,11 +172,15 @@ struct BreastTimerView: View {
                 Text(DurationFormat.clock(seconds))
                     .font(.system(size: 38, weight: .semibold, design: .rounded))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 Image(systemName: active ? "pause.fill" : "play.fill")
                     .font(.system(size: 30))
                 nextBadge(visible: showNext, active: active)
             }
-            .frame(maxWidth: .infinity, minHeight: 220)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 156 : 188)
             .foregroundStyle(active ? theme.onColor : theme.primaryText)
             .background(
                 RoundedRectangle(cornerRadius: 28, style: .continuous)
@@ -156,6 +193,7 @@ struct BreastTimerView: View {
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(!canEdit || isWriting)
         .accessibilityIdentifier(side == .left ? "breast-left" : "breast-right")
         .accessibilityLabel(UICopy.side(side, language))
         .accessibilityValue((active ? (language == .zh ? "计时中" : "Running") : (language == .zh ? "已暂停" : "Paused")) + ", \(DurationFormat.clock(seconds))")
@@ -181,49 +219,59 @@ struct BreastTimerView: View {
     // MARK: Actions
 
     private func toggle(_ side: BreastSide) {
-        guard !isGone else { return }
+        guard canEdit, !isWriting else { return }
+        guard event.isRunning else { dismiss(); return }
         performWrite {
             let id = event.objectID
-            try context.performIsolatedWrite { writer in
+            let stillRunning: Bool = try context.performIsolatedWrite { writer in
                 let current = try writer.savedRecord(id, as: LogEvent.self)
-                guard current.kind == .breastfeed, current.isRunning else { throw IsolatedWriteError.recordUnavailable }
+                guard current.kind == .breastfeed, current.isRunning else { return false }
                 current.toggleSide(side)
+                return true
             }
-            tapCount += 1
+            if stillRunning {
+                tapCount += 1
+            } else {
+                dismiss()
+            }
         }
     }
 
     private func finish() {
-        guard !isGone else {
+        guard !isGone, event.isRunning else {
             dismiss()
             return
         }
+        guard canEdit, !isWriting else { return }
         performWrite {
             let id = event.objectID
-            try context.performIsolatedWrite { writer in
+            let savedFeed: Bool = try context.performIsolatedWrite { writer in
                 let current = try writer.savedRecord(id, as: LogEvent.self)
-                guard current.kind == .breastfeed, current.isRunning else { throw IsolatedWriteError.recordUnavailable }
+                guard current.kind == .breastfeed, current.isRunning else { return false }
                 if current.totalBreastSeconds() < 1 {
                     writer.delete(current)
+                    return false
                 } else {
                     current.finishNursing()
+                    return true
                 }
             }
-            Haptics.success()
+            if savedFeed { Haptics.success() }
             dismiss()
         }
     }
 
     private func discard() {
-        guard !isGone else {
+        guard !isGone, event.isRunning else {
             dismiss()
             return
         }
+        guard canEdit, !isWriting else { return }
         performWrite {
             let id = event.objectID
             try context.performIsolatedWrite { writer in
                 let current = try writer.savedRecord(id, as: LogEvent.self)
-                guard current.kind == .breastfeed, current.isRunning else { throw IsolatedWriteError.recordUnavailable }
+                guard current.kind == .breastfeed, current.isRunning else { return }
                 writer.delete(current)
             }
             dismiss()
@@ -231,6 +279,10 @@ struct BreastTimerView: View {
     }
 
     private func close() {
+        guard canEdit, event.isRunning else {
+            dismiss()
+            return
+        }
         performWrite {
             try removeIfNeverStarted()
             dismiss()
@@ -238,10 +290,10 @@ struct BreastTimerView: View {
     }
 
     private func removeIfNeverStarted() throws {
-        guard !isGone, !hasStarted else { return }
+        guard canEdit, event.isRunning, !hasStarted else { return }
         let id = event.objectID
         try context.performIsolatedWrite { writer in
-            let current = try writer.savedRecord(id, as: LogEvent.self)
+            guard let current = try? writer.savedRecord(id, as: LogEvent.self) else { return }
             guard current.kind == .breastfeed, current.isRunning,
                   current.activeSide == nil, current.totalBreastSeconds() == 0 else { return }
             writer.delete(current)
@@ -249,6 +301,9 @@ struct BreastTimerView: View {
     }
 
     private func performWrite(_ operation: () throws -> Void) {
+        guard !isWriting else { return }
+        isWriting = true
+        defer { isWriting = false }
         do {
             try operation()
         } catch {

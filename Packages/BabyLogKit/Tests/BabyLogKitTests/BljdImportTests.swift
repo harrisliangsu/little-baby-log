@@ -174,4 +174,61 @@ struct BljdImportTests {
         let againAction = again.first { $0.line == urineLine }?.action
         #expect(againAction == .skipIdempotent)
     }
+
+    @Test func utf8BomAndDuplicateBabyHashidsDoNotCrash() throws {
+        let raw = wrapped([
+            "kExportKeyBabyInfos": [[
+                "hashid": "dup-id", "name": "宝宝甲", "gender": 0, "birthday": "2024-02-10", "dueDate": NSNull(),
+            ], [
+                "hashid": "dup-id", "name": "宝宝乙", "gender": 1, "birthday": "2024-02-10", "dueDate": NSNull(),
+            ]],
+            "kExportKeyUrines": [[
+                "hashid": "u-bom", "babyHashid": "dup-id", "urineTime": "1700000000.0",
+            ]],
+        ])
+        var withBom = Data([0xEF, 0xBB, 0xBF])
+        withBom.append(raw)
+        let file = try #require(BljdImporter.parseIfWrapped(withBom))
+        let urine = try #require(file.rows.first { $0.field.externalId == "bljd:urines:u-bom" })
+        #expect(urine.field.babyName == "宝宝甲 dup-id")
+    }
+
+    @Test func missingBabyHashKeepsHoldReasonAndHistoricalImportsNeverCreateZombieTimers() throws {
+        let data = wrapped([
+            "kExportKeyBabyInfos": [[
+                "hashid": "baby-a", "name": "虚构甲", "gender": 0, "birthday": "2024-02-10", "dueDate": NSNull(),
+            ]],
+            "kExportKeyFormulas": [[
+                "hashid": "orphan-f", "babyHashid": "", "formulaFedTime": "1700000100.0", "formulaFedAmount": "90",
+            ]],
+            "kExportKeyBreasts": [[
+                "hashid": "b-unknown", "babyHashid": "baby-a",
+                "breastFedTime": "1700000800", "endFedTime": "1700001400", "breastFedDuration": "600", "breastSide": 2,
+            ]],
+            "kExportKeySleeps": [[
+                "hashid": "s-old", "babyHashid": "baby-a", "starttime": "1700000500.0", "endtime": "",
+            ]],
+        ])
+        let file = try #require(BljdImporter.parseIfWrapped(data))
+        let orphan = try #require(file.rows.first { $0.hold && $0.notices.joined().contains("formulaFedAmount") })
+        #expect(orphan.notices.joined().contains("没有 babyHashid"))
+
+        let (_, context) = TestSupport.makeContext()
+        let baby = Baby.create(name: "虚构甲", birthDate: .now, in: context)
+        try context.save()
+        let babyID = try #require(baby.uuid)
+        let assign = ["虚构甲 baby-a": babyID]
+        let plan = StandardImporter.plan(file: file, babies: [KnownBaby(id: babyID, name: "虚构甲")], events: [], assign: assign)
+        _ = try ImportCommit.apply(file: file, plan: plan, babies: [babyID: baby], in: context, assign: assign, now: Date(timeIntervalSince1970: 1_750_000_000))
+
+        let events = try context.fetch(LogEvent.fetchRequest())
+        let breast = try #require(events.first { $0.externalID == "bljd:breasts:b-unknown" })
+        #expect(breast.leftSeconds == 0)
+        #expect(breast.rightSeconds == 0)
+        #expect(breast.endDate == Date(timeIntervalSince1970: 1_700_001_400))
+
+        let sleep = try #require(events.first { $0.externalID == "bljd:sleeps:s-old" })
+        #expect(!sleep.isRunning)
+        #expect(sleep.endDate == sleep.startDate)
+    }
 }

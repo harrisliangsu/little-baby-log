@@ -88,4 +88,19 @@ final class VaccineCatalogTests: XCTestCase {
             }
         }
     }
+
+    func testAlternateNotesAreLocalizedForEnglish() throws {
+        let en = Locale(identifier: "en")
+        let zh = Locale(identifier: "zh_CN")
+        for city in VaccineCity.allCases {
+            for entry in VaccineCatalog(city: city).entries where entry.alternateNote != nil {
+                let zhNote = try XCTUnwrap(entry.alternateNote(in: zh))
+                let enNote = try XCTUnwrap(entry.alternateNote(in: en))
+                XCTAssertEqual(zhNote, entry.alternateNote)
+                XCTAssertNotEqual(enNote, zhNote, "Missing English alternateNote for \(entry.id)")
+                let hasCJK = enNote.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+                XCTAssertFalse(hasCJK, "English alternateNote for \(entry.id) contains CJK: \(enNote)")
+            }
+        }
+    }
 }

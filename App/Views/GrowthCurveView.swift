@@ -103,8 +103,9 @@ struct GrowthCurveView: View {
             // Supine length and standing height are different measurements; do not join the series.
             point.series + (metric == .length && point.ageMonths >= 24 ? "-height" : "")
         }
-        let lines = bySeries.keys.sorted().compactMap { key in
-            bySeries[key].map { ReferenceLine(id: key, points: $0) }
+        let lines = bySeries.keys.sorted().compactMap { key -> ReferenceLine? in
+            guard let pts = bySeries[key], pts.count >= 2 else { return nil }
+            return ReferenceLine(id: key, points: pts)
         }
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -125,8 +126,14 @@ struct GrowthCurveView: View {
             if !chartRows.isEmpty {
                 chart(chartRows, lines: lines, maxAge: xmax)
                 VStack(alignment: .leading, spacing: 5) {
-                    Label(baby.displayName, systemImage: "circle.fill")
-                        .foregroundStyle(theme.primary)
+                    HStack(spacing: 6) {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 8))
+                            .foregroundStyle(theme.accent)
+                            .accessibilityHidden(true)
+                        Text(baby.displayName)
+                            .foregroundStyle(theme.primary)
+                    }
                     if !visible.isEmpty {
                         Text(language == .zh ? "参考线：P3、P25、P50、P75、P97" : "Reference: P3, P25, P50, P75, P97")
                         if metric == .length {
@@ -144,9 +151,7 @@ struct GrowthCurveView: View {
                 ContentUnavailableView {
                     Label(language == .zh ? "暂无可绘制的记录" : "No measurements to plot", systemImage: "chart.xyaxis.line")
                 } description: {
-                    Text(baby.birthDate == nil
-                         ? (language == .zh ? "请先填写宝宝生日，才能按月龄绘图。" : "Add a birthday to plot measurements by age.")
-                         : (language == .zh ? "点右上角 + 添加记录。" : "Use + to add a measurement."))
+                    Text(emptyChartDescription(hasRows: !rows.isEmpty))
                 }
                 .frame(minHeight: 220)
             }
@@ -162,6 +167,21 @@ struct GrowthCurveView: View {
         }
         .padding(14)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func emptyChartDescription(hasRows: Bool) -> String {
+        guard let birthDate = baby.birthDate else {
+            return language == .zh ? "请先填写宝宝生日，才能按月龄绘图。" : "Add a birthday to plot measurements by age."
+        }
+        if hasRows {
+            return language == .zh
+                ? "已有记录的日期早于宝宝生日，请核对生日或测量日期。"
+                : "Existing measurements are dated before the baby's birth date."
+        }
+        if Calendar.current.startOfDay(for: birthDate) > Calendar.current.startOfDay(for: .now) {
+            return language == .zh ? "宝宝出生日期在未来，暂不绘制月龄曲线。" : "The birth date is in the future."
+        }
+        return language == .zh ? "点右上角 + 添加记录。" : "Use + to add a measurement."
     }
 
     private var curveHeading: some View {
@@ -193,8 +213,9 @@ struct GrowthCurveView: View {
                 ForEach(line.points, id: \.ageMonths) { point in
                     referenceMark(point, series: line.id)
                 }
-                if let point = line.points.last, point.ageMonths == lastReferenceAge {
-                    referenceLabel(point, maxAge: maxAge)
+                if let last = line.points.last, last.ageMonths == lastReferenceAge,
+                   let anchor = labelAnchor(for: line) {
+                    referenceLabel(anchor, maxAge: maxAge)
                 }
             }
             ForEach(rows) { row in
@@ -216,6 +237,16 @@ struct GrowthCurveView: View {
         }
         .frame(height: chartHeight)
         .accessibilityIdentifier("growth-chart")
+    }
+
+    /// Staggers P25/P75 inward along the curve so all five percentile labels stay legible even on tight head-circumference ranges.
+    private func labelAnchor(for line: ReferenceLine) -> GrowthReferencePoint? {
+        guard let last = line.points.last else { return nil }
+        if (last.percentile == 25 || last.percentile == 75), line.points.count >= 4 {
+            let index = max(1, Int(Double(line.points.count - 1) * 0.72))
+            return line.points[index]
+        }
+        return last
     }
 
     private func referenceMark(_ point: GrowthReferencePoint, series: String) -> some ChartContent {
@@ -241,7 +272,7 @@ struct GrowthCurveView: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(theme.primary)
                     .padding(.horizontal, 2)
-                    .background(theme.surface)
+                    .background(theme.surface.opacity(0.9))
             }
     }
 

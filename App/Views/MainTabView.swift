@@ -39,9 +39,8 @@ struct MainTabView: View {
                 NavigationStack(path: $todayPath) {
                     TodayView(
                         baby: baby, day: day, link: $link, timelineCard: timelineCard,
-                        isTabActive: tab == .today && !voice.isPresented && !showChat && !showVoiceNotice
+                        isTabActive: tab == .today && scenePhase == .active && !voice.isPresented && !showChat && !showVoiceNotice
                     )
-                        .id(day)
                         .navigationDestination(for: HomeCard.self) { card in
                             CategoryTimelineView(baby: baby, card: card)
                                 .toolbar(.visible, for: .navigationBar)
@@ -50,7 +49,7 @@ struct MainTabView: View {
                 .modifier(DockPage(active: tab == .today))
 
                 NavigationStack {
-                    HistoryView(baby: baby)
+                    HistoryView(baby: baby, isTabActive: tab == .history && scenePhase == .active)
                 }
                 .modifier(DockPage(active: tab == .history))
 
@@ -77,15 +76,19 @@ struct MainTabView: View {
         .onChange(of: voice.isPresented) { _, shown in
             activity.recordingBabyID = shown ? baby.uuid : nil
         }
-        .onChange(of: desk.pendingSend?.baby) { _, id in
-            activity.aiBabyID = id
+        .onChange(of: desk.pendingSend?.baby) { oldID, newID in
+            if let newID {
+                activity.beginAI(newID)
+            } else if let oldID, desk.sendingBabyID != oldID {
+                activity.endAI(oldID)
+            }
         }
         .overlay(alignment: .bottom) {
-            if voice.isPresented {
+            if voice.isPresented && voice.host == .dock {
                 VoiceCapturePanel(voice: voice, language: language) { text in
                     sendVoice(text)
                 }
-                .padding(.bottom, 88)
+                .padding(.bottom, voice.machine.phase == .editing ? 16 : 88)
             }
         }
         .sheet(isPresented: $showChat) {
@@ -93,27 +96,32 @@ struct MainTabView: View {
                 .adoptedAppearance()
         }
         .sheet(isPresented: $showVoiceNotice) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(language == .zh
-                     ? "语音会先由系统转成文字，可能会发给 Apple。转写后的文字会发给当前的 AI 供应商。录音不保留。"
-                     : "Speech may go to Apple to become text. That text is sent to the current assistant. The recording is not kept.")
-                Button(language == .zh ? "知道了" : "OK") {
-                    voiceNoticeAck = true
-                    showVoiceNotice = false
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(language == .zh
+                         ? "语音会先由系统转成文字，可能会发给 Apple。转写后的文字会发给当前的 AI 供应商。录音不保留。"
+                         : "Speech may go to Apple to become text. That text is sent to the current assistant. The recording is not kept.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(language == .zh ? "知道了" : "OK") {
+                        voiceNoticeAck = true
+                        showVoiceNotice = false
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("voice-notice-ok")
                 }
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("voice-notice-ok")
+                .padding(20)
             }
-            .padding(20)
-            .presentationDetents([.height(220)])
+            .presentationDetents([.medium, .large])
             .adoptedAppearance()
         }
+        #if DEBUG
         .task {
             if ProcessInfo.processInfo.arguments.contains("-lbl-show-chat") {
                 showChat = true
             }
         }
+        #endif
         .onChange(of: link, initial: true) { _, newLink in
             guard let newLink else { return }
             tab = .today

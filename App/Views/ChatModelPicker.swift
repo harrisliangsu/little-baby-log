@@ -49,7 +49,7 @@ struct ChatModelPicker: View {
                                                                   model: $0, depth: choice.depth) }
                         )) {
                             ForEach(AIModelCatalog.choices(for: choice.configuration.provider)) { model in
-                                Text(model.title).tag(model.rawID)
+                                Text(model.title(chinese: chinese)).tag(model.rawID)
                             }
                         }
                         .pickerStyle(.menu)
@@ -69,6 +69,7 @@ struct ChatModelPicker: View {
                             .accessibilityIdentifier("chat-thinking-picker")
                         }
                     }
+                    .themedSection()
                 }
                 Section {
                     NavigationLink(chinese ? "管理供应商" : "Manage providers") {
@@ -76,7 +77,9 @@ struct ChatModelPicker: View {
                     }
                     .accessibilityIdentifier("chat-provider-settings")
                 }
+                .themedSection()
             }
+            .themedList()
             .onAppear { reload() }
             .navigationTitle(chinese ? "对话模型" : "Chat model")
             .navigationBarTitleDisplayMode(.inline)
@@ -108,9 +111,10 @@ struct ChatModelPicker: View {
     }
 
     private func cardLabel(_ card: AIProviderConfiguration) -> String {
-        guard catalog.items.filter({ $0.provider == card.provider }).count > 1 else { return card.provider.displayName }
+        let name = card.provider.displayName(chinese: chinese)
+        guard catalog.items.filter({ $0.provider == card.provider }).count > 1 else { return name }
         // Two keys may use exactly the same provider and model; distinguish them without reading either key.
         let index = catalog.items.filter { $0.provider == card.provider }.firstIndex { $0.id == card.id } ?? 0
-        return "\(card.provider.displayName) · \(index + 1) (\(card.model))"
+        return "\(name) · \(index + 1) (\(card.model))"
     }
 }

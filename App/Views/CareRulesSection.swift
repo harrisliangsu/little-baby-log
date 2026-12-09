@@ -15,6 +15,7 @@ struct CareRulesBabySection: View {
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @ObservedObject private var scheduler = ReminderScheduler.shared
+    @State private var cachedBaby: ReminderBaby?
     private let store = ReminderSettingsStore()
 
     init(babyID: UUID, babyName: String, showName: Bool, permission: Binding<ReminderScheduler.Permission>,
@@ -88,6 +89,18 @@ struct CareRulesBabySection: View {
             Text(showName ? babyName : (language == .zh ? "已设提醒" : "Your reminders"))
         }
         .themedSection()
+        .onAppear { reloadBaby() }
+        .onChange(of: babyID) { _, _ in reloadBaby() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSManagedObjectContextDidSave, object: context)) { _ in
+            reloadBaby()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSManagedObjectContext.didMergeChangesObjectIDsNotification, object: context)) { _ in
+            reloadBaby()
+        }
+    }
+
+    private func reloadBaby() {
+        cachedBaby = ReminderInputs.load(in: context, settings: store).first { $0.id == babyID }
     }
 
     private func ruleName(_ rule: CareRule) -> String {
@@ -134,8 +147,7 @@ struct CareRulesBabySection: View {
     }
 
     private func outlook(_ rule: CareRule, settings: BabyReminderSettings) -> CareRuleOutlook {
-        let loaded = ReminderInputs.load(in: context, settings: store).first { $0.id == babyID }
-        var person = loaded ?? ReminderBaby(id: babyID, name: babyName, settings: settings, lastFeed: nil)
+        var person = cachedBaby ?? ReminderBaby(id: babyID, name: babyName, settings: settings, lastFeed: nil)
         person.settings = settings
         return CareRulePlanner.outlook(rule: rule, baby: person, now: .now, calendar: .current)
     }
@@ -185,6 +197,7 @@ struct CareRuleEditor: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .themedSection()
                 Section {
                     Button {
                         advancedDraft = rule
@@ -194,6 +207,7 @@ struct CareRuleEditor: View {
                     }
                     .accessibilityIdentifier("care-rule-advanced")
                 }
+                .themedSection()
             }
             .themedList()
             .navigationTitle(editorTitle)
@@ -223,7 +237,7 @@ struct CareRuleEditor: View {
         }
         .sheet(isPresented: $showAdvanced) {
             NavigationStack {
-                Form { Section { ruleOptions } }
+                Form { Section { ruleOptions }.themedSection() }
                     .themedList()
                     .navigationTitle(language == .zh ? "高级设置" : "Advanced settings")
                     .navigationBarTitleDisplayMode(.inline)
@@ -424,7 +438,7 @@ struct CareRuleEditor: View {
     private func minutesBinding(_ minutes: Int) -> Binding<Date> {
         Binding(
             get: {
-                Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now) ?? .now
+                Calendar.current.date(from: DateComponents(year: 2020, month: 1, day: 1, hour: minutes / 60, minute: minutes % 60)) ?? .now
             },
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)

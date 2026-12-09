@@ -205,4 +205,36 @@ struct WidgetBoardTests {
             #expect(empty.limitNote == nil)
         }
     }
+
+    @Test func midnightRolloverZeroesTodayCountsAndExpiredRemindersDisappear() {
+        let cal = TestSupport.utcCalendar
+        let generatedAt = TestSupport.utc(2026, 6, 8, 23, 0)
+        let sameDayNow = TestSupport.utc(2026, 6, 8, 23, 10)
+        let afterMidnight = TestSupport.utc(2026, 6, 9, 0, 5)
+        let reminder = SnapshotReminder(text: "该喂奶了", fireAt: TestSupport.utc(2026, 6, 8, 23, 30), userWords: true)
+
+        var care = CareRollup()
+        care.lastFormulaAt = TestSupport.utc(2026, 6, 8, 22, 0)
+        care.lastFormulaML = 120
+        care.today.formulaCount = 4
+        care.today.formulaML = 480
+
+        let beforeMidnight = WidgetBoard.face(
+            babyName: "贝贝", care: care, recent: [], reminder: reminder,
+            cards: [.formula], size: .large, language: .zh, volume: .milliliters,
+            now: sameDayNow, generatedAt: generatedAt, calendar: cal
+        )
+        #expect(beforeMidnight.items[0].todayValue.contains("4次"))
+        #expect(beforeMidnight.items[0].todayValue.contains("480"))
+        #expect(beforeMidnight.reminderLine?.contains("该喂奶了") == true)
+
+        let rolledOver = WidgetBoard.face(
+            babyName: "贝贝", care: care, recent: [], reminder: reminder,
+            cards: [.formula], size: .large, language: .zh, volume: .milliliters,
+            now: afterMidnight, generatedAt: generatedAt, calendar: cal
+        )
+        #expect(rolledOver.items[0].todayValue == "0次")
+        #expect(rolledOver.items[0].lastValue.contains("120"))
+        #expect(rolledOver.reminderLine == nil)
+    }
 }

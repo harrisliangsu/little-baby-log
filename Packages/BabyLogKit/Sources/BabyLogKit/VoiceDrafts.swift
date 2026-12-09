@@ -285,17 +285,95 @@ public enum VoiceDrafts {
             pairs.append((trimmed, token))
             tokenToName[token] = trimmed
         }
-        pairs.sort { $0.0.count > $1.0.count }
-        var text = transcript
-        var mentioned: [String] = []
-        var replaced = false
-        for (name, token) in pairs where text.range(of: name, options: [.caseInsensitive]) != nil {
-            text = text.replacingOccurrences(of: name, with: token, options: [.caseInsensitive])
-            mentioned.append(token)
-            replaced = true
+        let outcome = replaceNames(in: transcript, pairs: pairs)
+        let map = VoiceNameMap(currentName: current, tokenToName: tokenToName, mentionedTokens: outcome.mentioned)
+        return (outcome.text, map, outcome.replaced)
+    }
+
+    private static let singleCharCareCompounds: Set<String> = [
+        "小便", "小睡", "大便", "奶瓶", "奶粉", "母乳", "亲喂", "喂奶", "吸奶", "泵奶",
+        "喝奶", "吃奶", "吐奶", "溢奶", "喝水", "饮水", "温水", "睡眠", "睡觉", "入睡",
+        "醒来", "辅食", "尿布", "尿片", "尿裤", "纸尿", "洗澡", "沐浴", "体温", "体重",
+        "身高", "身长", "头围", "疫苗", "接种", "用药", "吃药", "外出", "出门", "记录",
+        "提醒", "宝宝", "孩子", "今天", "昨天", "明天", "上午", "下午", "晚上", "凌晨",
+        "小时", "分钟",
+    ]
+
+    /// Single-pass longest-first redaction so replacements never cascade into inserted tokens,
+    /// ASCII names respect alphanumeric word boundaries, and single-character CJK names don't
+    /// corrupt common care compounds like 小便 / 小睡 / 大便.
+    static func replaceNames(in text: String, pairs rawPairs: [(String, String)]) -> (text: String, mentioned: [String], replaced: Bool) {
+        var unique: [(String, String)] = []
+        for (name, token) in rawPairs {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            guard !unique.contains(where: { $0.0.caseInsensitiveCompare(trimmed) == .orderedSame }) else { continue }
+            unique.append((trimmed, token))
         }
-        let map = VoiceNameMap(currentName: current, tokenToName: tokenToName, mentionedTokens: mentioned)
-        return (text, map, replaced)
+        guard !unique.isEmpty, !text.isEmpty else { return (text, [], false) }
+        unique.sort { $0.0.count > $1.0.count }
+
+        func isASCIIAlnum(_ ch: Character?) -> Bool {
+            guard let scalar = ch?.unicodeScalars.first, ch?.unicodeScalars.count == 1 else { return false }
+            return (scalar.value >= 48 && scalar.value <= 57)
+                || (scalar.value >= 65 && scalar.value <= 90)
+                || (scalar.value >= 97 && scalar.value <= 122)
+        }
+
+        let pattern = unique.map { name, _ in
+            let escaped = NSRegularExpression.escapedPattern(for: name)
+            let prefix = isASCIIAlnum(name.first) ? "(?<![A-Za-z0-9])" : ""
+            let suffix = isASCIIAlnum(name.last) ? "(?![A-Za-z0-9])" : ""
+            return prefix + escaped + suffix
+        }.joined(separator: "|")
+
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return (text, [], false)
+        }
+
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+        guard !matches.isEmpty else { return (text, [], false) }
+
+        var output = ""
+        output.reserveCapacity(text.count)
+        var cursor = text.startIndex
+        var mentioned: [String] = []
+        var seenTokens = Set<String>()
+        var replaced = false
+
+        for match in matches {
+            guard let range = Range(match.range, in: text), range.lowerBound >= cursor else { continue }
+            let matched = String(text[range])
+            guard let pair = unique.first(where: { $0.0.caseInsensitiveCompare(matched) == .orderedSame }) else { continue }
+
+            if pair.0.count == 1 && !isASCIIAlnum(pair.0.first) {
+                var isCompound = false
+                if range.upperBound < text.endIndex {
+                    let next = text.index(after: range.upperBound)
+                    if singleCharCareCompounds.contains(String(text[range.lowerBound..<next])) {
+                        isCompound = true
+                    }
+                }
+                if !isCompound && range.lowerBound > text.startIndex {
+                    let prev = text.index(before: range.lowerBound)
+                    if singleCharCareCompounds.contains(String(text[prev..<range.upperBound])) {
+                        isCompound = true
+                    }
+                }
+                if isCompound { continue }
+            }
+
+            output.append(contentsOf: text[cursor..<range.lowerBound])
+            output.append(pair.1)
+            cursor = range.upperBound
+            replaced = true
+            if seenTokens.insert(pair.1).inserted {
+                mentioned.append(pair.1)
+            }
+        }
+
+        output.append(contentsOf: text[cursor..<text.endIndex])
+        return (output, mentioned, replaced)
     }
 
     private static func resolve(_ item: VoiceModelItem, anchor: VoiceAnchor, map: VoiceNameMap) -> VoiceItemDraft {
@@ -416,8 +494,16 @@ public struct SummaryFact: Equatable, Sendable, Identifiable {
 
 public enum HistorySummaryText {
     /// Facts already counted on the phone. The model is told not to add percentiles or a health conclusion.
-    public static func userText(total: String, facts: [SummaryFact]) -> String {
+    public static func userText(total: String, facts: [SummaryFact], language: ResolvedLanguage = .zh) -> String {
         let body = facts.map(\.line).joined(separator: "\n")
+        if language == .en {
+            return """
+            Write a one-sentence summary based only on the recorded facts below. Do not add percentiles, medical conclusions, or counts/amounts not listed.
+            Total: \(total)
+            \(body)
+            Return JSON {"text":"..."}.
+            """
+        }
         return """
         只根据下面这些已经发生的记录写一句摘要。不要写百分位，不要下健康结论，不要补充没有出现的次数或数量。
         合计: \(total)

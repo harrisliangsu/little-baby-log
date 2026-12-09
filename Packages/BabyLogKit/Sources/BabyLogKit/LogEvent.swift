@@ -164,7 +164,7 @@ extension LogEvent {
             return totalBreastSeconds(at: now)
         case .sleep, .pump, .bath, .outing, .custom:
             guard let start = startDate else { return 0 }
-            return max(0, (endDate ?? (kind == .custom ? start : now)).timeIntervalSince(start))
+            return max(0, (endDate ?? (kind.isTimerBased ? now : start)).timeIntervalSince(start))
         default:
             return 0
         }

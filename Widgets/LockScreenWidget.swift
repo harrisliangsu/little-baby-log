@@ -153,16 +153,14 @@ private struct Inline: View {
             Label {
                 Text("\(name) \(side) \(values.totalText)")
             } icon: {
-                RecordGlyph(name: RecordIcons.name(kind: .breastfeed), color: .primary)
-                    .frame(width: 14, height: 14)
+                Image(systemName: EventKind.breastfeed.symbolName)
             }
         } else if let feed = baby.lastFeed {
             let side = baby.nextSide.map { language == .zh ? " · \(UICopy.side($0, .zh))" : " · \($0.shortLabel)" } ?? ""
             Label {
                 Text(language == .zh ? "" : "Fed ") + Elapsed.since(feed.referenceDate) + Text((language == .zh ? "前" : " ago") + side)
             } icon: {
-                RecordGlyph(name: RecordIcons.name(kind: feed.kind), color: .primary)
-                    .frame(width: 14, height: 14)
+                Image(systemName: feed.kind.symbolName)
             }
         } else {
             Text(language == .zh ? "还没有喂奶" : "No feed yet")

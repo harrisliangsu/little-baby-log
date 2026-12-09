@@ -43,6 +43,7 @@ struct SleepHistory {
     var bedtimes: [(start: Date, minuteOfDay: Int)] = []
     /// Naps per day for up to 7 recent complete days that have any sleep logged.
     var napsPerDay: [Int] = []
+    let ageDays: Int
 
     static let historyDays = 14
     static let bedtimeDays = 7
@@ -57,6 +58,7 @@ struct SleepHistory {
     static let morningWakeRange = (4 * 60)..<(11 * 60)
 
     init(sleeps: [SleepSession], ageDays: Int, now: Date, calendar: Calendar) {
+        self.ageDays = ageDays
         let earliest = now.addingTimeInterval(-TimeInterval(Self.historyDays) * 86_400)
 
         var finished: [(start: Date, end: Date)] = []
@@ -171,8 +173,11 @@ struct SleepHistory {
     }
 
     /// How many naps a day this baby really takes, if there are at least 3 days of logs to say.
+    /// Night-only loggers record 0 daytime sleeps on every day; under 18 months treat median 0 as missing nap logs.
     var personalNapCount: Int? {
         guard napsPerDay.count >= PredictionMath.minimumSamples else { return nil }
-        return napsPerDay.sorted()[napsPerDay.count / 2]
+        let median = napsPerDay.sorted()[napsPerDay.count / 2]
+        if median == 0 && ageDays < 540 { return nil }
+        return median
     }
 }

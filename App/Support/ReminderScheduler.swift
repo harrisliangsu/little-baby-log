@@ -27,6 +27,7 @@ final class ReminderScheduler: ObservableObject {
 
     private var inFlight: Task<Void, Never>?
     private var runAgain = false
+    private var pendingPersistence: PersistenceController?
     private var readContext: NSManagedObjectContext?
     private let store: ReminderSettingsStore
     @Published private(set) var activeAlarmRuleIDs: Set<String> = []
@@ -84,13 +85,20 @@ final class ReminderScheduler: ObservableObject {
             intentIdentifiers: [],
             options: []
         )
-        UNUserNotificationCenter.current().setNotificationCategories([feed, rule])
+        let ruleNoLog = UNNotificationCategory(
+            identifier: ReminderCategory.ruleNoLog,
+            actions: [snooze, done],
+            intentIdentifiers: [],
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([feed, rule, ruleNoLog])
     }
 
     // MARK: Refresh
 
     /// Brings the notification center in line with the settings and the latest feeds, now.
     func refresh(persistence: PersistenceController = .shared) async {
+        pendingPersistence = persistence
         if let inFlight {
             runAgain = true
             await inFlight.value
@@ -99,7 +107,9 @@ final class ReminderScheduler: ObservableObject {
         let task = Task { @MainActor in
             repeat {
                 runAgain = false
-                await perform(persistence)
+                let active = pendingPersistence ?? .shared
+                pendingPersistence = nil
+                await perform(active)
             } while runAgain
             inFlight = nil
         }
@@ -112,6 +122,7 @@ final class ReminderScheduler: ObservableObject {
         let center = UNUserNotificationCenter.current()
         let now = Date()
         let babies = loadBabies(persistence, now: now)
+        OneShotRecordReminder.pruneDeletedBabies(keeping: Set(babies.map(\.id)))
         let allowed = await permission() == .granted
         let language = L10n.resolved
         let locale = Locale(identifier: language == .zh ? "zh-Hans" : "en")

@@ -66,4 +66,10 @@ struct AIStreamDecoderTests {
         #expect(ChatSurface.present("我是记录解析助手，可以整理成 JSON").text.isEmpty)
         #expect(!ChatSurface.present("今天喝了奶粉").text.contains("JSON"))
     }
+
+    @Test func crlfStreamsAndNormalJSONMentionsWorkCleanly() {
+        let crlfSSE = "data: {\"choices\":[{\"delta\":\r\ndata: {\"content\":\"你好\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"世界\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n"
+        #expect(AIStreamDecoder.assembledText(from: Data(crlfSSE.utf8), contentType: "text/event-stream") == "你好世界")
+        #expect(ChatSurface.present("导入支持 CSV 和 JSON 文件。").text == "导入支持 CSV 和 JSON 文件。")
+    }
 }

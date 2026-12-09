@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreData
 import BabyLogKit
 
@@ -19,16 +20,20 @@ enum HistoryMode: String, CaseIterable, Identifiable {
 
 /// History modes are remembered, with daily summary as the default.
 struct HistoryView: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
+    var isTabActive = true
 
     @AppStorage(Prefs.historyMode) private var mode: HistoryMode = .dailySummary
+    @Environment(\.persistence) private var persistence
     @Environment(\.uiLanguage) private var language
+    @Environment(\.scenePhase) private var scenePhase
     @State private var addEntry: EditorTarget?
+    @State private var todayAnchor = Calendar.current.startOfDay(for: .now)
     // nil means “today”, not the date on which this tab happened to be created.
     @State private var historicalTimelineDay: Date?
     private var timelineSelection: Binding<Date> {
         Binding(
-            get: { historicalTimelineDay ?? Calendar.current.startOfDay(for: .now) },
+            get: { historicalTimelineDay ?? todayAnchor },
             set: { historicalTimelineDay = Calendar.current.isDateInToday($0) ? nil : $0 }
         )
     }
@@ -54,11 +59,11 @@ struct HistoryView: View {
             Group {
                 switch mode {
                 case .dailySummary:
-                    DailySummaryView(baby: baby)
+                    DailySummaryView(baby: baby, isTabActive: isTabActive && scenePhase == .active, todayAnchor: todayAnchor)
                 case .recap:
-                    DayRecapView(baby: baby, embedded: true, historyDay: timelineSelection)
+                    DayRecapView(baby: baby, embedded: true, isTabActive: isTabActive && scenePhase == .active, historyDay: timelineSelection)
                 case .list:
-                    HistoryListView(baby: baby, filter: $listFilter, query: $listQuery)
+                    HistoryListView(baby: baby, filter: $listFilter, query: $listQuery, todayAnchor: todayAnchor)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -77,46 +82,67 @@ struct HistoryView: View {
         .systemBarChrome()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    ForEach(EventKind.allCases) { kind in
-                        Button {
-                            addEntry = .new(kind)
-                        } label: {
-                            Label(UICopy.kind(kind, language), systemImage: kind.symbolName)
+            if persistence.canEdit(baby) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(EventKind.allCases) { kind in
+                            Button {
+                                addEntry = .new(kind)
+                            } label: {
+                                Label(UICopy.kind(kind, language), systemImage: kind.symbolName)
+                            }
                         }
+                    } label: {
+                        Image(systemName: "plus")
                     }
-                } label: {
-                    Image(systemName: "plus")
+                    .accessibilityLabel(language == .zh ? "补记一条" : "Log a past entry")
+                    .accessibilityIdentifier("history-add-record")
                 }
-                .accessibilityLabel(language == .zh ? "补记一条" : "Log a past entry")
-                .accessibilityIdentifier("history-add-record")
             }
         }
         .sheet(item: $addEntry) { target in
             EventEditorView(baby: baby, target: target)
                 .adoptedAppearance()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshTodayAnchor() }
+        }
+        .onChange(of: isTabActive) { _, active in
+            if active { refreshTodayAnchor() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            refreshTodayAnchor()
+        }
+    }
+
+    private func refreshTodayAnchor() {
+        let today = Calendar.current.startOfDay(for: .now)
+        if today != todayAnchor { todayAnchor = today }
     }
 }
 
 /// Every entry, grouped by day, newest first.
 private struct HistoryListView: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
 
     @FetchRequest private var events: FetchedResults<LogEvent>
+    @Environment(\.persistence) private var persistence
     @Environment(\.managedObjectContext) private var context
     @Environment(\.appTheme) private var theme
     @Binding var filter: EventKind?
     @Binding var query: String
+    let todayAnchor: Date
     @State private var editor: EditorTarget?
     @State private var nursing: NursingSheetItem?
     @State private var deleteFailed = false
 
-    init(baby: Baby, filter: Binding<EventKind?>, query: Binding<String>) {
-        self.baby = baby
+    private var canEditBaby: Bool { persistence.canEdit(baby) }
+
+    init(baby: Baby, filter: Binding<EventKind?>, query: Binding<String>, todayAnchor: Date) {
+        _baby = ObservedObject(wrappedValue: baby)
         _filter = filter
         _query = query
+        self.todayAnchor = todayAnchor
         _events = FetchRequest(fetchRequest: LogEvent.requestAll(baby: baby))
     }
 
@@ -205,10 +231,12 @@ private struct HistoryListView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("history-entry")
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                delete(event)
-                            } label: {
-                                Label(UICopy.t(.delete, language), systemImage: "trash")
+                            if canEditBaby {
+                                Button(role: .destructive) {
+                                    delete(event)
+                                } label: {
+                                    Label(UICopy.t(.delete, language), systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -307,6 +335,7 @@ private struct HistoryListView: View {
     }
 
     private func delete(_ event: LogEvent) {
+        guard canEditBaby else { return }
         do {
             try WetDiaperLink.deleteRecords([event.objectID], in: context)
         } catch {

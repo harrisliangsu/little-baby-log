@@ -34,6 +34,7 @@ struct RangeSummarySheet: View {
                         .buttonStyle(.borderless)
                     }
                 }
+                .themedSection()
                 if aiEnabled, AIRuntime.access().maySend {
                     Section {
                         Button(language == .zh ? "查看将发送的内容" : "Review what would be sent") { showPreview() }
@@ -46,8 +47,10 @@ struct RangeSummarySheet: View {
                             Text(summary).font(.body)
                         }
                     }
+                    .themedSection()
                 }
             }
+            .themedList()
             .navigationTitle(language == .zh ? "这段记录" : "These records")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -70,7 +73,7 @@ struct RangeSummarySheet: View {
         guard let active = AIConfigurationCatalog.load().active,
               AIRuntime.access().maySend else { return }
         var removed = false
-        let text = AIRedactor.redact(HistorySummaryText.userText(total: total, facts: facts), names: names, removed: &removed)
+        let text = AIRedactor.redact(HistorySummaryText.userText(total: total, facts: facts, language: language), names: names, removed: &removed)
         consent = SummaryConsent(
             preview: AISendPreview(provider: active.provider, task: .rangeSummary, userText: text, removedBabyNames: removed),
             configuration: active

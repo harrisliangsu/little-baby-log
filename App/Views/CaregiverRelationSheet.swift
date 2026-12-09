@@ -10,13 +10,16 @@ struct CaregiverRelationSheet: View {
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @State private var draft: CaregiverRelationDraft
     @State private var managerID: UUID
+    private let hasExisting: Bool
 
     init(babyID: UUID, babyName: String, store: CaregiverRelationStore = CaregiverRelationStore()) {
         self.babyID = babyID
         self.babyName = babyName
         let manager = store.managerID()
+        let existing = store.relation(managerID: manager, babyID: babyID)
         _managerID = State(initialValue: manager)
-        _draft = State(initialValue: CaregiverRelationDraft(store.relation(managerID: manager, babyID: babyID)))
+        _draft = State(initialValue: CaregiverRelationDraft(existing))
+        self.hasExisting = existing != nil
     }
 
     private var language: ResolvedLanguage {
@@ -52,13 +55,26 @@ struct CaregiverRelationSheet: View {
                          ? "只是这台手机上的称呼。不会变成管理员，也不会发出邀请。"
                          : "A label on this phone. It does not grant access or send an invite.")
                 }
+                .themedSection()
                 if draft.kind == .custom {
                     Section {
                         TextField(chinese ? "称呼" : "Name", text: $draft.customTitle)
                             .accessibilityIdentifier("caregiver-relation-custom")
                     }
+                    .themedSection()
+                }
+                if hasExisting {
+                    Section {
+                        Button(chinese ? "清除关系" : "Clear relation", role: .destructive) {
+                            CaregiverRelationStore().clear(managerID: managerID, babyID: babyID)
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("caregiver-relation-clear")
+                    }
+                    .themedSection()
                 }
             }
+            .themedList()
             .navigationTitle(chinese ? "关系" : "Relation")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

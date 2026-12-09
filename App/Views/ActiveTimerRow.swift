@@ -6,6 +6,7 @@ struct ActiveTimerRow: View {
     @ObservedObject var event: LogEvent
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
+    @Environment(\.dynamicTypeSize) private var typeSize
     let onWake: () -> Void
     let onOpen: () -> Void
 
@@ -21,24 +22,33 @@ struct ActiveTimerRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            KindIcon(kind: event.kind, size: 52)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            HStack(spacing: 14) {
+                KindIcon(kind: event.kind, size: 52)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(timerTitle)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.secondary)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(DurationFormat.clock(elapsed(at: context.date)))
-                        .font(.system(size: 34, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(timerTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.secondary)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(DurationFormat.clock(elapsed(at: context.date)))
+                            .font(.system(size: 34, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                    }
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(theme.secondary)
                 }
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(theme.secondary)
             }
 
-            Spacer(minLength: 8)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: 8)
+            }
 
             Button {
                 if isNursing { onOpen() } else { onWake() }
@@ -48,6 +58,7 @@ struct ActiveTimerRow: View {
                     .lineLimit(1)
                     .fixedSize()
                     .frame(minWidth: 72)
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                     .themedOnColor()
@@ -74,8 +85,7 @@ struct ActiveTimerRow: View {
     private var subtitle: String {
         if isNursing {
             if let side = event.activeSide {
-                let name = side.title
-                return language == .zh ? "\(name)进行中" : "\(name) side running"
+                return language == .zh ? "\(UICopy.side(side, .zh))侧进行中" : "\(UICopy.side(side, .en)) side running"
             }
             return language == .zh ? "已暂停" : "Paused"
         }

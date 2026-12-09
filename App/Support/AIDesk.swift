@@ -79,6 +79,17 @@ final class AIDesk: ObservableObject {
     private func clearPending(for baby: UUID) {
         pendingForms.discardAll(for: baby)
         if pendingSend?.baby == baby { pendingSend = nil }
+        proposals = proposals.filter { $0.value.babyID != baby }
+    }
+
+    /// Explicitly removes an unreadable local history archive and starts a clean history for this baby.
+    func resetUnavailableHistory(for baby: UUID) {
+        try? files?.remove(for: baby)
+        clearPending(for: baby)
+        let fresh = AIChatHistory(babyID: baby)
+        histories[baby] = fresh
+        inaccessible.remove(baby)
+        _ = persist(fresh)
     }
 
     func removeHistory(for baby: UUID) throws {
@@ -88,10 +99,36 @@ final class AIDesk: ObservableObject {
         inaccessible.remove(baby)
         seeded = seeded.filter { !$0.hasPrefix(baby.uuidString + "|") }
     }
+
+    struct ChatProposal: Equatable {
+        var babyID: UUID
+        var sessionID: UUID
+        var plan: ChatWritePlan
+        var blankCard: HomeCard?
+    }
+
     @Published private var verification: [UUID: AIVerifyRecord] = [:]
     private var verificationRequests: [UUID: UUID] = [:]
     @Published var pendingSend: AIPendingSend?
     @Published private(set) var pendingForms = ScopedDraftQueue<EventDraft>()
+    @Published private(set) var proposals: [UUID: ChatProposal] = [:]
+
+    var sendingBabyID: UUID? {
+        histories.values.first(where: { $0.active.messages.contains(where: { $0.delivery == .sending }) })?.babyID
+    }
+
+    func setProposal(_ plan: ChatWritePlan, blankCard: HomeCard?, for messageID: UUID, baby: UUID, session: UUID) {
+        proposals[messageID] = ChatProposal(babyID: baby, sessionID: session, plan: plan, blankCard: blankCard)
+    }
+
+    func proposal(for messageID: UUID, session: UUID) -> ChatProposal? {
+        guard let item = proposals[messageID], item.sessionID == session else { return nil }
+        return item
+    }
+
+    func clearProposal(for messageID: UUID) {
+        proposals[messageID] = nil
+    }
 
     func thread(for baby: UUID) -> AIChatThread {
         histories[baby]?.active ?? AIChatHistory(babyID: baby).active
@@ -158,17 +195,20 @@ final class AIDesk: ObservableObject {
     }
 
     /// These two messages stay on-device even when the user later continues this conversation with a provider.
-    func completeLocally(baby: UUID, message id: UUID, text: String, readPlan: ChatReadPlan? = nil) {
+    @discardableResult
+    func completeLocally(baby: UUID, message id: UUID, text: String, readPlan: ChatReadPlan? = nil) -> UUID? {
         var thread = thread(for: baby)
         guard let index = thread.messages.firstIndex(where: { $0.id == id }),
-              [.draft, .failed, .sending].contains(thread.messages[index].delivery) else { return }
+              [.draft, .failed, .sending].contains(thread.messages[index].delivery) else { return nil }
         thread.messages[index].isLocalOnly = true
         thread.messages[index].localReadPlan = readPlan
         thread.messages[index].delivery = .sent
         thread.messages[index].failure = nil
         thread.messages[index].records = []
-        thread.messages.append(AIChatMessage(role: .assistant, text: text, delivery: .sent, isLocalOnly: true))
+        let reply = AIChatMessage(role: .assistant, text: text, delivery: .sent, isLocalOnly: true)
+        thread.messages.append(reply)
         replaceThread(thread)
+        return reply.id
     }
 
     @Published private var seeded: Set<String> = []

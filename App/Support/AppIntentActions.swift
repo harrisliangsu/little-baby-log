@@ -42,13 +42,19 @@ enum AppIntentActions {
         _ babyID: String,
         _ action: (UUID, NSManagedObjectContext) -> Bool
     ) async throws {
+        let token = BackgroundTaskToken.begin(name: "intent-\(name)")
+        defer { token.end() }
         let persistence = PersistenceController.shared
         guard persistence.loadError == nil, let id = UUID(uuidString: babyID) else {
             log.error("\(name, privacy: .public): store unavailable or bad baby id")
             throw IsolatedWriteError.storeUnavailable
         }
         let changed = try persistence.viewContext.performIsolatedWrite { writer in
-            action(id, writer)
+            let request = Baby.fetchRequest()
+            request.predicate = NSPredicate(format: "uuid == %@", id as CVarArg)
+            request.fetchLimit = 1
+            guard let baby = try writer.fetch(request).first, persistence.canEdit(baby) else { return false }
+            return action(id, writer)
         }
         if !changed {
             log.notice("\(name, privacy: .public): no matching state change")

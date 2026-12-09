@@ -11,26 +11,40 @@ final class SaveTrace: ObservableObject {
     private var lines: [String] = []
 
     func reset() {
+        #if DEBUG
         lines.removeAll()
         lastClose = "none"
         summary = ""
+        #endif
     }
 
     func markClosed(_ reason: String) {
+        #if DEBUG
         lastClose = reason
+        #endif
     }
 
     func record(_ line: String) {
+        #if DEBUG
         lines.append(line)
         if lines.count > 8 { lines.removeFirst(lines.count - 8) }
         summary = lines.joined(separator: " | ")
+        #endif
     }
 
     static func babyID(_ id: UUID?) -> String {
+        #if DEBUG
         id.map { String($0.uuidString.prefix(8)) } ?? "nil"
+        #else
+        ""
+        #endif
     }
 
     static func contextID(_ context: NSManagedObjectContext) -> String {
+        #if DEBUG
         String(UInt(bitPattern: ObjectIdentifier(context)), radix: 16)
+        #else
+        ""
+        #endif
     }
 }

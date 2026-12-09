@@ -39,6 +39,8 @@ public enum ReminderCategory {
     public static let snoozeMinutes = 15
     /// A rule reminder: snooze, mark done, or open the related card.
     public static let rule = "lbl.category.rule"
+    /// A rule reminder without a baby record card (e.g. caregiver or custom text): snooze or mark done only.
+    public static let ruleNoLog = "lbl.category.rule.nolog"
     public static let done = "lbl.action.done"
     public static let openLog = "lbl.action.openLog"
 }
@@ -424,10 +426,9 @@ public enum ReminderPlanner {
         guard let babyID = userInfo[ReminderUserInfoKey.babyID].flatMap(UUID.init(uuidString:)) else { return false }
         guard let baby = babies.first(where: { $0.id == babyID }) else { return true }
         if let ruleID = userInfo[ReminderUserInfoKey.ruleID].flatMap(UUID.init(uuidString:)) {
-            guard baby.settings.rules.contains(where: { $0.id == ruleID && $0.isEnabled }) else { return true }
-            guard let since = userInfo[ReminderUserInfoKey.since].flatMap(Double.init),
-                  let rule = baby.settings.rules.first(where: { $0.id == ruleID }),
-                  let current = CareRulePlanner.measuredFrom(rule: rule, baby: baby) else { return false }
+            guard let rule = baby.settings.rules.first(where: { $0.id == ruleID && $0.isEnabled }) else { return true }
+            guard let since = userInfo[ReminderUserInfoKey.since].flatMap(Double.init) else { return false }
+            guard let current = CareRulePlanner.measuredFrom(rule: rule, baby: baby) else { return true }
             return abs(current.timeIntervalSince1970 - since) > 0.5
         }
         if !baby.settings.rules.isEmpty, FeedReminderInfo(userInfo: userInfo) != nil { return true }

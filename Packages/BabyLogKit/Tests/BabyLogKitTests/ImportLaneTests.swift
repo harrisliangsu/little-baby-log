@@ -105,4 +105,24 @@ struct ImportLaneTests {
         }
         #expect(ImportTraffic.modelRequests == 0)
     }
+
+    @Test func utf8BomJSONStaysOfflineInBothDoors() {
+        ImportTraffic.reset()
+        let json = """
+        {"schema":"littlebabylog.import","schemaVersion":1,"rows":[{"babyName":"月月","kind":"diaper","start":"2026-03-10T09:00:00+08:00","diaper":"wet"}]}
+        """
+        var bom = Data([0xEF, 0xBB, 0xBF])
+        bom.append(Data(json.utf8))
+        guard case .schema(let ordinary) = ImportIntake.openOrdinary(data: bom, filename: "backup.json") else {
+            Issue.record("BOM JSON must open as schema in ordinary import")
+            return
+        }
+        guard case .schema(let assisted) = ImportIntake.openAssisted(data: bom, filename: "backup.json") else {
+            Issue.record("BOM JSON must stay offline as schema in assisted import")
+            return
+        }
+        #expect(ordinary.rows.count == 1)
+        #expect(assisted.rows.count == 1)
+        #expect(ImportTraffic.modelRequests == 0)
+    }
 }

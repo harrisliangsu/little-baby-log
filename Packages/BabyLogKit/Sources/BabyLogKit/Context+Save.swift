@@ -20,6 +20,7 @@ extension NSManagedObjectContext {
         }
         let writer = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
         writer.persistentStoreCoordinator = coordinator
+        writer.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
         writer.name = "isolatedWrite"
         return try writer.performAndWait {
             let result = try write(writer)

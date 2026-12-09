@@ -180,7 +180,7 @@ public struct DayRecap {
             return bounds.lastIndex { $0.start <= date }
         }
         for event in events {
-            guard let start = event.startDate else { continue }
+            guard let start = event.startDate, !WetDiaperLink.isAutomatic(event) else { continue }
             if let index = hourIndex(of: start) { buckets[index].append(event) }
             if event.kind == .sleep, let end = event.endDate, end > start, let index = hourIndex(of: end),
                start < bounds[index].start {

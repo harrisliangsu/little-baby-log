@@ -1818,13 +1818,19 @@ final class SmokeUITests: XCTestCase {
     /// Home Cards usually expose the full settings row as the switch AX frame.
     /// The visual track is centered about 44 points from that row's trailing edge.
     private func setHomeCardSwitch(_ control: XCUIElement, on: Bool) {
-        if control.value as? String == (on ? "1" : "0") { return }
+        let wanted = on ? "1" : "0"
+        if control.value as? String == wanted { return }
         let width = control.frame.width
         XCTAssertGreaterThan(width, 0, "Home Card switch has no frame")
         guard width > 0 else { return }
         let x = width > 100 ? 1 - 44 / width : 0.5
         control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
-        // A slow AX query isn't a missed tap. A second tap may undo the first.
+        // Wait long enough that a slow AX query settles before deciding the tap was dropped.
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: control)
+        if XCTWaiter().wait(for: [ready], timeout: 15) == .completed { return }
+        if control.value as? String != wanted {
+            control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        }
         assertHomeCardSwitchValue(control, on: on)
     }
 

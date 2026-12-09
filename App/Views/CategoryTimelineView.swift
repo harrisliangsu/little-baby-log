@@ -8,6 +8,7 @@ struct CategoryTimelineView: View {
     let card: HomeCard
 
     @Environment(\.managedObjectContext) private var context
+    @Environment(\.persistence) private var persistence
     @Environment(\.appTheme) private var theme
     @AppStorage(AppLanguage.storageKey) private var languageRaw = AppLanguage.storedDefault.rawValue
     @AppStorage(Prefs.volumeUnit) private var volumeUnit: VolumeUnit = Prefs.defaultVolumeUnit
@@ -17,13 +18,14 @@ struct CategoryTimelineView: View {
     @State private var range: TimelineChoice = .today
     @State private var pickedDay = Date()
     @State private var editor: EditorTarget?
+    @State private var nursing: NursingSheetItem?
     @AppStorage(AIPreferences.enabledKey) private var aiEnabled = false
     @State private var showSummary = false
     @State private var summaryOpenID: String?
     @State private var deleteFailed = false
 
     init(baby: Baby, card: HomeCard) {
-        self.baby = baby
+        _baby = ObservedObject(wrappedValue: baby)
         self.card = card
         _events = FetchRequest(fetchRequest: LogEvent.requestAll(baby: baby))
     }
@@ -54,15 +56,18 @@ struct CategoryTimelineView: View {
     var body: some View {
         List {
             Section {
-                Picker(Copy.today(language), selection: $range) {
-                    Text(Copy.today(language)).tag(TimelineChoice.today)
-                    Text(Copy.yesterday(language)).tag(TimelineChoice.yesterday)
-                    Text(Copy.last7(language)).tag(TimelineChoice.last7)
-                    Text(Copy.all(language)).tag(TimelineChoice.all)
-                    Text(Copy.pickDate(language)).tag(TimelineChoice.pick)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        rangePill(.today, Copy.today(language))
+                        rangePill(.yesterday, Copy.yesterday(language))
+                        rangePill(.last7, Copy.last7(language))
+                        rangePill(.all, Copy.all(language))
+                        rangePill(.pick, Copy.pickDate(language))
+                    }
+                    .padding(.vertical, 2)
                 }
-                .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 if range == .pick {
                     DatePicker(Copy.pickDate(language), selection: $pickedDay, displayedComponents: .date)
                 }
@@ -89,7 +94,7 @@ struct CategoryTimelineView: View {
                 Section {
                     ForEach(rows, id: \.objectID) { event in
                         Button {
-                            editor = .edit(event)
+                            open(event)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(timeLine(event))
@@ -99,10 +104,12 @@ struct CategoryTimelineView: View {
                                         .foregroundStyle(theme.secondary)
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
-                    .onDelete(perform: delete)
+                    .onDelete(perform: persistence.canEdit(baby) ? delete : nil)
                 }
                 .themedSection()
             }
@@ -114,22 +121,51 @@ struct CategoryTimelineView: View {
             EventEditorView(baby: baby, target: target)
                 .adoptedAppearance()
         }
-        .sheet(isPresented: $showSummary) {
+        .sheet(item: $nursing) { item in
+            BreastTimerView(event: item.event, suggestedSide: item.suggestedSide)
+                .adoptedAppearance()
+        }
+        .sheet(isPresented: $showSummary, onDismiss: openSummaryEvent) {
             RangeSummarySheet(total: totalLine, facts: facts, names: [baby.displayName], onOpen: { id in
                 summaryOpenID = id
                 showSummary = false
             })
             .adoptedAppearance()
         }
-        .onChange(of: showSummary) { _, showing in
-            guard !showing, let id = summaryOpenID else { return }
-            summaryOpenID = nil
-            if let event = rows.first(where: { $0.uuid?.uuidString == id }) {
-                editor = .edit(event)
-            }
-        }
         .alert(language == .zh ? "未能删除记录" : "Couldn’t delete the record", isPresented: $deleteFailed) {
             Button(UICopy.t(.done, language), role: .cancel) {}
+        }
+    }
+
+    private func rangePill(_ choice: TimelineChoice, _ title: String) -> some View {
+        let selected = range == choice
+        return Button {
+            range = choice
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? theme.onColor : theme.primaryText)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(selected ? theme.accent : theme.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func open(_ event: LogEvent) {
+        if event.kind == .breastfeed, event.isRunning {
+            nursing = NursingSheetItem(event: event, suggestedSide: nil)
+        } else {
+            editor = .edit(event)
+        }
+    }
+
+    private func openSummaryEvent() {
+        guard let id = summaryOpenID else { return }
+        summaryOpenID = nil
+        if let event = rows.first(where: { $0.uuid?.uuidString == id }) {
+            open(event)
         }
     }
 
@@ -157,7 +193,7 @@ struct CategoryTimelineView: View {
     private func timeLine(_ event: LogEvent) -> String {
         let start = event.startDate ?? .now
         let clock = start.formatted(date: .abbreviated, time: .shortened)
-        if let end = event.endDate, event.kind.hasDuration {
+        if let end = event.endDate, event.kind.hasDuration, end > start {
             return "\(clock) – \(end.formatted(date: .omitted, time: .shortened))"
         }
         return clock
@@ -189,6 +225,7 @@ struct CategoryTimelineView: View {
     }
 
     private func delete(_ offsets: IndexSet) {
+        guard persistence.canEdit(baby) else { return }
         let visible = rows
         do {
             try WetDiaperLink.deleteRecords(offsets.map { visible[$0].objectID }, in: context)

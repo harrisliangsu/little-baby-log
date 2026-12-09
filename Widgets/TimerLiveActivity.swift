@@ -17,12 +17,20 @@ struct TimerLiveActivityWidget: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
+                    let language = resolvedLanguage(for: state)
                     HStack(spacing: 8) {
                         WidgetKindIcon(kind: attributes.kind, size: 30)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(subtitle(attributes, state))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(subtitle(attributes, state, language: language))
                                 .font(.system(size: 16, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if !attributes.babyName.isEmpty {
+                                Text(attributes.babyName)
+                                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
                 }
@@ -34,7 +42,7 @@ struct TimerLiveActivityWidget: Widget {
                         .minimumScaleFactor(0.7)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    TimerButtons(attributes: attributes, state: state)
+                    TimerButtons(attributes: attributes, state: state, language: resolvedLanguage(for: state))
                         .frame(height: 42)
                 }
             } compactLeading: {
@@ -60,8 +68,7 @@ struct TimerLiveActivityWidget: Widget {
         return attributes.kind == .breastfeed ? DeepLink.nursing(babyID: babyID).url : DeepLink.today(babyID: babyID).url
     }
 
-    private func subtitle(_ attributes: TimerActivityAttributes, _ state: TimerActivityAttributes.ContentState) -> String {
-        let language = activityLanguage()
+    private func subtitle(_ attributes: TimerActivityAttributes, _ state: TimerActivityAttributes.ContentState, language: ResolvedLanguage) -> String {
         guard attributes.kind == .breastfeed else { return language == .zh ? "睡眠中" : "Sleeping" }
         let values = NursingValues(state)
         if let side = values.activeSide {
@@ -71,7 +78,9 @@ struct TimerLiveActivityWidget: Widget {
     }
 }
 
-fileprivate func activityLanguage() -> ResolvedLanguage {
+fileprivate func resolvedLanguage(for state: TimerActivityAttributes.ContentState) -> ResolvedLanguage {
+    if state.languageCode == ResolvedLanguage.en.rawValue { return .en }
+    if state.languageCode == ResolvedLanguage.zh.rawValue { return .zh }
     guard let url = AppGroup.snapshotURL, let snapshot = WidgetSnapshot.read(from: url) else { return .zh }
     return snapshot.resolvedLanguage
 }
@@ -97,11 +106,18 @@ private struct TimerBanner: View {
     private var values: NursingValues { NursingValues(state) }
 
     var body: some View {
+        let language = resolvedLanguage(for: state)
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 WidgetKindIcon(kind: attributes.kind, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(headline)
+                    if !attributes.babyName.isEmpty {
+                        Text(attributes.babyName)
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text(headline(language: language))
                         .font(.system(size: 20, weight: .semibold, design: .rounded))
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
@@ -117,7 +133,7 @@ private struct TimerBanner: View {
                 HStack(spacing: 8) {
                     ForEach(BreastSide.allCases) { side in
                         HStack(spacing: 6) {
-                            Text(activityLanguage() == .zh ? UICopy.side(side, .zh) : side.title)
+                            Text(language == .zh ? UICopy.side(side, .zh) : side.title)
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                             NursingSideClock(values: values, side: side)
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -127,13 +143,12 @@ private struct TimerBanner: View {
                     }
                 }
             }
-            TimerButtons(attributes: attributes, state: state)
+            TimerButtons(attributes: attributes, state: state, language: language)
                 .frame(height: 44)
         }
     }
 
-    private var headline: String {
-        let language = activityLanguage()
+    private func headline(language: ResolvedLanguage) -> String {
         guard attributes.kind == .breastfeed else { return language == .zh ? "睡眠中" : "Sleeping" }
         if let side = values.activeSide {
             return language == .zh ? "亲喂 · \(UICopy.side(side, .zh))" : "Nursing · \(side.title)"
@@ -146,6 +161,7 @@ private struct TimerBanner: View {
 private struct TimerButtons: View {
     let attributes: TimerActivityAttributes
     let state: TimerActivityAttributes.ContentState
+    let language: ResolvedLanguage
 
     private var babyID: UUID? { UUID(uuidString: attributes.babyID) }
     private var eventID: UUID? { attributes.eventID.flatMap(UUID.init(uuidString:)) }
@@ -158,7 +174,7 @@ private struct TimerButtons: View {
                     ForEach(BreastSide.allCases) { side in
                         Button(intent: NursingSideIntent(babyID: babyID, side: side)) {
                             TileLabel(
-                                title: activityLanguage() == .zh ? UICopy.side(side, .zh) : side.title,
+                                title: language == .zh ? UICopy.side(side, .zh) : side.title,
                                 systemImage: "pause.fill",
                                 recordIcon: values.activeSide == side ? nil : RecordIcons.name(kind: .breastfeed),
                                 tint: side.color,
@@ -168,13 +184,13 @@ private struct TimerButtons: View {
                         .buttonStyle(.plain)
                     }
                     Button(intent: FinishNursingIntent(babyID: babyID, eventID: eventID)) {
-                        TileLabel(title: activityLanguage() == .zh ? "完成" : "Done", systemImage: "checkmark", tint: .green, filled: true)
+                        TileLabel(title: language == .zh ? "完成" : "Done", systemImage: "checkmark", tint: .green, filled: true)
                     }
                     .buttonStyle(.plain)
                 }
             } else {
                 Button(intent: SetSleepIntent(babyID: babyID, startsSleep: false, eventID: eventID)) {
-                    TileLabel(title: activityLanguage() == .zh ? "醒来" : "Wake up", systemImage: "sun.max.fill", tint: .orange, filled: true)
+                    TileLabel(title: language == .zh ? "醒来" : "Wake up", systemImage: "sun.max.fill", tint: .orange, filled: true)
                 }
                 .buttonStyle(.plain)
             }

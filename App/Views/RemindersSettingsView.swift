@@ -33,6 +33,7 @@ struct RemindersSettingsView: View {
     }
 
     @State private var permission: ReminderScheduler.Permission = .notDetermined
+    @State private var oneShotReminders: [OneShotRecordReminder.Item] = []
 
     private var language: ResolvedLanguage {
         (AppLanguage(rawValue: languageRaw) ?? .zhHans).resolved()
@@ -55,6 +56,36 @@ struct RemindersSettingsView: View {
                         editNap: { panel = .nap(id) }
                     )
                 }
+            }
+            if !oneShotReminders.isEmpty {
+                Section {
+                    ForEach(oneShotReminders) { item in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                Text(item.fireDate.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Button(role: .destructive) {
+                                OneShotRecordReminder.cancel(id: item.id)
+                                oneShotReminders = OneShotRecordReminder.upcoming()
+                            } label: {
+                                Text(UICopy.t(.cancel, language))
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    .onDelete { offsets in
+                        let ids = offsets.map { oneShotReminders[$0].id }
+                        OneShotRecordReminder.cancel(ids: ids)
+                        oneShotReminders = OneShotRecordReminder.upcoming()
+                    }
+                } header: {
+                    Text(zh ? "临时单次提醒" : "One-time reminders")
+                }
+                .themedSection()
             }
             Section {
             } footer: {
@@ -92,10 +123,12 @@ struct RemindersSettingsView: View {
                 store.save(adopted, for: id)
             }
             permission = await ReminderScheduler.shared.permission()
+            oneShotReminders = OneShotRecordReminder.upcoming()
             ReminderScheduler.shared.registerCategories(language: language)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                oneShotReminders = OneShotRecordReminder.upcoming()
                 Task { permission = await ReminderScheduler.shared.permission() }
             }
         }
@@ -204,6 +237,7 @@ struct RemindersSettingsView: View {
         settingsByBaby[babyID] = new
         let store = ReminderSettingsStore()
         store.save(new, for: babyID)
+        WidgetSnapshotWriter.shared.refresh()
         let name = baby.displayName
         Task {
             let scheduler = ReminderScheduler.shared

@@ -11,6 +11,11 @@ enum AppServices {
     private static var cancellables = Set<AnyCancellable>()
     private static var started = false
 
+    private struct SnapshotPrefs: Equatable {
+        var strings: [String]
+        var reminders: Data?
+    }
+
     /// Call once at launch. Safe to call again.
     static func start(persistence: PersistenceController = .shared) {
         guard !started else { return }
@@ -26,10 +31,14 @@ enum AppServices {
         let remote = center.publisher(for: .NSPersistentStoreRemoteChange)
             .filter { ($0.object as? NSPersistentStoreCoordinator) === coordinator }
             .map { _ in () }
-        // Selected baby and units are part of the snapshot. UserDefaults posts for every key, so only pass on
-        // a change of one of those three values.
-        func currentPrefs() -> [String] {
-            [Prefs.selectedBabyID, Prefs.volumeUnit, Prefs.unitSystem, AppLanguage.storageKey].map { UserDefaults.standard.string(forKey: $0) ?? "" }
+        // Selected baby, units, language, and reminder rules are part of the snapshot. UserDefaults posts
+        // for every key, so only pass on a change of one of those values.
+        func currentPrefs() -> SnapshotPrefs {
+            let defaults = UserDefaults.standard
+            return SnapshotPrefs(
+                strings: [Prefs.selectedBabyID, Prefs.volumeUnit, Prefs.unitSystem, AppLanguage.storageKey].map { defaults.string(forKey: $0) ?? "" },
+                reminders: defaults.data(forKey: ReminderSettingsStore.defaultsKey)
+            )
         }
         let prefs = center.publisher(for: UserDefaults.didChangeNotification)
             .map { _ in currentPrefs() }
@@ -80,12 +89,19 @@ enum AppServices {
                 Task { @MainActor in
                     ReminderScheduler.shared.registerCategories(language: language)
                     await ReminderScheduler.shared.refresh()
+                    await LiveActivityManager.shared.reconcile(.change)
                 }
             }
             .store(in: &cancellables)
 
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
-            .sink { _ in Task { await syncNow() } }
+            .sink { _ in
+                let token = BackgroundTaskToken.begin(name: "background-sync")
+                Task { @MainActor in
+                    defer { token.end() }
+                    await syncNow()
+                }
+            }
             .store(in: &cancellables)
 
         CloudSyncStatus.shared.start(persistence: persistence)
@@ -98,12 +114,17 @@ enum AppServices {
         }
     }
 
-    /// Drops the subscriptions bound to the previous store and watches the replacement.
-    static func restart(persistence: PersistenceController) {
+    /// Stops all store-bound subscriptions and resets background read contexts before closing stores.
+    static func stop() {
         cancellables.removeAll()
         started = false
         CloudSyncStatus.shared.stop()
         ReminderScheduler.shared.resetReadContext()
+    }
+
+    /// Drops the subscriptions bound to the previous store and watches the replacement.
+    static func restart(persistence: PersistenceController) {
+        stop()
         start(persistence: persistence)
     }
 
@@ -122,5 +143,28 @@ enum AppServices {
         WidgetSnapshotWriter.shared.refresh()
         await LiveActivityManager.shared.reconcile(trigger)
         await ReminderScheduler.shared.refresh()
+    }
+}
+
+/// Manages a UIKit background task with an expiration handler and idempotent completion.
+@MainActor
+final class BackgroundTaskToken {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    var isValid: Bool { id != .invalid }
+
+    static func begin(name: String) -> BackgroundTaskToken {
+        let token = BackgroundTaskToken()
+        token.id = UIApplication.shared.beginBackgroundTask(withName: name) {
+            Task { @MainActor in token.end() }
+        }
+        return token
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        let current = id
+        id = .invalid
+        UIApplication.shared.endBackgroundTask(current)
     }
 }

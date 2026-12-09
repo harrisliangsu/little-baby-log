@@ -118,7 +118,7 @@ enum ReminderResponder {
                 let request = Baby.fetchRequest()
                 request.predicate = NSPredicate(format: "uuid == %@", babyID as CVarArg)
                 request.fetchLimit = 1
-                guard let baby = try writer.fetch(request).first else { return }
+                guard let baby = try writer.fetch(request).first, persistence.canEdit(baby) else { return }
                 // Start means start: if this side is already running, don't pause it.
                 let running = try writer.fetch(LogEvent.requestRunning(baby: baby)).first { $0.kind == .breastfeed }
                 guard running?.activeSide != side else { return }
@@ -145,6 +145,7 @@ enum ReminderResponder {
             withIdentifiers: [ReminderIdentifier.snooze(babyID: babyID, ruleID: ruleID)]
         )
         await ReminderScheduler.shared.refresh()
+        WidgetSnapshotWriter.shared.refresh()
     }
 
     private static func snooze(_ response: ReminderResponse) async {
@@ -164,8 +165,11 @@ enum ReminderResponder {
     /// export the change so a partner sees the timer start.
     private static func keepAliveForSync() {
         guard PersistenceController.shared.isCloudSyncEnabled else { return }
-        let task = UIApplication.shared.beginBackgroundTask(withName: "reminder-action-sync", expirationHandler: nil)
-        guard task != .invalid else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { UIApplication.shared.endBackgroundTask(task) }
+        let token = BackgroundTaskToken.begin(name: "reminder-action-sync")
+        guard token.isValid else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(8))
+            token.end()
+        }
     }
 }

@@ -50,7 +50,7 @@ struct BabyFormView: View {
         guard let text else { return nil }
         let parts = text.split(separator: ":").compactMap { Int($0) }
         guard parts.count == 2 else { return nil }
-        return civilCalendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: .now)
+        return civilCalendar.date(from: DateComponents(year: 2020, month: 1, day: 1, hour: parts[0], minute: parts[1]))
     }
 
     private static var civilCalendar: Calendar {
@@ -67,14 +67,39 @@ struct BabyFormView: View {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var canEditBaby: Bool {
+        guard let baby else { return true }
+        return persistence.canEdit(baby)
+    }
+
     private var canDelete: Bool {
         guard let baby else { return false }
         return !persistence.isInSharedStore(baby)
     }
 
+    private var formattedBirthClock: String? {
+        guard hasClock else { return nil }
+        let parts = Self.civilCalendar.dateComponents([.hour, .minute], from: birthClock)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    private var hasUnsavedChanges: Bool {
+        guard canEditBaby else { return false }
+        if pendingImage != nil || removePhoto { return true }
+        guard let baby else {
+            return !trimmedName.isEmpty || !gender.isEmpty || hasClock
+        }
+        return name != (baby.name ?? "")
+            || gender != (baby.genderRaw ?? "")
+            || formattedBirthClock != baby.birthClock
+            || timeZoneID != (baby.birthTimeZoneID ?? "Asia/Shanghai")
+            || !Self.civilCalendar.isDate(birthDate, inSameDayAs: baby.birthDate ?? birthDate)
+    }
+
     var body: some View {
         if embedsNavigation {
             NavigationStack { editor }
+                .interactiveDismissDisabled(hasUnsavedChanges)
         } else {
             editor
         }
@@ -82,7 +107,16 @@ struct BabyFormView: View {
 
     private var editor: some View {
         Form {
+            if !canEditBaby {
+                Section {
+                    Text(language == .zh ? "此宝宝为只读共享，仅可查看资料。" : "This shared baby is view-only.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .themedSection()
+            }
             avatarSection
+                .disabled(!canEditBaby)
             Section {
                 TextField(UICopy.t(.babyName, language), text: $name,
                           prompt: Text(UICopy.t(.babyName, language)).foregroundColor(.secondary))
@@ -113,6 +147,7 @@ struct BabyFormView: View {
                     }
                     cultureSection
                 }
+                .disabled(!canEditBaby)
                 .themedSection()
 
                 if let id = baby?.uuid {
@@ -148,7 +183,7 @@ struct BabyFormView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(UICopy.t(.save, language)) { save() }
                         .fontWeight(.semibold)
-                        .disabled(trimmedName.isEmpty || isLoadingPhoto)
+                        .disabled(!canEditBaby || trimmedName.isEmpty || isLoadingPhoto)
                         .accessibilityIdentifier("baby-form-save")
                 }
             }
@@ -240,6 +275,7 @@ struct BabyFormView: View {
     }
 
     private func save() {
+        guard canEditBaby else { return }
         let trimmed = trimmedName
         guard !trimmed.isEmpty else { return }
         let existingID = savedAvatarTarget ?? baby?.objectID
@@ -312,12 +348,24 @@ struct BabyFormView: View {
         let id = baby.objectID
         let uuid = baby.uuid
         do {
-            try context.performIsolatedWrite { writer in
+            let nextSelectedID: UUID? = try context.performIsolatedWrite { writer in
                 writer.delete(try writer.savedRecord(id, as: Baby.self))
+                let remaining = try writer.fetch(Baby.lblAllByCreation())
+                return remaining.first(where: { $0.objectID != id && !$0.isDeleted })?.uuid
             }
             if let uuid {
-                try AIDesk.shared.removeHistory(for: uuid)
+                try? AIDesk.shared.removeHistory(for: uuid)
                 try? BabyAvatarStore.remove(id: uuid)
+                ReminderSettingsStore().remove(babyID: uuid)
+                OneShotRecordReminder.cancelAll(forBabyID: uuid)
+                let relationStore = CaregiverRelationStore()
+                relationStore.clear(managerID: relationStore.managerID(), babyID: uuid)
+                let existingLayout = UserDefaults.standard.string(forKey: HomeLayoutStore.storageKey)
+                let updatedLayout = HomeLayoutStore.remove(babyID: uuid, from: existingLayout.map { Data($0.utf8) })
+                UserDefaults.standard.set(String(decoding: updatedLayout, as: UTF8.self), forKey: HomeLayoutStore.storageKey)
+                if UserDefaults.standard.string(forKey: Prefs.selectedBabyID) == uuid.uuidString {
+                    UserDefaults.standard.set(nextSelectedID?.uuidString ?? "", forKey: Prefs.selectedBabyID)
+                }
             }
             dismiss()
         } catch {

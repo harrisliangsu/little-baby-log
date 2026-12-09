@@ -9,7 +9,7 @@ struct VaccinePanelView: View {
     @Environment(\.uiLanguage) private var language
     @Environment(\.appTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .caption) private var dateWidth: CGFloat = 76
+    @ScaledMetric(relativeTo: .caption) private var dateWidth: CGFloat = 92
     @ScaledMetric(relativeTo: .footnote) private var actionWidth: CGFloat = 52
     @AppStorage("vaccine.panel.city") private var selectedCity = ""
     @AppStorage("vaccine.panel.outsideChina") private var outsideChina = false
@@ -87,8 +87,14 @@ struct VaccinePanelView: View {
     private var catalog: VaccineCatalog { VaccineCatalog(city: coverage) }
     private var title: String { t("疫苗面板", "Vaccines") }
 
+    private var hasBornDate: Bool {
+        guard let birth = baby.birthDate else { return false }
+        let calendar = Calendar.current
+        return calendar.startOfDay(for: birth) <= calendar.startOfDay(for: .now)
+    }
+
     private var upcoming: [VaccinePlannedDose] {
-        guard !outsideChina, let birth = baby.birthDate, birth <= .now else { return [] }
+        guard !outsideChina, hasBornDate, let birth = baby.birthDate else { return [] }
         return catalog.plannedDoses(birthDate: birth, excluding: Set(events.compactMap(\.vaccineDoseID)))
     }
 
@@ -392,7 +398,7 @@ struct VaccinePanelView: View {
 
     private var upcomingEmpty: String {
         if outsideChina { return t("可在「疫苗说明」查看中国大陆资料。", "See Guide for mainland China references.") }
-        if baby.birthDate.map({ $0 <= .now }) != true {
+        if !hasBornDate {
             return t("填写宝宝出生日期后显示。", "Add your baby's date of birth to see reference doses.")
         }
         return t("没有未关联记录的参考剂次。", "No unlinked reference doses.")
@@ -640,7 +646,7 @@ struct VaccinePanelView: View {
                 Text(t("预防作用", "What it protects against")).font(.headline)
                 Text(entry.purpose(in: locale))
             }
-            if let note = entry.alternateNote {
+            if let note = entry.alternateNote(in: locale) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(t("替代与条件", "Alternatives and conditions")).font(.headline)
                     Text(note)
@@ -675,7 +681,7 @@ struct VaccinePanelView: View {
     }
 
     private func showCityEditor() {
-        cityDraft = selectedCity
+        cityDraft = outsideChina ? "" : selectedCity
         locator.cancel()
         editingCity = true
     }
@@ -766,7 +772,8 @@ struct VaccinePanelView: View {
     private func saveDraftCity() {
         let city = cityDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !city.isEmpty else { return }
-        selectManually(city)
+        let isOutside = city == "中国大陆以外" || city.lowercased() == "outside mainland china"
+        selectManually(city, outside: isOutside)
     }
 }
 

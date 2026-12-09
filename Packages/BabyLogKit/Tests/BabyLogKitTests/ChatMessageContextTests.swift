@@ -31,4 +31,12 @@ struct ChatMessageContextTests {
         #expect(!ChatMessageContext.hasWriteIntent("不用记录这次喝水"))
         #expect(ChatMessageContext.hasWriteIntent("帮我补记昨晚的睡眠"))
     }
+
+    @Test func parentingAdviceQuestionsAreNotBlockedAsStoredFactQueries() {
+        #expect(!ChatMessageContext.expectsStoredFacts("宝宝今天不想喝奶怎么办"))
+        #expect(!ChatMessageContext.expectsStoredFacts("今天可以给宝宝喝水吗"))
+        #expect(!ChatMessageContext.expectsStoredFacts("Why won't my baby drink milk today?"))
+        #expect(ChatMessageContext.expectsStoredFacts("今天喝了多少奶"))
+        #expect(ChatMessageContext.expectsStoredFacts("昨天10:00到11:00的奶粉"))
+    }
 }

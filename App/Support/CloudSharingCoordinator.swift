@@ -13,12 +13,19 @@ final class CloudSharingCoordinator: NSObject, UICloudSharingControllerDelegate 
     private let persistence: PersistenceController
     private let baby: Baby
     private let onChange: () -> Void
+    private let onError: ((Error) -> Void)?
     private var activeShare: CKShare?
 
-    init(persistence: PersistenceController, baby: Baby, onChange: @escaping () -> Void) {
+    init(
+        persistence: PersistenceController,
+        baby: Baby,
+        onChange: @escaping () -> Void,
+        onError: ((Error) -> Void)? = nil
+    ) {
         self.persistence = persistence
         self.baby = baby
         self.onChange = onChange
+        self.onError = onError
         super.init()
     }
 
@@ -30,12 +37,16 @@ final class CloudSharingCoordinator: NSObject, UICloudSharingControllerDelegate 
         controller.delegate = self
         controller.availablePermissions = [.allowReadWrite, .allowPrivate]
         controller.modalPresentationStyle = .formSheet
-        UIApplication.topViewController()?.present(controller, animated: true)
+        guard let presenter = UIApplication.topViewController() else {
+            throw SharingError.storeUnavailable
+        }
+        presenter.present(controller, animated: true)
     }
 
     // MARK: UICloudSharingControllerDelegate
 
     func cloudSharingController(_ csc: UICloudSharingController, failedToSaveShareWithError error: Error) {
+        onError?(error)
         onChange()
     }
 
@@ -45,7 +56,7 @@ final class CloudSharingCoordinator: NSObject, UICloudSharingControllerDelegate 
 
     func cloudSharingControllerDidSaveShare(_ csc: UICloudSharingController) {
         if let share = csc.share ?? activeShare {
-            persistence.persistUpdatedShare(share)
+            persistence.persistUpdatedShare(share, for: baby)
         }
         onChange()
     }

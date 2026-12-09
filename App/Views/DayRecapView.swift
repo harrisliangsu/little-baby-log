@@ -8,10 +8,11 @@ import BabyLogKit
 /// The layout comes from `DayRecap` in BabyLogKit; this file draws it. Only today's recap has a timer (once a
 /// minute, to move the "now" line and grow a running sleep); past days draw once and nothing runs.
 struct DayRecapView: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
     /// Inside the History tab, which supplies the title. Pushed on its own (from Today), the view titles itself.
     var embedded = false
     let showsDateNavigation: Bool
+    var isTabActive = true
 
     private let historyDay: Binding<Date>?
     @State private var localDay: Date
@@ -21,10 +22,11 @@ struct DayRecapView: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.uiLanguage) private var language
 
-    init(baby: Baby, day: Date = .now, embedded: Bool = false, showsDateNavigation: Bool = true, historyDay: Binding<Date>? = nil) {
-        self.baby = baby
+    init(baby: Baby, day: Date = .now, embedded: Bool = false, showsDateNavigation: Bool = true, isTabActive: Bool = true, historyDay: Binding<Date>? = nil) {
+        _baby = ObservedObject(wrappedValue: baby)
         self.embedded = embedded
         self.showsDateNavigation = showsDateNavigation
+        self.isTabActive = isTabActive
         self.historyDay = historyDay
         _localDay = State(initialValue: Calendar.current.startOfDay(for: day))
     }
@@ -34,7 +36,7 @@ struct DayRecapView: View {
     var body: some View {
         VStack(spacing: 0) {
             if showsDateNavigation { header }
-            DayRecapDay(baby: baby, day: day, insideHistory: historyDay != nil)
+            DayRecapDay(baby: baby, day: day, insideHistory: historyDay != nil, isTabActive: isTabActive)
                 .id(day)
         }
         .themedScreen()
@@ -159,25 +161,29 @@ private struct RecapDatePicker: View {
 
     var body: some View {
         NavigationStack {
-            DatePicker(language == .zh ? "日期" : "Day", selection: $selection, in: ...Date.now, displayedComponents: .date)
-                .datePickerStyle(.graphical)
-                .labelsHidden()
-                .padding(.horizontal)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .themedScreen()
-                .navigationTitle(UICopy.t(.goToDay, language))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(UICopy.t(.done, language)) { dismiss() }
+            ScrollView {
+                DatePicker(language == .zh ? "日期" : "Day", selection: $selection, in: ...Date.now, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .padding(.horizontal)
+            }
+            .themedScreen()
+            .navigationTitle(UICopy.t(.goToDay, language))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(UICopy.t(.cancel, language)) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(UICopy.t(.done, language)) {
+                        day = Calendar.current.startOfDay(for: selection)
+                        dismiss()
                     }
+                    .fontWeight(.semibold)
                 }
-                .onChange(of: selection) { _, newValue in
-                    day = Calendar.current.startOfDay(for: newValue)
-                    dismiss()
-                }
+            }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -185,8 +191,10 @@ private struct RecapDatePicker: View {
 
 /// Owns the fetch for one day (the parent re-creates it with `.id(day)` when the day changes).
 private struct DayRecapDay: View {
-    let baby: Baby
+    @ObservedObject var baby: Baby
     let day: Date
+    let insideHistory: Bool
+    let isTabActive: Bool
 
     @FetchRequest private var events: FetchedResults<LogEvent>
     @Environment(\.managedObjectContext) private var context
@@ -199,11 +207,10 @@ private struct DayRecapDay: View {
     @State private var nursing: NursingSheetItem?
     @State private var changeTick = 0
 
-    let insideHistory: Bool
-
-    init(baby: Baby, day: Date, insideHistory: Bool) {
+    init(baby: Baby, day: Date, insideHistory: Bool, isTabActive: Bool = true) {
         self.insideHistory = insideHistory
-        self.baby = baby
+        self.isTabActive = isTabActive
+        _baby = ObservedObject(wrappedValue: baby)
         self.day = day
         let end = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
         _events = FetchRequest(fetchRequest: LogEvent.requestDay(baby: baby, interval: DateInterval(start: day, end: end)))
@@ -211,8 +218,8 @@ private struct DayRecapDay: View {
 
     var body: some View {
         Group {
-            if Calendar.current.isDateInToday(day) {
-                // The only timer in the recap: once a minute, today only.
+            if isTabActive, Calendar.current.isDateInToday(day) {
+                // The only timer in the recap: once a minute, today only, while the tab is visible.
                 TimelineView(.everyMinute) { timeline in
                     let _ = changeTick
                     page(now: timeline.date)
@@ -502,6 +509,7 @@ private func hourLabel(_ date: Date) -> String {
 
 private struct HourRow: View {
     @Environment(\.appTheme) private var theme
+    @Environment(\.uiLanguage) private var language
 
     let hour: DayRecap.Hour
     let isCurrent: Bool
@@ -531,7 +539,7 @@ private struct HourRow: View {
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
                 if hour.isRepeated {
-                    Text("(2nd)")
+                    Text(language == .zh ? "(第2次)" : "(2nd)")
                         .font(.caption2)
                         .foregroundStyle(theme.secondary)
                 }
@@ -610,11 +618,12 @@ private struct QuietRow: View {
     let isFirst: Bool
 
     private var rangeLabel: [String] {
-        // The second pass through a clock hour on a fall-back day gets the same "(2nd)" tag as an hour row.
+        let repeated = language == .zh ? "(第2次)" : "(2nd)"
+        // The second pass through a clock hour on a fall-back day gets the same repeated tag as an hour row.
         if run.hours.count == 1 {
-            return [hourLabel(run.first.start)] + (run.first.isRepeated ? ["(2nd)"] : [])
+            return [hourLabel(run.first.start)] + (run.first.isRepeated ? [repeated] : [])
         }
-        return [hourLabel(run.first.start) + (run.first.isRepeated ? " (2nd)" : ""), "– " + hourLabel(run.last.start)]
+        return [hourLabel(run.first.start) + (run.first.isRepeated ? " \(repeated)" : ""), "– " + hourLabel(run.last.start)]
     }
 
     var body: some View {
@@ -661,11 +670,22 @@ private struct QuietRow: View {
     }
 
     private var accessibilityText: String {
-        let span = run.hours.count == 1
-            ? hourLabel(run.first.start)
-            : "\(hourLabel(run.first.start)) to \(hourLabel(run.last.start))"
-        return run.isAsleep
-            ? "\(span): asleep, \(DurationFormat.short(run.asleepDuration))"
+        let span: String
+        if run.hours.count == 1 {
+            span = hourLabel(run.first.start)
+        } else {
+            span = language == .zh
+                ? "\(hourLabel(run.first.start)) 至 \(hourLabel(run.last.start))"
+                : "\(hourLabel(run.first.start)) to \(hourLabel(run.last.start))"
+        }
+        if run.isAsleep {
+            let duration = DurationFormat.short(run.asleepDuration)
+            return language == .zh
+                ? "\(span)：睡眠中，\(duration)"
+                : "\(span): asleep, \(duration)"
+        }
+        return language == .zh
+            ? "\(span)：\(UICopy.t(.nothingLogged, language))"
             : "\(span): nothing logged"
     }
 }

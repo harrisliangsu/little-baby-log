@@ -78,11 +78,22 @@ def main():
     while time.time() < deadline:
         _, builds = request(
             "GET",
-            f"/v1/builds?filter[app]={app_id}&filter[version]={version}&limit=5&include=preReleaseVersion",
+            f"/v1/builds?filter[app]={app_id}&filter[version]={version}&limit=50&include=preReleaseVersion",
             auth=auth,
         )
+        included_versions = {
+            inc["id"]: inc.get("attributes", {}).get("version", "")
+            for inc in builds.get("included", [])
+            if inc.get("type") == "preReleaseVersions" and "id" in inc
+        }
         for item in builds.get("data", []):
-            if item["attributes"].get("version") == version:
+            if item.get("attributes", {}).get("version") != version:
+                continue
+            rel = item.get("relationships", {}).get("preReleaseVersion", {}).get("data") or {}
+            item_marketing = included_versions.get(rel.get("id", ""))
+            if not item_marketing:
+                item_marketing = pre_release_version(item["id"], auth)
+            if item_marketing == marketing:
                 build_id = item["id"]
                 break
         if build_id:

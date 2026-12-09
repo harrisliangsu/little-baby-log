@@ -98,10 +98,11 @@ enum AIRuntime {
                 .trimmingCharacters(in: .whitespacesAndNewlines) == token
         else { throw AIClientError.cancelled }
         guard NetworkGate.shared.isOnline else { throw URLError(.notConnectedToInternet) }
-        _ = try await AIClient(transport: LockedHostTransport()).send(
+        let data = try await AIClient(transport: LockedHostTransport()).send(
             provider: configuration.provider, preview: preview, token: token, approved: approved,
             model: configuration.model, access: .ready, flight: AIFlight.shared, ticket: ticket
         )
+        guard AIProbe.isValidResponse(data) else { throw AIClientError.unreadable }
     }
 }
 
